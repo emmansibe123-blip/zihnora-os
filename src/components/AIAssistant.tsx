@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import {
   AlertCircle,
   BookMarked,
@@ -39,76 +41,158 @@ interface ChatMessage {
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
 
+const SUBSCRIPT_DIGITS: Record<string, string> = {
+  '0': '₀',
+  '1': '₁',
+  '2': '₂',
+  '3': '₃',
+  '4': '₄',
+  '5': '₅',
+  '6': '₆',
+  '7': '₇',
+  '8': '₈',
+  '9': '₉',
+};
+
 function cleanMathText(raw: string): string {
   return raw
     .replace(/\$\$/g, '')
+    .replace(/\\\[|\\\]|\\\(|\\\)/g, '')
     .replace(/\$([^$\n]+)\$/g, '$1')
-    .replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, '($1)/($2)')
-    .replace(/\\text\{([^{}]+)\}/g, '$1')
+    .replace(/\\left\s*([([{|])/g, '$1')
+    .replace(/\\right\s*([)\]}|])/g, '$1')
+    .replace(/\\frac\{1\}\{2\}/g, '½')
+    .replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, '$1/$2')
+    .replace(/\\sqrt\{([^{}]+)\}/g, '√($1)')
+    .replace(/\\(?:text|mathrm|mathbf)\{([^{}]+)\}/g, '$1')
+    .replace(/\\(ln|log|sin|cos|tan|cot|sec|csc)\b/g, '$1')
     .replace(/\\eta/g, 'η')
     .replace(/\\gamma/g, 'γ')
     .replace(/\\Delta/g, 'Δ')
+    .replace(/\\delta/g, 'δ')
     .replace(/\\theta/g, 'θ')
     .replace(/\\pi/g, 'π')
     .replace(/\\omega/g, 'ω')
     .replace(/\\lambda/g, 'λ')
     .replace(/\\mu/g, 'μ')
+    .replace(/\\alpha/g, 'α')
+    .replace(/\\beta/g, 'β')
+    .replace(/\\sigma/g, 'σ')
+    .replace(/\\rho/g, 'ρ')
+    .replace(/\\phi/g, 'φ')
+    .replace(/\\Omega/g, 'Ω')
+    .replace(/\\infty/g, '∞')
     .replace(/\\times/g, '×')
     .replace(/\\cdot/g, '·')
+    .replace(/\\div/g, '÷')
+    .replace(/\\pm/g, '±')
     .replace(/\\approx/g, '≈')
     .replace(/\\neq/g, '≠')
     .replace(/\\leq/g, '≤')
     .replace(/\\geq/g, '≥')
-    .replace(/\^2\b/g, '²')
-    .replace(/\^3\b/g, '³');
-}
-
-function renderInlineBold(text: string): React.ReactNode {
-  const cleaned = cleanMathText(text);
-  const parts = cleaned.split(/(\*\*[^*]+\*\*)/g);
-  return parts.map((part, idx) => {
-    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
-      return (
-        <strong key={idx} className="font-bold" style={{ color: 'var(--fm-text)' }}>
-          {part.slice(2, -2)}
-        </strong>
-      );
-    }
-    return <React.Fragment key={idx}>{part}</React.Fragment>;
-  });
+    .replace(/\\rightarrow|\\to\b/g, '→')
+    .replace(/\\Rightarrow|\\implies/g, '⇒')
+    .replace(/\^\{?-1\}?/g, '⁻¹')
+    .replace(/\^\{?2\}?/g, '²')
+    .replace(/\^\{?3\}?/g, '³')
+    .replace(/\^\{?γ\}?/g, 'ᵞ')
+    .replace(/ \* /g, ' · ')
+    .replace(/([A-Za-z])_\{?([0-9])\}?/g, (_, ch: string, d: string) => `${ch}${SUBSCRIPT_DIGITS[d] ?? d}`);
 }
 
 function FormattedAIText({ text }: { text: string }) {
-  const lines = text.split('\n');
+  const cleaned = cleanMathText(text);
   return (
-    <div className="space-y-1.5 leading-relaxed">
-      {lines.map((line, i) => {
-        const trimmed = line.trim();
-        if (!trimmed) {
-          return <div key={i} className="h-1" />;
-        }
-        if (/^---+$/.test(trimmed)) {
-          return <hr key={i} className="my-2 border-0 border-t" style={{ borderColor: 'var(--fm-line)' }} />;
-        }
-        const headingMatch = trimmed.match(/^#{1,4}\s+(.+)$/);
-        if (headingMatch) {
-          return (
-            <div key={i} className="font-extrabold text-xs sm:text-sm pt-1" style={{ color: 'var(--fm-cyan)' }}>
-              {renderInlineBold(headingMatch[1])}
+    <div className="space-y-2 leading-relaxed text-xs sm:text-sm">
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        components={{
+          h1: ({ children }) => (
+            <h2 className="text-sm sm:text-base font-extrabold mt-3 mb-1" style={{ color: 'var(--fm-cyan)' }}>
+              {children}
+            </h2>
+          ),
+          h2: ({ children }) => (
+            <h3 className="text-xs sm:text-sm font-extrabold mt-3 mb-1" style={{ color: 'var(--fm-cyan)' }}>
+              {children}
+            </h3>
+          ),
+          h3: ({ children }) => (
+            <h4 className="text-xs sm:text-sm font-extrabold mt-2.5 mb-1" style={{ color: 'var(--fm-cyan)' }}>
+              {children}
+            </h4>
+          ),
+          h4: ({ children }) => (
+            <h5 className="text-xs font-bold mt-2 mb-0.5" style={{ color: 'var(--fm-gold)' }}>
+              {children}
+            </h5>
+          ),
+          p: ({ children }) => <p className="my-1 leading-relaxed">{children}</p>,
+          ul: ({ children }) => <ul className="list-disc pl-5 space-y-1 my-1.5">{children}</ul>,
+          ol: ({ children }) => <ol className="list-decimal pl-5 space-y-1.5 my-1.5">{children}</ol>,
+          li: ({ children }) => <li className="leading-relaxed">{children}</li>,
+          strong: ({ children }) => (
+            <strong className="font-bold" style={{ color: 'var(--fm-text)' }}>
+              {children}
+            </strong>
+          ),
+          em: ({ children }) => (
+            <em className="italic" style={{ color: 'var(--fm-muted)' }}>
+              {children}
+            </em>
+          ),
+          hr: () => <hr className="my-2.5 border-0 border-t" style={{ borderColor: 'var(--fm-line)' }} />,
+          blockquote: ({ children }) => (
+            <blockquote
+              className="border-l-2 pl-3 py-1 my-2 rounded-r-lg"
+              style={{ borderColor: 'var(--fm-cyan)', background: 'var(--fm-input)' }}
+            >
+              {children}
+            </blockquote>
+          ),
+          code: ({ children, className }) => {
+            const isBlock = Boolean(className);
+            return isBlock ? (
+              <code className="block font-mono text-[11px] sm:text-xs whitespace-pre-wrap">{children}</code>
+            ) : (
+              <code
+                className="px-1.5 py-0.5 rounded font-mono text-[11px]"
+                style={{ background: 'var(--fm-input)', color: 'var(--fm-gold)' }}
+              >
+                {children}
+              </code>
+            );
+          },
+          pre: ({ children }) => (
+            <pre
+              className="p-3 rounded-xl border my-2 overflow-x-auto"
+              style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}
+            >
+              {children}
+            </pre>
+          ),
+          table: ({ children }) => (
+            <div className="overflow-x-auto my-2 rounded-xl border" style={{ borderColor: 'var(--fm-line)' }}>
+              <table className="w-full text-left border-collapse text-xs">{children}</table>
             </div>
-          );
-        }
-        const bulletMatch = trimmed.match(/^[*-]\s+(.+)$/);
-        if (bulletMatch) {
-          return (
-            <div key={i} className="flex items-start gap-2 pl-1">
-              <span style={{ color: 'var(--fm-accent)' }}>•</span>
-              <span className="flex-1">{renderInlineBold(bulletMatch[1])}</span>
-            </div>
-          );
-        }
-        return <div key={i}>{renderInlineBold(trimmed)}</div>;
-      })}
+          ),
+          thead: ({ children }) => (
+            <thead style={{ background: 'var(--fm-input)', color: 'var(--fm-cyan)' }}>{children}</thead>
+          ),
+          th: ({ children }) => (
+            <th className="px-3 py-2 font-bold border-b" style={{ borderColor: 'var(--fm-line)' }}>
+              {children}
+            </th>
+          ),
+          td: ({ children }) => (
+            <td className="px-3 py-2 border-b" style={{ borderColor: 'var(--fm-line)' }}>
+              {children}
+            </td>
+          ),
+        }}
+      >
+        {cleaned}
+      </ReactMarkdown>
     </div>
   );
 }
@@ -538,7 +622,38 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
                         <div className="whitespace-pre-wrap">{msg.text}</div>
                       )}
                       {msg.role === 'model' && (
-                        <div className="mt-2 pt-2 border-t flex justify-end" style={{ borderColor: 'var(--fm-line)' }}>
+                        <div className="mt-3 pt-2.5 border-t flex flex-wrap items-center justify-between gap-2" style={{ borderColor: 'var(--fm-line)' }}>
+                          <div className="flex flex-wrap gap-1.5">
+                            {(isBn
+                              ? [
+                                  { label: 'আরও বিস্তারিত বোঝাও', prompt: 'আগের বিষয়টি আরও বিস্তারিতভাবে, বাস্তব উদাহরণ ও ধাপে ধাপে ব্যাখ্যাসহ বোঝাও।' },
+                                  { label: 'সব সূত্র ও ম্যাথ', prompt: 'এই অধ্যায়ের সব গুরুত্বপূর্ণ সূত্র এবং প্রতিটি সূত্রের ওপর ১টি করে HSC/Admission স্ট্যান্ডার্ড গাণিতিক সমস্যা সমাধান করে দাও।' },
+                                  { label: 'আরও ২টি CQ + সমাধান', prompt: 'এই টপিকের ওপর বোর্ড স্ট্যান্ডার্ড ২টি সম্পূর্ণ সৃজনশীল প্রশ্ন (উদ্দীপক, গ এবং ঘ এর পূর্ণাঙ্গ সমাধানসহ) দাও।' },
+                                  { label: 'আরও ৫টি MCQ', prompt: 'এই টপিকের ওপর ৫টি কঠিন HSC ও মেডিকেল স্ট্যান্ডার্ড MCQ উত্তর ও ব্যাখ্যাসহ দাও।' },
+                                ]
+                              : [
+                                  { label: 'Explain Deeper', prompt: 'Explain the previous topic in much deeper step-by-step detail with clear intuition and examples.' },
+                                  { label: 'All Formulas & Math', prompt: 'List all core formulas for this chapter with worked numerical problem examples.' },
+                                  { label: '2 Board CQs', prompt: 'Give 2 complete HSC Board-standard Creative Questions (CQs) with full worked solutions.' },
+                                  { label: '5 More MCQs', prompt: 'Give 5 high-yield HSC & Medical admission MCQs with answers and explanations.' },
+                                ]
+                            ).map((act) => (
+                              <button
+                                key={act.label}
+                                type="button"
+                                disabled={loading}
+                                onClick={() => handleSendChat(act.prompt)}
+                                className="px-2.5 py-1 rounded-lg border text-[10px] font-bold cursor-pointer disabled:opacity-50"
+                                style={{
+                                  background: 'var(--fm-input)',
+                                  borderColor: 'var(--fm-line)',
+                                  color: 'var(--fm-cyan)',
+                                }}
+                              >
+                                + {act.label}
+                              </button>
+                            ))}
+                          </div>
                           <button
                             type="button"
                             onClick={() => {
@@ -553,7 +668,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
                                 prev.map((m) => (m.id === msg.id ? { ...m, saved: true } : m))
                               );
                             }}
-                            className="text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                            className="text-[11px] font-bold flex items-center gap-1 cursor-pointer shrink-0"
                             style={{ color: msg.saved ? 'var(--fm-green)' : 'var(--fm-gold)' }}
                           >
                             <NotebookPen className="w-3 h-3" />

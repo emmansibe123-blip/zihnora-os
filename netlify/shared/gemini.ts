@@ -153,22 +153,32 @@ function enrichBanglishPrompt(input: string): string {
   return `${input}\n\n[Clarification of Banglish/Romanized Bengali terms in student's prompt — follow these exact topics: ${hints.join('; ')}]`;
 }
 
+function isDeepComprehensiveRequest(text: string): boolean {
+  return /ad+o\s*panto|adya\s*panto|basic\s*concept|formula|cq|mcq|all|full|detail|bistarito|বিস্তারিত|আদ্যোপান্ত|সব|সৃজনশীল|অধ্যায়/i.test(
+    text
+  );
+}
+
 async function runWithModelRetry<T>(
-  runner: (model: string, useThinkingLow: boolean) => Promise<T>
+  runner: (model: string, useThinkingLow: boolean) => Promise<T>,
+  preferFastForDepth = false
 ): Promise<T> {
+  if (preferFastForDepth) {
+    // Give fast Flash Lite the full ~9.2s Netlify window so long A-to-Z answers are rich & never truncated
+    return await withTimeout(runner('gemini-3.1-flash-lite', false), 9200);
+  }
   try {
-    // Keep primary attempt under 2.2s so fallback gets ~7.4s inside Netlify's 10s limit
-    return await withTimeout(runner('gemini-4-hydrogen', true), 2200);
+    return await withTimeout(runner('gemini-4-hydrogen', true), 2500);
   } catch (err) {
     if (!isTransientDemandError(err) && !String(err).includes('MODEL_TIMEOUT')) {
       throw err;
     }
-    return await withTimeout(runner('gemini-3.1-flash-lite', false), 7400);
+    return await withTimeout(runner('gemini-3.1-flash-lite', false), 6800);
   }
 }
 
 const CLEAN_FORMAT_RULE =
-  'Write mathematical formulas in clean readable Unicode/plain notation (e.g., dQ = dU + dW, v = ds/dt, η = 1 - T₂/T₁, s = ut + ½at²) instead of raw LaTeX ($...$ or \\frac). Carefully interpret any Romanized Bengali (Banglish) chapter names accurately.';
+  'Write mathematical formulas in clean readable Unicode/plain notation (e.g., dQ = dU + dW, v = ds/dt, η = 1 - T₂/T₁, s = ut + ½at²) instead of raw LaTeX ($...$ or \\frac). Carefully interpret any Romanized Bengali (Banglish) chapter names accurately. Never give a lazy or overly short summary—deliver thorough, exam-ready HSC & Medical Admission depth.';
 
 export async function handleAssistRequest(body: AssistRequestBody): Promise<Response> {
   const ai = getGeminiClient();
@@ -190,6 +200,7 @@ export async function handleAssistRequest(body: AssistRequestBody): Promise<Resp
   const subject = typeof body.subject === 'string' ? body.subject.trim().slice(0, 80) : 'General Study';
   const userPrompt = typeof body.prompt === 'string' ? body.prompt.trim().slice(0, 4000) : '';
   const enrichedPrompt = enrichBanglishPrompt(userPrompt);
+  const deep = isDeepComprehensiveRequest(userPrompt);
   const contextSummary =
     typeof body.contextSummary === 'string' ? body.contextSummary.trim().slice(0, 1500) : '';
 
@@ -204,38 +215,40 @@ export async function handleAssistRequest(body: AssistRequestBody): Promise<Resp
 
   try {
     if (mode === 'mcq') {
-      const response = await runWithModelRetry((model, useThinkingLow) =>
-        ai.models.generateContent({
-          model,
-          contents: `Subject: ${subject}\nTopic or Syllabus Focus: ${enrichedPrompt}\nGenerate 5 concise HSC / Medical Admission standard multiple-choice questions with 4 options each and 1-sentence explanations.`,
-          config: {
-            systemInstruction: `You are an expert HSC & Medical Admission tutor. ${langDirective} ${CLEAN_FORMAT_RULE} Output strictly valid JSON matching the schema.`,
-            ...(useThinkingLow ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
-            responseMimeType: 'application/json',
-            responseSchema: {
-              type: Type.OBJECT,
-              properties: {
-                questions: {
-                  type: Type.ARRAY,
-                  items: {
-                    type: Type.OBJECT,
-                    properties: {
-                      question: { type: Type.STRING },
-                      options: {
-                        type: Type.ARRAY,
-                        items: { type: Type.STRING },
+      const response = await runWithModelRetry(
+        (model, useThinkingLow) =>
+          ai.models.generateContent({
+            model,
+            contents: `Subject: ${subject}\nTopic or Syllabus Focus: ${enrichedPrompt}\nGenerate 6 high-yield HSC / Medical Admission standard multiple-choice questions with 4 options each and clear step-by-step explanations.`,
+            config: {
+              systemInstruction: `You are an expert HSC & Medical Admission tutor. ${langDirective} ${CLEAN_FORMAT_RULE} Output strictly valid JSON matching the schema.`,
+              ...(useThinkingLow ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  questions: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        question: { type: Type.STRING },
+                        options: {
+                          type: Type.ARRAY,
+                          items: { type: Type.STRING },
+                        },
+                        correctIndex: { type: Type.INTEGER },
+                        explanation: { type: Type.STRING },
                       },
-                      correctIndex: { type: Type.INTEGER },
-                      explanation: { type: Type.STRING },
+                      required: ['question', 'options', 'correctIndex', 'explanation'],
                     },
-                    required: ['question', 'options', 'correctIndex', 'explanation'],
                   },
                 },
+                required: ['questions'],
               },
-              required: ['questions'],
             },
-          },
-        })
+          }),
+        true
       );
 
       const parsed = JSON.parse((response.text ?? '{"questions":[]}').trim());
@@ -245,26 +258,28 @@ export async function handleAssistRequest(body: AssistRequestBody): Promise<Resp
       });
     }
 
-    let systemInstruction = `You are ZIHNORA Academic Study Tutor for serious HSC, Engineering, and Medical Admission students. ${langDirective} ${CLEAN_FORMAT_RULE} Format cleanly with short headings and bullet points. Cover all requested parts crisply (under 280 words).`;
+    let systemInstruction = `You are ZIHNORA Academic Study Tutor for serious HSC, Engineering, and Medical Admission students. ${langDirective} ${CLEAN_FORMAT_RULE} Format cleanly with clear headings and bullet points. Cover every requested concept, formula (with variables & units), worked mathematical examples, and exam traps thoroughly (around 500–750 words).`;
     let contents = `Subject: ${subject}\nRequest: ${enrichedPrompt}`;
 
     if (mode === 'notes') {
-      systemInstruction = `You transform raw lecture transcripts, textbook paragraphs, or chapter topics into crisp revision notes with Key Definitions, Core Formulas/Facts, and 3 Quick Active Recall Prompts. ${langDirective} ${CLEAN_FORMAT_RULE} Keep under 280 words.`;
+      systemInstruction = `You transform raw lecture transcripts, textbook paragraphs, or chapter topics into thorough, exam-ready revision notes with Key Definitions, Core Laws & Formulas (with units), Common Exam Traps, and 4 Active Recall Prompts. ${langDirective} ${CLEAN_FORMAT_RULE} Aim for rich clarity (around 500–700 words).`;
       contents = `Subject: ${subject}\nLecture / Material:\n${enrichedPrompt}`;
     } else if (mode === 'strategy') {
-      systemInstruction = `You are a precision academic coach. Analyze the student's actual focus minutes, weak subjects, exam countdowns, and mistakes to provide a concrete 7-day corrective study plan. ${langDirective} ${CLEAN_FORMAT_RULE} Keep under 260 words.`;
+      systemInstruction = `You are a precision academic coach. Analyze the student's actual focus minutes, weak subjects, exam countdowns, and mistakes to provide a concrete, actionable 7-day corrective study plan with daily targets. ${langDirective} ${CLEAN_FORMAT_RULE} Aim for 450–600 words.`;
       contents = `Student Academic Telemetry:\n${contextSummary || 'No logged sessions yet.'}\n\nStudent Question/Goal: ${enrichedPrompt || 'Build my prioritized weekly recovery and revision plan.'}`;
     }
 
-    const response = await runWithModelRetry((model, useThinkingLow) =>
-      ai.models.generateContent({
-        model,
-        contents,
-        config: {
-          systemInstruction,
-          ...(useThinkingLow ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
-        },
-      })
+    const response = await runWithModelRetry(
+      (model, useThinkingLow) =>
+        ai.models.generateContent({
+          model,
+          contents,
+          config: {
+            systemInstruction,
+            ...(useThinkingLow ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
+          },
+        }),
+      deep || mode === 'notes' || mode === 'strategy'
     );
 
     return jsonResponse({
@@ -296,6 +311,7 @@ export async function handleChatRequest(body: ChatRequestBody): Promise<Response
       : 'General HSC / Medical Study';
   const rawMessage = typeof body.message === 'string' ? body.message.trim().slice(0, 3000) : '';
   const message = enrichBanglishPrompt(rawMessage);
+  const deep = isDeepComprehensiveRequest(rawMessage);
   const contextSummary =
     typeof body.contextSummary === 'string' ? body.contextSummary.trim().slice(0, 1200) : '';
 
@@ -308,7 +324,7 @@ export async function handleChatRequest(body: ChatRequestBody): Promise<Response
       ? 'Respond primarily in clear, natural standard Bengali (বাংলা), keeping essential scientific/medical terms alongside in English so Bangladeshi HSC/Medical students master both.'
       : 'Respond in clear, encouraging academic English with step-by-step explanations.';
 
-  const systemInstruction = `You are ZIHNORA AI Study Tutor, an interactive personal tutor for Bangladeshi HSC, Engineering, and Medical Admission students. Subject focus: ${subject}. ${langDirective} ${CLEAN_FORMAT_RULE} Use short headings and bullet points; if the student asks for multiple sections (e.g. Basic Concept, Formula, CQ, MCQ), include concise bullet examples of every requested section (under 280 words total).${contextSummary ? `\nStudent telemetry:\n${contextSummary}` : ''}`;
+  const systemInstruction = `You are ZIHNORA AI Study Tutor, an expert personal tutor for Bangladeshi HSC, Engineering, and Medical Admission students. Subject focus: ${subject}. ${langDirective} ${CLEAN_FORMAT_RULE} Use clear headings and structured bullet points. When the student asks for comprehensive or A-to-Z coverage (e.g. Basic Concept, Formula, CQ, MCQ), deliver thorough, complete exam-ready content (around 550–750 words): cover all core concepts & laws clearly, list all essential formulas with symbol meanings & units, include 2 worked HSC Board-standard CQ examples (উদ্দীপক + গ ও ঘ উত্তর), and 5 exam-level MCQs with answers & short explanations.${contextSummary ? `\nStudent telemetry:\n${contextSummary}` : ''}`;
 
   const rawHistory = Array.isArray(body.history) ? body.history.slice(-12) : [];
   const formattedHistory = rawHistory
@@ -319,17 +335,20 @@ export async function handleChatRequest(body: ChatRequestBody): Promise<Response
     }));
 
   try {
-    const response = await runWithModelRetry(async (model, useThinkingLow) => {
-      const chat = ai.chats.create({
-        model,
-        history: formattedHistory,
-        config: {
-          systemInstruction,
-          ...(useThinkingLow ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
-        },
-      });
-      return chat.sendMessage({ message });
-    });
+    const response = await runWithModelRetry(
+      async (model, useThinkingLow) => {
+        const chat = ai.chats.create({
+          model,
+          history: formattedHistory,
+          config: {
+            systemInstruction,
+            ...(useThinkingLow ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
+          },
+        });
+        return chat.sendMessage({ message });
+      },
+      deep
+    );
     return jsonResponse({ reply: response.text ?? '' });
   } catch (err: unknown) {
     const { status, message: errMessage } = extractReadableError(err);

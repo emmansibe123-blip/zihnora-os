@@ -142,7 +142,7 @@ function enrichBanglishPrompt(input: string): string {
 }
 
 const CLEAN_FORMAT_RULE =
-  'Write mathematical formulas in clean readable Unicode/plain notation (e.g., dQ = dU + dW, v = ds/dt, η = 1 - T₂/T₁, s = ut + ½at²) instead of raw LaTeX ($...$ or \\frac). Carefully interpret any Romanized Bengali (Banglish) chapter names accurately.';
+  'Write mathematical formulas in clean readable Unicode/plain notation (e.g., dQ = dU + dW, v = ds/dt, η = 1 - T₂/T₁, s = ut + ½at²) instead of raw LaTeX ($...$ or \\frac). Carefully interpret any Romanized Bengali (Banglish) chapter names accurately. Never give a lazy or overly short summary—deliver thorough, exam-ready HSC & Medical Admission depth.';
 
 async function startServer() {
   const app = express();
@@ -242,14 +242,14 @@ async function startServer() {
         return;
       }
 
-      let systemInstruction = `You are ZIHNORA Academic Study Tutor for serious HSC, Engineering, and Medical Admission students. ${langDirective} ${CLEAN_FORMAT_RULE} Format cleanly with short headings and bullet points. Keep answers accurate, concise, and practical (under 400 words).`;
+      let systemInstruction = `You are ZIHNORA Academic Study Tutor for serious HSC, Engineering, and Medical Admission students. ${langDirective} ${CLEAN_FORMAT_RULE} Format cleanly with headings and bullet points. Cover every requested concept, formula (with variables & units), worked mathematical examples, and exam traps thoroughly (around 550–800 words).`;
       let contents = `Subject: ${subject}\nRequest: ${enrichedPrompt}`;
 
       if (mode === 'notes') {
-        systemInstruction = `You transform raw lecture transcripts, textbook paragraphs, or chapter topics into crisp revision notes with Key Definitions, Core Formulas/Facts, and 3 Quick Active Recall Prompts. ${langDirective} ${CLEAN_FORMAT_RULE} Keep under 400 words.`;
+        systemInstruction = `You transform raw lecture transcripts, textbook paragraphs, or chapter topics into thorough, exam-ready revision notes with Key Definitions, Core Laws & Formulas (with units), Common Exam Traps, and 4 Active Recall Prompts. ${langDirective} ${CLEAN_FORMAT_RULE} Aim for 500–750 words.`;
         contents = `Subject: ${subject}\nLecture / Material:\n${enrichedPrompt}`;
       } else if (mode === 'strategy') {
-        systemInstruction = `You are a precision academic coach. Analyze the student's actual focus minutes, weak subjects, exam countdowns, and mistakes to provide a concrete 7-day corrective study plan. ${langDirective} ${CLEAN_FORMAT_RULE} Keep under 360 words.`;
+        systemInstruction = `You are a precision academic coach. Analyze the student's actual focus minutes, weak subjects, exam countdowns, and mistakes to provide a concrete, actionable 7-day corrective study plan. ${langDirective} ${CLEAN_FORMAT_RULE} Aim for 450–650 words.`;
         contents = `Student Academic Telemetry:\n${contextSummary || 'No logged sessions yet.'}\n\nStudent Question/Goal: ${enrichedPrompt || 'Build my prioritized weekly recovery and revision plan.'}`;
       }
 
@@ -312,7 +312,7 @@ async function startServer() {
         ? 'Respond primarily in clear, natural standard Bengali (বাংলা), keeping essential scientific/medical terms alongside in English so Bangladeshi HSC/Medical students master both.'
         : 'Respond in clear, encouraging academic English with step-by-step explanations.';
 
-    const systemInstruction = `You are ZIHNORA AI Study Tutor, an interactive personal tutor for Bangladeshi HSC, Engineering, and Medical Admission students. Subject focus: ${subject}. ${langDirective} ${CLEAN_FORMAT_RULE} Use short headings and bullet points; if the student asks for multiple sections (e.g. Basic Concept, Formula, CQ, MCQ), include concise examples of every requested section (under 400 words).${contextSummary ? `\nStudent telemetry:\n${contextSummary}` : ''}`;
+    const systemInstruction = `You are ZIHNORA AI Study Tutor, an expert personal tutor for Bangladeshi HSC, Engineering, and Medical Admission students. Subject focus: ${subject}. ${langDirective} ${CLEAN_FORMAT_RULE} Use clear headings and structured bullet points. When the student asks for comprehensive or A-to-Z coverage (e.g. Basic Concept, Formula, CQ, MCQ), deliver thorough, complete exam-ready content (around 550–800 words): cover all core concepts & laws clearly, list all essential formulas with symbol meanings & units, include 2 worked HSC Board-standard CQ examples (উদ্দীপক + গ ও ঘ উত্তর), and 5 exam-level MCQs with answers & short explanations.${contextSummary ? `\nStudent telemetry:\n${contextSummary}` : ''}`;
 
     const rawHistory = Array.isArray(body.history) ? body.history.slice(-12) : [];
     const formattedHistory = rawHistory
