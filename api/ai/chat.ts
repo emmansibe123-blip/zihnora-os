@@ -3,7 +3,7 @@ import {
   type ChatRequestBody,
   CORS_HEADERS,
   processChatPayload,
-} from '../../netlify/shared/gemini';
+} from '../../netlify/shared/gemini.js';
 
 type VercelReq = IncomingMessage & { method?: string; body?: unknown };
 type VercelRes = ServerResponse & {

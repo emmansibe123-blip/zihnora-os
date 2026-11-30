@@ -3,7 +3,7 @@ import {
   type AssistRequestBody,
   CORS_HEADERS,
   processAssistPayload,
-} from '../../netlify/shared/gemini';
+} from '../../netlify/shared/gemini.js';
 
 type VercelReq = IncomingMessage & { method?: string; body?: unknown };
 type VercelRes = ServerResponse & {

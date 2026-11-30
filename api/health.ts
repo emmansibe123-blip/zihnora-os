@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'http';
-import { CORS_HEADERS, getHealthPayload } from '../netlify/shared/gemini';
+import { CORS_HEADERS, getHealthPayload } from '../netlify/shared/gemini.js';
 
 type VercelReq = IncomingMessage & { method?: string };
 type VercelRes = ServerResponse & {
