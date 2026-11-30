@@ -79,20 +79,30 @@ function isTransientDemandError(err: unknown): boolean {
   );
 }
 
+async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('503 MODEL_TIMEOUT')), ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 async function runWithModelRetry<T>(
   runner: (model: string, useThinkingLow: boolean) => Promise<T>
 ): Promise<T> {
   try {
-    return await runner('gemini-4-hydrogen', true);
+    return await withTimeout(runner('gemini-4-hydrogen', true), 3000);
   } catch (err) {
-    if (!isTransientDemandError(err)) throw err;
-    await new Promise((resolve) => setTimeout(resolve, 700));
-    try {
-      return await runner('gemini-4-hydrogen', true);
-    } catch (retryErr) {
-      if (!isTransientDemandError(retryErr)) throw retryErr;
-      return await runner('gemini-3.1-flash-lite', false);
+    if (!isTransientDemandError(err) && !String(err).includes('MODEL_TIMEOUT')) {
+      throw err;
     }
+    return await withTimeout(runner('gemini-3.1-flash-lite', false), 8000);
   }
 }
 

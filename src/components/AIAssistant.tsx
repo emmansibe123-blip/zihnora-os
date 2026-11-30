@@ -142,6 +142,15 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
     ? 'Netlify-এ স্থায়ীভাবে AI চালু রাখতে শুধু dist ফোল্ডার আপলোড না করে পুরো প্রজেক্ট (netlify.toml + netlify/functions সহ) GitHub/CLI দিয়ে ডিপ্লয় করুন এবং Netlify Dashboard > Environment variables-এ GEMINI_API_KEY যোগ করুন। অথবা সরাসরি AI Studio লাইভ সার্ভার লিংক থেকে ওপেন করুন।'
     : 'To run Gemini AI permanently on Netlify, deploy the full repo (with netlify.toml + netlify/functions) instead of static dist-only upload, add GEMINI_API_KEY in Netlify Environment variables, and redeploy—or open ZIHNORA via the live AI Studio server URL.';
 
+  const nonJsonFailureMsg = (status?: number) => {
+    if (serverStatus.reachable || status === 502 || status === 504) {
+      return isBn
+        ? 'AI সার্ভার থেকে উত্তর আসতে সময় বেশি লেগেছে (Timeout / সাময়িক চাপ) — অনুগ্রহ করে কয়েক সেকেন্ড পর আবার পাঠান।'
+        : 'AI request timed out or server is temporarily busy. Please try again in a few seconds.';
+    }
+    return staticHostWarning;
+  };
+
   const handleSendChat = async (textOverride?: string) => {
     const msg = (textOverride ?? chatInput).trim();
     if (!msg || loading) return;
@@ -167,7 +176,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
       });
       const contentType = res.headers.get('content-type') || '';
       if (!contentType.includes('application/json')) {
-        setErrorMsg(staticHostWarning);
+        setErrorMsg(nonJsonFailureMsg(res.status));
         return;
       }
       const data = await res.json();
@@ -184,7 +193,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
         ]);
       }
     } catch {
-      setErrorMsg(staticHostWarning);
+      setErrorMsg(nonJsonFailureMsg());
     } finally {
       setLoading(false);
     }
@@ -220,7 +229,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
       });
       const contentType = res.headers.get('content-type') || '';
       if (!contentType.includes('application/json')) {
-        setErrorMsg(staticHostWarning);
+        setErrorMsg(nonJsonFailureMsg(res.status));
         return;
       }
       const data = await res.json();
@@ -241,7 +250,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
         setAnswerText(String(data?.text || ''));
       }
     } catch {
-      setErrorMsg(staticHostWarning);
+      setErrorMsg(nonJsonFailureMsg());
     } finally {
       setLoading(false);
     }

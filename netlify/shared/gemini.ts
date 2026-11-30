@@ -104,25 +104,31 @@ function isTransientDemandError(err: unknown): boolean {
   );
 }
 
-async function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('503 MODEL_TIMEOUT')), ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 async function runWithModelRetry<T>(
   runner: (model: string, useThinkingLow: boolean) => Promise<T>
 ): Promise<T> {
   try {
-    return await runner('gemini-4-hydrogen', true);
+    // Keep primary attempt under 2.8s so fallback completes comfortably inside Netlify's 10s limit
+    return await withTimeout(runner('gemini-4-hydrogen', true), 2800);
   } catch (err) {
-    if (!isTransientDemandError(err)) throw err;
-    await sleep(700);
-    try {
-      return await runner('gemini-4-hydrogen', true);
-    } catch (retryErr) {
-      if (!isTransientDemandError(retryErr)) throw retryErr;
-      // Fallback to approved free-tier Flash Lite model when gemini-4-hydrogen hits high demand
-      return await runner('gemini-3.1-flash-lite', false);
+    if (!isTransientDemandError(err) && !String(err).includes('MODEL_TIMEOUT')) {
+      throw err;
     }
+    return await withTimeout(runner('gemini-3.1-flash-lite', false), 6500);
   }
 }
 
@@ -162,7 +168,7 @@ export async function handleAssistRequest(body: AssistRequestBody): Promise<Resp
       const response = await runWithModelRetry((model, useThinkingLow) =>
         ai.models.generateContent({
           model,
-          contents: `Subject: ${subject}\nTopic or Syllabus Focus: ${userPrompt}\nGenerate 5 high-yield HSC / Medical Admission standard multiple-choice questions with 4 options each and concise step-by-step explanations.`,
+          contents: `Subject: ${subject}\nTopic or Syllabus Focus: ${userPrompt}\nGenerate 5 concise HSC / Medical Admission standard multiple-choice questions with 4 options each and 1-sentence explanations.`,
           config: {
             systemInstruction: `You are an expert HSC & Medical Admission tutor. ${langDirective} Output strictly valid JSON matching the schema.`,
             ...(useThinkingLow ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
@@ -200,14 +206,14 @@ export async function handleAssistRequest(body: AssistRequestBody): Promise<Resp
       });
     }
 
-    let systemInstruction = `You are ZIHNORA Academic Study Tutor for serious HSC, Engineering, and Medical Admission students. ${langDirective} Format cleanly with short headings and bullet points. Keep answers accurate, concise, and practical (under 450 words).`;
+    let systemInstruction = `You are ZIHNORA Academic Study Tutor for serious HSC, Engineering, and Medical Admission students. ${langDirective} Format cleanly with short headings and bullet points. Keep answers accurate, concise, and practical (under 280 words).`;
     let contents = `Subject: ${subject}\nRequest: ${userPrompt}`;
 
     if (mode === 'notes') {
-      systemInstruction = `You transform raw lecture transcripts, textbook paragraphs, or chapter topics into crisp revision notes with Key Definitions, Core Formulas/Facts, and 3 Quick Active Recall Prompts. ${langDirective} Keep under 450 words.`;
+      systemInstruction = `You transform raw lecture transcripts, textbook paragraphs, or chapter topics into crisp revision notes with Key Definitions, Core Formulas/Facts, and 3 Quick Active Recall Prompts. ${langDirective} Keep under 280 words.`;
       contents = `Subject: ${subject}\nLecture / Material:\n${userPrompt}`;
     } else if (mode === 'strategy') {
-      systemInstruction = `You are a precision academic coach. Analyze the student's actual focus minutes, weak subjects, exam countdowns, and mistakes to provide a concrete 7-day corrective study plan. ${langDirective} Keep under 400 words.`;
+      systemInstruction = `You are a precision academic coach. Analyze the student's actual focus minutes, weak subjects, exam countdowns, and mistakes to provide a concrete 7-day corrective study plan. ${langDirective} Keep under 260 words.`;
       contents = `Student Academic Telemetry:\n${contextSummary || 'No logged sessions yet.'}\n\nStudent Question/Goal: ${userPrompt || 'Build my prioritized weekly recovery and revision plan.'}`;
     }
 
@@ -262,7 +268,7 @@ export async function handleChatRequest(body: ChatRequestBody): Promise<Response
       ? 'Respond primarily in clear, natural standard Bengali (বাংলা), keeping essential scientific/medical terms alongside in English so Bangladeshi HSC/Medical students master both.'
       : 'Respond in clear, encouraging academic English with step-by-step explanations.';
 
-  const systemInstruction = `You are ZIHNORA AI Study Tutor, an interactive personal tutor for Bangladeshi HSC, Engineering, and Medical Admission students. Subject focus: ${subject}. ${langDirective} Use short headings or bullet points when explaining concepts, formulas, or MCQs. Keep replies focused, accurate, and interactive (under 400 words).${contextSummary ? `\nStudent telemetry:\n${contextSummary}` : ''}`;
+  const systemInstruction = `You are ZIHNORA AI Study Tutor, an interactive personal tutor for Bangladeshi HSC, Engineering, and Medical Admission students. Subject focus: ${subject}. ${langDirective} Use short headings or bullet points when explaining concepts, formulas, or MCQs. Keep replies focused, accurate, and interactive (under 260 words).${contextSummary ? `\nStudent telemetry:\n${contextSummary}` : ''}`;
 
   const rawHistory = Array.isArray(body.history) ? body.history.slice(-12) : [];
   const formattedHistory = rawHistory
