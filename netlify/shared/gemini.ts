@@ -179,7 +179,7 @@ function enrichBanglishPrompt(input: string): string {
 }
 
 function isDeepComprehensiveRequest(text: string): boolean {
-  return /ad+o\s*panto|adya\s*panto|basic\s*concept|formula|cq|mcq|all|full|detail|bistarito|বিস্তারিত|আদ্যোপান্ত|সব|সৃজনশীল|অধ্যায়/i.test(
+  return /ad+o\s*panto|adya\s*panto|basic\s*concept|formula|cq|mcq|all|full|detail|broad|deep|bistarito|boro|বিস্তারিত|বড়|দীর্ঘ|আদ্যোপান্ত|সব|সৃজনশীল|অধ্যায়/i.test(
     text
   );
 }
@@ -188,18 +188,30 @@ async function runWithModelRetry<T>(
   runner: (model: string, useThinkingLow: boolean) => Promise<T>,
   preferFastForDepth = false
 ): Promise<T> {
+  const isVercel = Boolean(process.env.VERCEL);
   if (preferFastForDepth) {
-    // Give fast Flash Lite up to ~9.2s so long A-to-Z answers are rich & never truncated
+    if (isVercel) {
+      try {
+        return await withTimeout(runner('gemini-4-hydrogen', true), 18000);
+      } catch (err) {
+        if (!isTransientDemandError(err) && !String(err).includes('MODEL_TIMEOUT')) {
+          throw err;
+        }
+        return await withTimeout(runner('gemini-3.1-flash-lite', false), 26000);
+      }
+    }
+    // Netlify 10s serverless budget: route directly to fast Flash Lite within 9.2s
     return await withTimeout(runner('gemini-3.1-flash-lite', false), 9200);
   }
-  const primaryTimeout = process.env.VERCEL ? 4200 : 2500;
+  const primaryTimeout = isVercel ? 9000 : 2500;
+  const fallbackTimeout = isVercel ? 20000 : 6800;
   try {
     return await withTimeout(runner('gemini-4-hydrogen', true), primaryTimeout);
   } catch (err) {
     if (!isTransientDemandError(err) && !String(err).includes('MODEL_TIMEOUT')) {
       throw err;
     }
-    return await withTimeout(runner('gemini-3.1-flash-lite', false), 6800);
+    return await withTimeout(runner('gemini-3.1-flash-lite', false), fallbackTimeout);
   }
 }
 
@@ -292,7 +304,8 @@ export async function processAssistPayload(
       };
     }
 
-    let systemInstruction = `You are ZIHNORA Academic Study Tutor for serious HSC, Engineering, and Medical Admission students. ${langDirective} ${CLEAN_FORMAT_RULE} Format cleanly with clear headings and bullet points. Cover every requested concept, formula (with variables & units), worked mathematical examples, and exam traps thoroughly (around 500–750 words).`;
+    const targetWords = process.env.VERCEL ? '800–1300 words' : '500–750 words';
+    let systemInstruction = `You are ZIHNORA Academic Study Tutor for serious HSC, Engineering, and Medical Admission students. ${langDirective} ${CLEAN_FORMAT_RULE} Format cleanly with clear headings and bullet points. Cover every requested concept, formula (with variables & units), worked mathematical examples, and exam traps thoroughly (around ${targetWords}).`;
     let contents = `Subject: ${subject}\nRequest: ${enrichedPrompt}`;
 
     if (mode === 'notes') {
@@ -368,7 +381,8 @@ export async function processChatPayload(
       ? 'Respond primarily in clear, natural standard Bengali (বাংলা), keeping essential scientific/medical terms alongside in English so Bangladeshi HSC/Medical students master both.'
       : 'Respond in clear, encouraging academic English with step-by-step explanations.';
 
-  const systemInstruction = `You are ZIHNORA AI Study Tutor, an expert personal tutor for Bangladeshi HSC, Engineering, and Medical Admission students. Subject focus: ${subject}. ${langDirective} ${CLEAN_FORMAT_RULE} Use clear headings and structured bullet points. When the student asks for comprehensive or A-to-Z coverage (e.g. Basic Concept, Formula, CQ, MCQ), deliver thorough, complete exam-ready content (around 550–750 words): cover all core concepts & laws clearly, list all essential formulas with symbol meanings & units, include 2 worked HSC Board-standard CQ examples (উদ্দীপক + গ ও ঘ উত্তর), and 5 exam-level MCQs with answers & short explanations.${contextSummary ? `\nStudent telemetry:\n${contextSummary}` : ''}`;
+  const chatDepthWords = process.env.VERCEL ? '900–1400 words' : '550–750 words';
+  const systemInstruction = `You are ZIHNORA AI Study Tutor, an expert personal tutor for Bangladeshi HSC, Engineering, and Medical Admission students. Subject focus: ${subject}. ${langDirective} ${CLEAN_FORMAT_RULE} Use clear headings and structured bullet points. When the student asks for comprehensive, broad, or A-to-Z coverage (e.g. Basic Concept, Formula, CQ, MCQ, broad/বিস্তারিত), deliver thorough, complete exam-ready content (around ${chatDepthWords}): cover all core concepts & laws clearly, list all essential formulas with symbol meanings & units, include 2 worked HSC Board-standard CQ examples (উদ্দীপক + গ ও ঘ উত্তর), and 5 exam-level MCQs with answers & short explanations.${contextSummary ? `\nStudent telemetry:\n${contextSummary}` : ''}`;
 
   const rawHistory = Array.isArray(body.history) ? body.history.slice(-12) : [];
   const formattedHistory = rawHistory
