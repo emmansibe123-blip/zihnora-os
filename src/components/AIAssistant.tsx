@@ -39,6 +39,80 @@ interface ChatMessage {
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
 
+function cleanMathText(raw: string): string {
+  return raw
+    .replace(/\$\$/g, '')
+    .replace(/\$([^$\n]+)\$/g, '$1')
+    .replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, '($1)/($2)')
+    .replace(/\\text\{([^{}]+)\}/g, '$1')
+    .replace(/\\eta/g, 'η')
+    .replace(/\\gamma/g, 'γ')
+    .replace(/\\Delta/g, 'Δ')
+    .replace(/\\theta/g, 'θ')
+    .replace(/\\pi/g, 'π')
+    .replace(/\\omega/g, 'ω')
+    .replace(/\\lambda/g, 'λ')
+    .replace(/\\mu/g, 'μ')
+    .replace(/\\times/g, '×')
+    .replace(/\\cdot/g, '·')
+    .replace(/\\approx/g, '≈')
+    .replace(/\\neq/g, '≠')
+    .replace(/\\leq/g, '≤')
+    .replace(/\\geq/g, '≥')
+    .replace(/\^2\b/g, '²')
+    .replace(/\^3\b/g, '³');
+}
+
+function renderInlineBold(text: string): React.ReactNode {
+  const cleaned = cleanMathText(text);
+  const parts = cleaned.split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <strong key={idx} className="font-bold" style={{ color: 'var(--fm-text)' }}>
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+}
+
+function FormattedAIText({ text }: { text: string }) {
+  const lines = text.split('\n');
+  return (
+    <div className="space-y-1.5 leading-relaxed">
+      {lines.map((line, i) => {
+        const trimmed = line.trim();
+        if (!trimmed) {
+          return <div key={i} className="h-1" />;
+        }
+        if (/^---+$/.test(trimmed)) {
+          return <hr key={i} className="my-2 border-0 border-t" style={{ borderColor: 'var(--fm-line)' }} />;
+        }
+        const headingMatch = trimmed.match(/^#{1,4}\s+(.+)$/);
+        if (headingMatch) {
+          return (
+            <div key={i} className="font-extrabold text-xs sm:text-sm pt-1" style={{ color: 'var(--fm-cyan)' }}>
+              {renderInlineBold(headingMatch[1])}
+            </div>
+          );
+        }
+        const bulletMatch = trimmed.match(/^[*-]\s+(.+)$/);
+        if (bulletMatch) {
+          return (
+            <div key={i} className="flex items-start gap-2 pl-1">
+              <span style={{ color: 'var(--fm-accent)' }}>•</span>
+              <span className="flex-1">{renderInlineBold(bulletMatch[1])}</span>
+            </div>
+          );
+        }
+        return <div key={i}>{renderInlineBold(trimmed)}</div>;
+      })}
+    </div>
+  );
+}
+
 export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNotebook }) => {
   const isBn = state.settings.language === 'bn';
   const [mode, setMode] = useState<AssistantMode>('chat');
@@ -450,7 +524,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
                       </div>
                     )}
                     <div
-                      className="max-w-[85%] rounded-2xl px-4 py-3 text-xs sm:text-sm whitespace-pre-wrap leading-relaxed border"
+                      className="max-w-[85%] rounded-2xl px-4 py-3 text-xs sm:text-sm leading-relaxed border"
                       style={{
                         background:
                           msg.role === 'user' ? 'var(--fm-accent-soft)' : 'var(--fm-surface)',
@@ -458,7 +532,11 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
                           msg.role === 'user' ? 'var(--fm-accent)' : 'var(--fm-line)',
                       }}
                     >
-                      {msg.text}
+                      {msg.role === 'model' ? (
+                        <FormattedAIText text={msg.text} />
+                      ) : (
+                        <div className="whitespace-pre-wrap">{msg.text}</div>
+                      )}
                       {msg.role === 'model' && (
                         <div className="mt-2 pt-2 border-t flex justify-end" style={{ borderColor: 'var(--fm-line)' }}>
                           <button
@@ -604,8 +682,8 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
                     <span>{savedToNotes ? (isBn ? 'নোটবুকে সেভ হয়েছে' : 'Saved to Notebook') : (isBn ? 'নোটবুকে সেভ করুন' : 'Save to Digital Notebook')}</span>
                   </button>
                 </div>
-                <div className="text-xs sm:text-sm whitespace-pre-wrap leading-relaxed">
-                  {answerText}
+                <div className="text-xs sm:text-sm leading-relaxed">
+                  <FormattedAIText text={answerText} />
                 </div>
               </div>
             )}

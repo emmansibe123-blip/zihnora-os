@@ -118,19 +118,57 @@ async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   }
 }
 
+const BANGLISH_GLOSSARY: Array<[RegExp, string]> = [
+  [/tap\s*goti\s*bid+[ay]+/i, 'tapgotibidda = তাপগতিবিদ্যা (Thermodynamics, NOT গতিবিদ্যা/Dynamics)'],
+  [/\bgoti\s*bid+[ay]+/i, 'gotibidda = গতিবিদ্যা (Dynamics / Kinematics)'],
+  [/ad+o\s*panto|adya\s*panto/i, 'addo panto = আদ্যোপান্ত (Complete chapter A-to-Z: Concepts, Formulas, CQ & MCQ)'],
+  [/sthir\s*torit/i, 'sthir torit = স্থির তড়িৎ (Electrostatics)'],
+  [/cholo\s*torit/i, 'cholo torit = চলতড়িৎ (Current Electricity)'],
+  [/alok\s*(big+an|bid+[ay]+)/i, 'alokbiggan = আলোকবিজ্ঞান (Optics)'],
+  [/niw?tonio\s*bolo\s*bid+[ay]+|bolo\s*bid+[ay]+/i, 'bolobidda = নিউটনীয় বলবিদ্যা (Newtonian Mechanics)'],
+  [/moha\s*korsho|obhi\s*korsho/i, 'mohakorsho/obhikorsho = মহাকর্ষ ও অভিকর্ষ (Gravitation)'],
+  [/kaj\s*,?\s*khomota/i, 'kaj khomota shokti = কাজ, ক্ষমতা ও শক্তি (Work, Power & Energy)'],
+  [/adorso\s*gas/i, 'adorso gas = আদর্শ গ্যাস ও গ্যাসের গতিতত্ত্ব (Ideal Gas & Kinetic Theory)'],
+  [/sorol\s*chondo|spondon/i, 'sorol chondo spondon = সরল ছন্দিত স্পন্দন (Simple Harmonic Motion)'],
+  [/poriman\s*goto/i, 'porimangoto rosayon = পরিমাণগত রসায়ন (Quantitative Chemistry)'],
+  [/joibo\s*rosayon/i, 'joibo rosayon = জৈব রসায়ন (Organic Chemistry)'],
+  [/torit\s*rosayon/i, 'torit rosayon = তড়িৎ রসায়ন (Electrochemistry)'],
+  [/kormo\s*mukhi/i, 'kormomukhi rosayon = কর্মমুখী রসায়ন (Vocational Chemistry)'],
+  [/guno\s*goto/i, 'gunogoto rosayon = গুণগত রসায়ন (Qualitative Chemistry)'],
+  [/mouler\s*porjay|porjay\s*britta/i, 'মৌলের পর্যায়বৃত্ত ধর্ম ও রাসায়নিক বন্ধন (Periodic Properties & Chemical Bonding)'],
+  [/rasayonik\s*poriborton/i, 'রাসায়নিক পরিবর্তন (Chemical Changes)'],
+  [/kosh\s*o|kosher\s*gothon/i, 'কোষ ও এর গঠন (Cell & Structure)'],
+  [/kosh\s*bivajon/i, 'কোষ বিভাজন (Cell Division)'],
+  [/rokto\s*o\s*sonchalon/i, 'রক্ত ও সংবহন (Blood & Circulation)'],
+  [/jin\s*tot+o|jin\s*tatt+o/i, 'জিনতত্ত্ব ও বিবর্তন (Genetics & Evolution)'],
+  [/ontorik[ao]ron|jogojik[ao]ron/i, 'অন্তরীকরণ/যোগজীকরণ (Differentiation / Integration)'],
+  [/trikonomiti/i, 'ত্রিকোণমিতি (Trigonometry)'],
+  [/jatil\s*songkha|jotil\s*shongkha/i, 'জটিল সংখ্যা (Complex Numbers)'],
+  [/konic|conics/i, 'কনিকস (Conics)'],
+];
+
+function enrichBanglishPrompt(input: string): string {
+  const hints = BANGLISH_GLOSSARY.filter(([re]) => re.test(input)).map(([, meaning]) => meaning);
+  if (hints.length === 0) return input;
+  return `${input}\n\n[Clarification of Banglish/Romanized Bengali terms in student's prompt — follow these exact topics: ${hints.join('; ')}]`;
+}
+
 async function runWithModelRetry<T>(
   runner: (model: string, useThinkingLow: boolean) => Promise<T>
 ): Promise<T> {
   try {
-    // Keep primary attempt under 2.8s so fallback completes comfortably inside Netlify's 10s limit
-    return await withTimeout(runner('gemini-4-hydrogen', true), 2800);
+    // Keep primary attempt under 2.2s so fallback gets ~7.4s inside Netlify's 10s limit
+    return await withTimeout(runner('gemini-4-hydrogen', true), 2200);
   } catch (err) {
     if (!isTransientDemandError(err) && !String(err).includes('MODEL_TIMEOUT')) {
       throw err;
     }
-    return await withTimeout(runner('gemini-3.1-flash-lite', false), 6500);
+    return await withTimeout(runner('gemini-3.1-flash-lite', false), 7400);
   }
 }
+
+const CLEAN_FORMAT_RULE =
+  'Write mathematical formulas in clean readable Unicode/plain notation (e.g., dQ = dU + dW, v = ds/dt, η = 1 - T₂/T₁, s = ut + ½at²) instead of raw LaTeX ($...$ or \\frac). Carefully interpret any Romanized Bengali (Banglish) chapter names accurately.';
 
 export async function handleAssistRequest(body: AssistRequestBody): Promise<Response> {
   const ai = getGeminiClient();
@@ -151,6 +189,7 @@ export async function handleAssistRequest(body: AssistRequestBody): Promise<Resp
   const language = body.language === 'bn' ? 'bn' : 'en';
   const subject = typeof body.subject === 'string' ? body.subject.trim().slice(0, 80) : 'General Study';
   const userPrompt = typeof body.prompt === 'string' ? body.prompt.trim().slice(0, 4000) : '';
+  const enrichedPrompt = enrichBanglishPrompt(userPrompt);
   const contextSummary =
     typeof body.contextSummary === 'string' ? body.contextSummary.trim().slice(0, 1500) : '';
 
@@ -168,9 +207,9 @@ export async function handleAssistRequest(body: AssistRequestBody): Promise<Resp
       const response = await runWithModelRetry((model, useThinkingLow) =>
         ai.models.generateContent({
           model,
-          contents: `Subject: ${subject}\nTopic or Syllabus Focus: ${userPrompt}\nGenerate 5 concise HSC / Medical Admission standard multiple-choice questions with 4 options each and 1-sentence explanations.`,
+          contents: `Subject: ${subject}\nTopic or Syllabus Focus: ${enrichedPrompt}\nGenerate 5 concise HSC / Medical Admission standard multiple-choice questions with 4 options each and 1-sentence explanations.`,
           config: {
-            systemInstruction: `You are an expert HSC & Medical Admission tutor. ${langDirective} Output strictly valid JSON matching the schema.`,
+            systemInstruction: `You are an expert HSC & Medical Admission tutor. ${langDirective} ${CLEAN_FORMAT_RULE} Output strictly valid JSON matching the schema.`,
             ...(useThinkingLow ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
             responseMimeType: 'application/json',
             responseSchema: {
@@ -206,15 +245,15 @@ export async function handleAssistRequest(body: AssistRequestBody): Promise<Resp
       });
     }
 
-    let systemInstruction = `You are ZIHNORA Academic Study Tutor for serious HSC, Engineering, and Medical Admission students. ${langDirective} Format cleanly with short headings and bullet points. Keep answers accurate, concise, and practical (under 280 words).`;
-    let contents = `Subject: ${subject}\nRequest: ${userPrompt}`;
+    let systemInstruction = `You are ZIHNORA Academic Study Tutor for serious HSC, Engineering, and Medical Admission students. ${langDirective} ${CLEAN_FORMAT_RULE} Format cleanly with short headings and bullet points. Cover all requested parts crisply (under 280 words).`;
+    let contents = `Subject: ${subject}\nRequest: ${enrichedPrompt}`;
 
     if (mode === 'notes') {
-      systemInstruction = `You transform raw lecture transcripts, textbook paragraphs, or chapter topics into crisp revision notes with Key Definitions, Core Formulas/Facts, and 3 Quick Active Recall Prompts. ${langDirective} Keep under 280 words.`;
-      contents = `Subject: ${subject}\nLecture / Material:\n${userPrompt}`;
+      systemInstruction = `You transform raw lecture transcripts, textbook paragraphs, or chapter topics into crisp revision notes with Key Definitions, Core Formulas/Facts, and 3 Quick Active Recall Prompts. ${langDirective} ${CLEAN_FORMAT_RULE} Keep under 280 words.`;
+      contents = `Subject: ${subject}\nLecture / Material:\n${enrichedPrompt}`;
     } else if (mode === 'strategy') {
-      systemInstruction = `You are a precision academic coach. Analyze the student's actual focus minutes, weak subjects, exam countdowns, and mistakes to provide a concrete 7-day corrective study plan. ${langDirective} Keep under 260 words.`;
-      contents = `Student Academic Telemetry:\n${contextSummary || 'No logged sessions yet.'}\n\nStudent Question/Goal: ${userPrompt || 'Build my prioritized weekly recovery and revision plan.'}`;
+      systemInstruction = `You are a precision academic coach. Analyze the student's actual focus minutes, weak subjects, exam countdowns, and mistakes to provide a concrete 7-day corrective study plan. ${langDirective} ${CLEAN_FORMAT_RULE} Keep under 260 words.`;
+      contents = `Student Academic Telemetry:\n${contextSummary || 'No logged sessions yet.'}\n\nStudent Question/Goal: ${enrichedPrompt || 'Build my prioritized weekly recovery and revision plan.'}`;
     }
 
     const response = await runWithModelRetry((model, useThinkingLow) =>
@@ -255,11 +294,12 @@ export async function handleChatRequest(body: ChatRequestBody): Promise<Response
     typeof body.subject === 'string' && body.subject.trim()
       ? body.subject.trim().slice(0, 80)
       : 'General HSC / Medical Study';
-  const message = typeof body.message === 'string' ? body.message.trim().slice(0, 3000) : '';
+  const rawMessage = typeof body.message === 'string' ? body.message.trim().slice(0, 3000) : '';
+  const message = enrichBanglishPrompt(rawMessage);
   const contextSummary =
     typeof body.contextSummary === 'string' ? body.contextSummary.trim().slice(0, 1200) : '';
 
-  if (!message) {
+  if (!rawMessage) {
     return jsonResponse({ error: 'Please write a question or message first.' }, 400);
   }
 
@@ -268,7 +308,7 @@ export async function handleChatRequest(body: ChatRequestBody): Promise<Response
       ? 'Respond primarily in clear, natural standard Bengali (বাংলা), keeping essential scientific/medical terms alongside in English so Bangladeshi HSC/Medical students master both.'
       : 'Respond in clear, encouraging academic English with step-by-step explanations.';
 
-  const systemInstruction = `You are ZIHNORA AI Study Tutor, an interactive personal tutor for Bangladeshi HSC, Engineering, and Medical Admission students. Subject focus: ${subject}. ${langDirective} Use short headings or bullet points when explaining concepts, formulas, or MCQs. Keep replies focused, accurate, and interactive (under 260 words).${contextSummary ? `\nStudent telemetry:\n${contextSummary}` : ''}`;
+  const systemInstruction = `You are ZIHNORA AI Study Tutor, an interactive personal tutor for Bangladeshi HSC, Engineering, and Medical Admission students. Subject focus: ${subject}. ${langDirective} ${CLEAN_FORMAT_RULE} Use short headings and bullet points; if the student asks for multiple sections (e.g. Basic Concept, Formula, CQ, MCQ), include concise bullet examples of every requested section (under 280 words total).${contextSummary ? `\nStudent telemetry:\n${contextSummary}` : ''}`;
 
   const rawHistory = Array.isArray(body.history) ? body.history.slice(-12) : [];
   const formattedHistory = rawHistory
