@@ -5,11 +5,14 @@ import {
   AlertCircle,
   BookMarked,
   Bot,
+  Check,
   CheckCircle2,
   ClipboardList,
+  Copy,
   Loader2,
   MessageSquareText,
   NotebookPen,
+  RotateCcw,
   Send,
   Sparkles,
   Target,
@@ -40,6 +43,7 @@ interface ChatMessage {
 }
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+const CHAT_STORAGE_KEY = 'zihnora-ai-chat-v1';
 
 const SUBSCRIPT_DIGITS: Record<string, string> = {
   '0': '₀',
@@ -209,9 +213,25 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
   const [pickedMcq, setPickedMcq] = useState<Record<number, number>>({});
   const [savedToNotes, setSavedToNotes] = useState(false);
 
-  // Interactive Multi-Turn Chat State
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [savedMcqSet, setSavedMcqSet] = useState(false);
+
+  // Interactive Multi-Turn Chat State (persisted across tab switches)
   const [chatInput, setChatInput] = useState('');
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>(() => {
+    try {
+      const saved = localStorage.getItem(CHAT_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          return parsed.slice(-30);
+        }
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+    return [];
+  });
   const chatBottomRef = useRef<HTMLDivElement | null>(null);
 
   const [serverStatus, setServerStatus] = useState<{
@@ -219,6 +239,14 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
     reachable: boolean;
     aiConfigured: boolean;
   }>({ checked: false, reachable: false, aiConfigured: false });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(chatMessages.slice(-30)));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [chatMessages]);
 
   useEffect(() => {
     let active = true;
@@ -253,7 +281,34 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
     }
   }, [chatMessages.length, loading]);
 
+  const handleCopyText = async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(cleanMathText(text));
+      setCopiedId(id);
+      setTimeout(() => {
+        setCopiedId((cur) => (cur === id ? null : cur));
+      }, 2000);
+    } catch {
+      // Clipboard unavailable
+    }
+  };
+
   const buildStudyContext = () => {
+    const studentName =
+      state.studentProfile?.fullName?.trim() || state.settings.ownerName?.trim() || '';
+    const todayKey = new Date().toISOString().slice(0, 10);
+    const todayMinutes = state.days[todayKey]?.focusMinutes ?? 0;
+    const upcomingExams = state.exams
+      .map((ex) => {
+        const diffDays = Math.ceil(
+          (new Date(ex.examDate).getTime() - Date.now()) / (1000 * 60 * 60 * 24)
+        );
+        return { title: ex.title, subject: ex.subject, diffDays };
+      })
+      .filter((ex) => Number.isFinite(ex.diffDays) && ex.diffDays >= 0)
+      .sort((a, b) => a.diffDays - b.diffDays)
+      .slice(0, 3)
+      .map((ex) => `${ex.title} (${ex.subject}, ${ex.diffDays}d left)`);
     const weakChapters = state.chapters
       .filter((c) => c.progressPercent < 50)
       .slice(0, 6)
@@ -263,7 +318,10 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
       .slice(0, 5)
       .map((m) => `${m.subject} (${m.topic}): ${m.mistakeReason}`);
     return [
+      studentName ? `Student Name: ${studentName}` : '',
       `Academic Mode: ${state.settings.academicMode.toUpperCase()}`,
+      `Today Focus: ${todayMinutes} / ${state.settings.dailyTarget} min`,
+      upcomingExams.length > 0 ? `Upcoming Exams: ${upcomingExams.join('; ')}` : '',
       weakChapters.length > 0 ? `Weak chapters (<50%): ${weakChapters.join('; ')}` : '',
       unresolvedMistakes.length > 0
         ? `Unresolved mistakes: ${unresolvedMistakes.join('; ')}`
@@ -357,6 +415,54 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
     }
   };
 
+  const handleRegenerateLast = async () => {
+    if (loading || chatMessages.length === 0) return;
+    const lastUserIdx = [...chatMessages].reverse().findIndex((m) => m.role === 'user');
+    if (lastUserIdx === -1) return;
+    const targetUserIdx = chatMessages.length - 1 - lastUserIdx;
+    const lastUserMsg = chatMessages[targetUserIdx];
+    const priorHistory = chatMessages.slice(0, targetUserIdx);
+
+    setChatMessages(chatMessages.slice(0, targetUserIdx + 1));
+    setLoading(true);
+    setErrorMsg(null);
+
+    try {
+      const res = await fetch(`${API_BASE}/api/ai/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          language: state.settings.language,
+          subject,
+          message: lastUserMsg.text,
+          history: priorHistory.map((m) => ({ role: m.role, text: m.text })),
+          contextSummary: buildStudyContext(),
+        }),
+      });
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        setErrorMsg(nonJsonFailureMsg(res.status));
+        return;
+      }
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorMsg(formatApiError(data?.error, res.status));
+        return;
+      }
+      const replyText = String(data?.reply || '').trim();
+      if (replyText) {
+        setChatMessages((prev) => [
+          ...prev,
+          { id: `m-${Date.now()}`, role: 'model', text: replyText },
+        ]);
+      }
+    } catch {
+      setErrorMsg(nonJsonFailureMsg());
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleAskAI = async (e: React.FormEvent) => {
     e.preventDefault();
     const effectivePrompt =
@@ -372,6 +478,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
     setMcqs([]);
     setPickedMcq({});
     setSavedToNotes(false);
+    setSavedMcqSet(false);
 
     try {
       const res = await fetch(`${API_BASE}/api/ai/assist`, {
@@ -416,14 +523,14 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
 
   const quickChatPrompts = isBn
     ? [
+        'আসসালামু আলাইকুম! আমার দুর্বল অধ্যায় ও আসন্ন পরীক্ষা দেখে আজকের স্টাডি প্ল্যান সাজিয়ে দাও',
         'এই বিষয়ের সবচেয়ে কঠিন টপিকটি সহজ উদাহরণসহ বোঝাও',
         'মেডিকেল ও HSC বোর্ডের জন্য গুরুত্বপূর্ণ সূত্র ও ট্রিকস দাও',
-        'আমার দুর্বল অধ্যায় অনুযায়ী আজকের পড়াশোনার প্ল্যান সাজিয়ে দাও',
       ]
     : [
+        'Assalamu Alaikum! Build my focused study plan from my weak chapters & upcoming exams',
         'Explain the hardest concept in this subject step by step',
         'Give high-yield formulas & Medical/HSC MCQ traps',
-        'Build a focused study plan from my weak chapters',
       ];
 
   return (
@@ -594,7 +701,10 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
                   </p>
                 </div>
               ) : (
-                chatMessages.map((msg) => (
+                chatMessages.map((msg, msgIdx) => {
+                  const isLastModelMsg =
+                    msg.role === 'model' && msgIdx === chatMessages.length - 1;
+                  return (
                   <div
                     key={msg.id}
                     className={`flex gap-2.5 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
@@ -654,30 +764,53 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
                               </button>
                             ))}
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onSaveToNotebook({
-                                title: `${subject} AI Tutor Note`,
-                                subject,
-                                chapter: 'AI Chat Tutor',
-                                content: msg.text,
-                                bookmarked: true,
-                              });
-                              setChatMessages((prev) =>
-                                prev.map((m) => (m.id === msg.id ? { ...m, saved: true } : m))
-                              );
-                            }}
-                            className="text-[11px] font-bold flex items-center gap-1 cursor-pointer shrink-0"
-                            style={{ color: msg.saved ? 'var(--fm-green)' : 'var(--fm-gold)' }}
-                          >
-                            <NotebookPen className="w-3 h-3" />
-                            <span>
-                              {msg.saved
-                                ? isBn ? 'নোটবুকে সেভ হয়েছে' : 'Saved to Notebook'
-                                : isBn ? 'নোটবুকে সেভ' : 'Save Note'}
-                            </span>
-                          </button>
+                          <div className="flex items-center gap-3 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleCopyText(msg.id, msg.text)}
+                              className="text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                              style={{ color: copiedId === msg.id ? 'var(--fm-green)' : 'var(--fm-muted)' }}
+                            >
+                              {copiedId === msg.id ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                              <span>{copiedId === msg.id ? (isBn ? 'কপি হয়েছে' : 'Copied') : (isBn ? 'কপি' : 'Copy')}</span>
+                            </button>
+                            {isLastModelMsg && (
+                              <button
+                                type="button"
+                                disabled={loading}
+                                onClick={handleRegenerateLast}
+                                className="text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                style={{ color: 'var(--fm-cyan)' }}
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                                <span>{isBn ? 'আবার লিখুন' : 'Retry'}</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onSaveToNotebook({
+                                  title: `${subject} AI Tutor Note`,
+                                  subject,
+                                  chapter: 'AI Chat Tutor',
+                                  content: msg.text,
+                                  bookmarked: true,
+                                });
+                                setChatMessages((prev) =>
+                                  prev.map((m) => (m.id === msg.id ? { ...m, saved: true } : m))
+                                );
+                              }}
+                              className="text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                              style={{ color: msg.saved ? 'var(--fm-green)' : 'var(--fm-gold)' }}
+                            >
+                              <NotebookPen className="w-3 h-3" />
+                              <span>
+                                {msg.saved
+                                  ? isBn ? 'নোটবুকে সেভ হয়েছে' : 'Saved to Notebook'
+                                  : isBn ? 'নোটবুকে সেভ' : 'Save Note'}
+                              </span>
+                            </button>
+                          </div>
                         </div>
                       )}
                     </div>
@@ -690,7 +823,8 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
                       </div>
                     )}
                   </div>
-                ))
+                  );
+                })
               )}
               {loading && (
                 <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: 'var(--fm-cyan)' }}>
@@ -774,28 +908,39 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
 
             {answerText && (
               <div className="p-5 rounded-2xl border space-y-3" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-extrabold" style={{ color: 'var(--fm-cyan)' }}>
                     {subject} · {mode.toUpperCase()}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onSaveToNotebook({
-                        title: prompt.trim() || `${subject} AI Summary`,
-                        subject,
-                        chapter: 'AI Assistant',
-                        content: answerText,
-                        bookmarked: true,
-                      });
-                      setSavedToNotes(true);
-                    }}
-                    className="fm-btn-secondary px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                    style={{ color: savedToNotes ? 'var(--fm-green)' : 'var(--fm-gold)' }}
-                  >
-                    <NotebookPen className="w-3.5 h-3.5" />
-                    <span>{savedToNotes ? (isBn ? 'নোটবুকে সেভ হয়েছে' : 'Saved to Notebook') : (isBn ? 'নোটবুকে সেভ করুন' : 'Save to Digital Notebook')}</span>
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleCopyText('assist-answer', answerText)}
+                      className="fm-btn-secondary px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                      style={{ color: copiedId === 'assist-answer' ? 'var(--fm-green)' : 'var(--fm-muted)' }}
+                    >
+                      {copiedId === 'assist-answer' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{copiedId === 'assist-answer' ? (isBn ? 'কপি হয়েছে' : 'Copied') : (isBn ? 'কপি' : 'Copy')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSaveToNotebook({
+                          title: prompt.trim() || `${subject} AI Summary`,
+                          subject,
+                          chapter: 'AI Assistant',
+                          content: answerText,
+                          bookmarked: true,
+                        });
+                        setSavedToNotes(true);
+                      }}
+                      className="fm-btn-secondary px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                      style={{ color: savedToNotes ? 'var(--fm-green)' : 'var(--fm-gold)' }}
+                    >
+                      <NotebookPen className="w-3.5 h-3.5" />
+                      <span>{savedToNotes ? (isBn ? 'নোটবুকে সেভ হয়েছে' : 'Saved to Notebook') : (isBn ? 'নোটবুকে সেভ করুন' : 'Save to Digital Notebook')}</span>
+                    </button>
+                  </div>
                 </div>
                 <div className="text-xs sm:text-sm leading-relaxed">
                   <FormattedAIText text={answerText} />
@@ -805,13 +950,48 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
 
             {mcqs.length > 0 && (
               <div className="space-y-3">
+                <div
+                  className="p-3.5 rounded-xl border flex flex-wrap items-center justify-between gap-2"
+                  style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}
+                >
+                  <div className="text-xs font-bold" style={{ color: 'var(--fm-cyan)' }}>
+                    {isBn
+                      ? `মোট উত্তর: ${Object.keys(pickedMcq).length}/${mcqs.length} · সঠিক: ${mcqs.reduce((acc, q, i) => acc + (pickedMcq[i] === q.correctIndex ? 1 : 0), 0)}`
+                      : `Answered: ${Object.keys(pickedMcq).length}/${mcqs.length} · Score: ${mcqs.reduce((acc, q, i) => acc + (pickedMcq[i] === q.correctIndex ? 1 : 0), 0)}`}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const md = mcqs
+                        .map(
+                          (q, i) =>
+                            `### ${i + 1}. ${q.question}\n${q.options.map((o, oi) => `- ${oi === q.correctIndex ? '**[✓]** ' : ''}${o}`).join('\n')}\n> ${q.explanation}`
+                        )
+                        .join('\n\n');
+                      onSaveToNotebook({
+                        title: `${subject} MCQ Set: ${prompt.trim() || 'Practice'}`,
+                        subject,
+                        chapter: 'AI MCQ Bank',
+                        content: md,
+                        bookmarked: true,
+                      });
+                      setSavedMcqSet(true);
+                    }}
+                    className="fm-btn-secondary px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    style={{ color: savedMcqSet ? 'var(--fm-green)' : 'var(--fm-gold)' }}
+                  >
+                    <NotebookPen className="w-3.5 h-3.5" />
+                    <span>{savedMcqSet ? (isBn ? 'সব MCQ সেভ হয়েছে' : 'MCQs Saved') : (isBn ? 'সব MCQ নোটবুকে সেভ' : 'Save MCQs to Notebook')}</span>
+                  </button>
+                </div>
+
                 {mcqs.map((q, idx) => {
                   const chosen = pickedMcq[idx];
                   const answered = chosen !== undefined;
                   return (
                     <div key={idx} className="p-4 rounded-xl border space-y-2" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
                       <div className="text-xs font-bold">
-                        {idx + 1}. {q.question}
+                        {idx + 1}. {cleanMathText(q.question)}
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         {q.options.map((opt, oIdx) => {
@@ -831,14 +1011,14 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
                               className="px-3 py-2 rounded-lg border text-left text-xs font-semibold cursor-pointer"
                               style={{ background: 'var(--fm-surface)', borderColor: border }}
                             >
-                              {opt}
+                              {cleanMathText(opt)}
                             </button>
                           );
                         })}
                       </div>
                       {answered && (
                         <div className="text-[11px]" style={{ color: chosen === q.correctIndex ? 'var(--fm-green)' : 'var(--fm-gold)' }}>
-                          {q.explanation}
+                          {cleanMathText(q.explanation)}
                         </div>
                       )}
                     </div>

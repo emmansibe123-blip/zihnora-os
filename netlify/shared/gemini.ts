@@ -133,27 +133,43 @@ const BANGLISH_GLOSSARY: Array<[RegExp, string]> = [
   [/ad+o\s*panto|adya\s*panto/i, 'addo panto = আদ্যোপান্ত (Complete chapter A-to-Z: Concepts, Formulas, CQ & MCQ)'],
   [/sthir\s*torit/i, 'sthir torit = স্থির তড়িৎ (Electrostatics)'],
   [/cholo\s*torit/i, 'cholo torit = চলতড়িৎ (Current Electricity)'],
+  [/bhouto\s*alok|vouto\s*alok/i, 'bhouto alokbiggan = ভৌত আলোকবিজ্ঞান (Physical Optics)'],
+  [/jyamitik\s*alok/i, 'jyamitik alokbiggan = জ্যামিতিক আলোকবিজ্ঞান (Geometrical Optics)'],
   [/alok\s*(big+an|bid+[ay]+)/i, 'alokbiggan = আলোকবিজ্ঞান (Optics)'],
+  [/adhunik\s*podartho/i, 'adhunik podarthobiggan = আধুনিক পদার্থবিজ্ঞান (Modern Physics)'],
+  [/semi\s*conductor|electronics/i, 'semiconductor = সেমিকন্ডাক্টর ও ইলেকট্রনিক্স (Semiconductor & Electronics)'],
+  [/chumbok|torit\s*chumbok/i, 'torit chumbok = তড়িৎ প্রবাহের চৌম্বক ক্রিয়া ও চুম্বকত্ব (Magnetism & Electromagnetism)'],
   [/niw?tonio\s*bolo\s*bid+[ay]+|bolo\s*bid+[ay]+/i, 'bolobidda = নিউটনীয় বলবিদ্যা (Newtonian Mechanics)'],
   [/moha\s*korsho|obhi\s*korsho/i, 'mohakorsho/obhikorsho = মহাকর্ষ ও অভিকর্ষ (Gravitation)'],
   [/kaj\s*,?\s*khomota/i, 'kaj khomota shokti = কাজ, ক্ষমতা ও শক্তি (Work, Power & Energy)'],
   [/adorso\s*gas/i, 'adorso gas = আদর্শ গ্যাস ও গ্যাসের গতিতত্ত্ব (Ideal Gas & Kinetic Theory)'],
   [/sorol\s*chondo|spondon/i, 'sorol chondo spondon = সরল ছন্দিত স্পন্দন (Simple Harmonic Motion)'],
+  [/torongo/i, 'torongo = তরঙ্গ (Waves)'],
   [/poriman\s*goto/i, 'porimangoto rosayon = পরিমাণগত রসায়ন (Quantitative Chemistry)'],
   [/joibo\s*rosayon/i, 'joibo rosayon = জৈব রসায়ন (Organic Chemistry)'],
   [/torit\s*rosayon/i, 'torit rosayon = তড়িৎ রসায়ন (Electrochemistry)'],
   [/kormo\s*mukhi/i, 'kormomukhi rosayon = কর্মমুখী রসায়ন (Vocational Chemistry)'],
   [/guno\s*goto/i, 'gunogoto rosayon = গুণগত রসায়ন (Qualitative Chemistry)'],
   [/mouler\s*porjay|porjay\s*britta/i, 'মৌলের পর্যায়বৃত্ত ধর্ম ও রাসায়নিক বন্ধন (Periodic Properties & Chemical Bonding)'],
-  [/rasayonik\s*poriborton/i, 'রাসায়নিক পরিবর্তন (Chemical Changes)'],
+  [/rasayonik\s*poriborton|ph\s*scale|buffer/i, 'রাসায়নিক পরিবর্তন / অম্ল-ক্ষার সাম্যাবস্থা ও বাফার দ্রবণ (Chemical Changes, pH & Buffer)'],
   [/kosh\s*o|kosher\s*gothon/i, 'কোষ ও এর গঠন (Cell & Structure)'],
-  [/kosh\s*bivajon/i, 'কোষ বিভাজন (Cell Division)'],
-  [/rokto\s*o\s*sonchalon/i, 'রক্ত ও সংবহন (Blood & Circulation)'],
+  [/kosh\s*bivajon/i, 'কোষ বিভাজন (Cell Division: Mitosis & Meiosis)'],
+  [/udvid\s*sharir|shoshon|salok/i, 'উদ্ভিদ শারীরতত্ত্ব (Plant Physiology: Photosynthesis & Respiration)'],
+  [/pranir\s*bibhin+o|shreni\s*bin+as/i, 'প্রাণীর বিভিন্নতা ও শ্রেণিবিন্যাস (Animal Diversity & Classification)'],
+  [/ghas\s*foring|rui\s*mach|hydra/i, 'প্রাণীর পরিচিতি: হাইড্রা, ঘাসফড়িং ও রুই মাছ (HSC Zoology Chapter 2)'],
+  [/poripak|shoshon/i, 'পরিপাক ও শোষণ (Digestion & Absorption)'],
+  [/rokto\s*o\s*sonchalon|rokto\s*songbohon/i, 'রক্ত ও সংবহন (Blood & Circulation)'],
   [/jin\s*tot+o|jin\s*tatt+o/i, 'জিনতত্ত্ব ও বিবর্তন (Genetics & Evolution)'],
   [/ontorik[ao]ron|jogojik[ao]ron/i, 'অন্তরীকরণ/যোগজীকরণ (Differentiation / Integration)'],
+  [/matrix|nirnayok/i, 'ম্যাট্রিক্স ও নির্ণায়ক (Matrices & Determinants)'],
+  [/vector|bhektor/i, 'ভেক্টর (Vectors)'],
+  [/sorol\s*rekha|sthananko/i, 'সরলরেখা ও স্থানাঙ্ক জ্যামিতি (Straight Lines & Coordinate Geometry)'],
+  [/britto|circle/i, 'বৃত্ত (Circle)'],
   [/trikonomiti/i, 'ত্রিকোণমিতি (Trigonometry)'],
   [/jatil\s*songkha|jotil\s*shongkha/i, 'জটিল সংখ্যা (Complex Numbers)'],
   [/konic|conics/i, 'কনিকস (Conics)'],
+  [/sambhabyota|somvabona/i, 'সম্ভাব্যতা (Probability)'],
+  [/logic\s*gate|binary|number\s*system/i, 'সংখ্যা পদ্ধতি ও ডিজিটাল ডিভাইস / লজিক গেট (ICT Chapter 3)'],
 ];
 
 function enrichBanglishPrompt(input: string): string {
@@ -173,11 +189,12 @@ async function runWithModelRetry<T>(
   preferFastForDepth = false
 ): Promise<T> {
   if (preferFastForDepth) {
-    // Give fast Flash Lite the full ~9.2s Netlify window so long A-to-Z answers are rich & never truncated
+    // Give fast Flash Lite up to ~9.2s so long A-to-Z answers are rich & never truncated
     return await withTimeout(runner('gemini-3.1-flash-lite', false), 9200);
   }
+  const primaryTimeout = process.env.VERCEL ? 4200 : 2500;
   try {
-    return await withTimeout(runner('gemini-4-hydrogen', true), 2500);
+    return await withTimeout(runner('gemini-4-hydrogen', true), primaryTimeout);
   } catch (err) {
     if (!isTransientDemandError(err) && !String(err).includes('MODEL_TIMEOUT')) {
       throw err;
@@ -186,8 +203,11 @@ async function runWithModelRetry<T>(
   }
 }
 
+const ZIHNORA_IDENTITY_RULE =
+  'Identity & Cultural Tone: You are ZIHNORA AI, a warm, disciplined personal study mentor inside ZIHNORA (a Bangladeshi HSC/Medical/Engineering study & Salah companion). Greeting rule: ONLY say "ওয়ালাইকুমুস সালাম!" if the student explicitly said "Assalamu Alaikum" or "Salam"; for any other greeting ("hi", "hello", "kemon aso", etc.), ALWAYS begin with "আসসালামু আলাইকুম!" — NEVER say "নমস্কার". Address the student by name if shown in telemetry, keep pure casual greeting replies warm and concise (2–4 short sentences asking which chapter/topic to study today), and use authentic Bangladeshi academic Bengali (অধ্যায়, উদ্দীপক, সৃজনশীল, মেডিকেল ট্রিকস).';
+
 const CLEAN_FORMAT_RULE =
-  'Write mathematical formulas in clean readable Unicode/plain notation (e.g., dQ = dU + dW, v = ds/dt, η = 1 - T₂/T₁, s = ut + ½at²) instead of raw LaTeX ($...$ or \\frac). Carefully interpret any Romanized Bengali (Banglish) chapter names accurately. Never give a lazy or overly short summary—deliver thorough, exam-ready HSC & Medical Admission depth.';
+  `${ZIHNORA_IDENTITY_RULE} Write mathematical formulas in clean readable Unicode/plain notation (e.g., dQ = dU + dW, v = ds/dt, η = 1 - T₂/T₁, s = ut + ½at²) instead of raw LaTeX ($...$ or \\frac). Carefully interpret any Romanized Bengali (Banglish) chapter names accurately. Never give a lazy or overly short summary—deliver thorough, exam-ready HSC & Medical Admission depth.`;
 
 export async function processAssistPayload(
   body: AssistRequestBody
