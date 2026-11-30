@@ -297,8 +297,8 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
   };
 
   const staticHostWarning = isBn
-    ? 'Netlify-এ স্থায়ীভাবে AI চালু রাখতে শুধু dist ফোল্ডার আপলোড না করে পুরো প্রজেক্ট (netlify.toml + netlify/functions সহ) GitHub/CLI দিয়ে ডিপ্লয় করুন এবং Netlify Dashboard > Environment variables-এ GEMINI_API_KEY যোগ করুন। অথবা সরাসরি AI Studio লাইভ সার্ভার লিংক থেকে ওপেন করুন।'
-    : 'To run Gemini AI permanently on Netlify, deploy the full repo (with netlify.toml + netlify/functions) instead of static dist-only upload, add GEMINI_API_KEY in Netlify Environment variables, and redeploy—or open ZIHNORA via the live AI Studio server URL.';
+    ? 'Vercel বা Netlify-এ স্থায়ীভাবে AI চালু রাখতে GitHub রিপোজিটরি ইমপোর্ট করে ডিপ্লয় করুন এবং Hosting Dashboard > Environment Variables-এ GEMINI_API_KEY যোগ করুন (অথবা AI Studio লাইভ সার্ভার লিংক থেকে ওপেন করুন)।'
+    : 'To run Gemini AI permanently on Vercel or Netlify, deploy the full GitHub repo and add GEMINI_API_KEY in Environment Variables—or open ZIHNORA via the live AI Studio server URL.';
 
   const nonJsonFailureMsg = (status?: number) => {
     if (serverStatus.reachable || status === 502 || status === 504) {
@@ -483,14 +483,14 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
                   ? 'সার্ভার সংযুক্ত হয়েছে — এখন শুধু GEMINI_API_KEY সেট করা বাকি'
                   : 'Server Connected — Add GEMINI_API_KEY to Activate AI'
                 : isBn
-                  ? 'Netlify ও সার্ভারে স্থায়ীভাবে AI চালু করার সমাধান'
-                  : 'Permanent AI Setup for Netlify & Live Hosting'}
+                  ? 'Vercel / Netlify-এ স্থায়ীভাবে AI চালু করার সমাধান'
+                  : 'Permanent AI Setup for Vercel, Netlify & Live Hosting'}
             </div>
             <p className="mt-1" style={{ color: 'var(--fm-muted)' }}>
               {serverStatus.reachable
                 ? isBn
-                  ? 'Netlify Site configuration > Environment variables (অথবা AI Studio Secrets)-এ GEMINI_API_KEY যোগ করে Redeploy করুন।'
-                  : 'Add GEMINI_API_KEY in Netlify Site configuration > Environment variables (or AI Studio Secrets) and redeploy.'
+                  ? 'আপনার Hosting Settings > Environment Variables (Vercel / Netlify / AI Studio)-এ GEMINI_API_KEY যোগ করে Redeploy করুন।'
+                  : 'Add GEMINI_API_KEY in your Hosting Settings > Environment Variables (Vercel / Netlify / AI Studio) and redeploy.'
                 : staticHostWarning}
             </p>
           </div>

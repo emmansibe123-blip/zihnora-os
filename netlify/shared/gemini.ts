@@ -28,6 +28,15 @@ export function isGeminiConfigured(): boolean {
   return Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY');
 }
 
+export function getHealthPayload() {
+  return {
+    ok: true,
+    aiConfigured: isGeminiConfigured(),
+    model: 'gemini-4-hydrogen',
+    mode: process.env.VERCEL ? 'vercel-serverless' : 'netlify-serverless',
+  };
+}
+
 export function getGeminiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
@@ -180,16 +189,18 @@ async function runWithModelRetry<T>(
 const CLEAN_FORMAT_RULE =
   'Write mathematical formulas in clean readable Unicode/plain notation (e.g., dQ = dU + dW, v = ds/dt, η = 1 - T₂/T₁, s = ut + ½at²) instead of raw LaTeX ($...$ or \\frac). Carefully interpret any Romanized Bengali (Banglish) chapter names accurately. Never give a lazy or overly short summary—deliver thorough, exam-ready HSC & Medical Admission depth.';
 
-export async function handleAssistRequest(body: AssistRequestBody): Promise<Response> {
+export async function processAssistPayload(
+  body: AssistRequestBody
+): Promise<{ status: number; data: unknown }> {
   const ai = getGeminiClient();
   if (!ai) {
-    return jsonResponse(
-      {
+    return {
+      status: 503,
+      data: {
         error:
-          'GEMINI_API_KEY is not configured on Netlify. Add GEMINI_API_KEY in Netlify Site configuration > Environment variables and redeploy.',
+          'GEMINI_API_KEY is not configured on the server. Add GEMINI_API_KEY in your hosting Environment variables and redeploy.',
       },
-      503
-    );
+    };
   }
 
   const mode: AssistMode =
@@ -205,7 +216,7 @@ export async function handleAssistRequest(body: AssistRequestBody): Promise<Resp
     typeof body.contextSummary === 'string' ? body.contextSummary.trim().slice(0, 1500) : '';
 
   if (!userPrompt && mode !== 'strategy') {
-    return jsonResponse({ error: 'Please enter a topic, lecture text, or question first.' }, 400);
+    return { status: 400, data: { error: 'Please enter a topic, lecture text, or question first.' } };
   }
 
   const langDirective =
@@ -252,10 +263,13 @@ export async function handleAssistRequest(body: AssistRequestBody): Promise<Resp
       );
 
       const parsed = JSON.parse((response.text ?? '{"questions":[]}').trim());
-      return jsonResponse({
-        mode: 'mcq',
-        questions: Array.isArray(parsed.questions) ? parsed.questions : [],
-      });
+      return {
+        status: 200,
+        data: {
+          mode: 'mcq',
+          questions: Array.isArray(parsed.questions) ? parsed.questions : [],
+        },
+      };
     }
 
     let systemInstruction = `You are ZIHNORA Academic Study Tutor for serious HSC, Engineering, and Medical Admission students. ${langDirective} ${CLEAN_FORMAT_RULE} Format cleanly with clear headings and bullet points. Cover every requested concept, formula (with variables & units), worked mathematical examples, and exam traps thoroughly (around 500–750 words).`;
@@ -282,26 +296,36 @@ export async function handleAssistRequest(body: AssistRequestBody): Promise<Resp
       deep || mode === 'notes' || mode === 'strategy'
     );
 
-    return jsonResponse({
-      mode,
-      text: response.text ?? '',
-    });
+    return {
+      status: 200,
+      data: {
+        mode,
+        text: response.text ?? '',
+      },
+    };
   } catch (err: unknown) {
     const { status, message } = extractReadableError(err);
-    return jsonResponse({ error: message }, status);
+    return { status, data: { error: message } };
   }
 }
 
-export async function handleChatRequest(body: ChatRequestBody): Promise<Response> {
+export async function handleAssistRequest(body: AssistRequestBody): Promise<Response> {
+  const result = await processAssistPayload(body);
+  return jsonResponse(result.data, result.status);
+}
+
+export async function processChatPayload(
+  body: ChatRequestBody
+): Promise<{ status: number; data: unknown }> {
   const ai = getGeminiClient();
   if (!ai) {
-    return jsonResponse(
-      {
+    return {
+      status: 503,
+      data: {
         error:
-          'GEMINI_API_KEY is not configured on Netlify. Add GEMINI_API_KEY in Netlify Site configuration > Environment variables and redeploy.',
+          'GEMINI_API_KEY is not configured on the server. Add GEMINI_API_KEY in your hosting Environment variables and redeploy.',
       },
-      503
-    );
+    };
   }
 
   const language = body.language === 'bn' ? 'bn' : 'en';
@@ -316,7 +340,7 @@ export async function handleChatRequest(body: ChatRequestBody): Promise<Response
     typeof body.contextSummary === 'string' ? body.contextSummary.trim().slice(0, 1200) : '';
 
   if (!rawMessage) {
-    return jsonResponse({ error: 'Please write a question or message first.' }, 400);
+    return { status: 400, data: { error: 'Please write a question or message first.' } };
   }
 
   const langDirective =
@@ -349,9 +373,14 @@ export async function handleChatRequest(body: ChatRequestBody): Promise<Response
       },
       deep
     );
-    return jsonResponse({ reply: response.text ?? '' });
+    return { status: 200, data: { reply: response.text ?? '' } };
   } catch (err: unknown) {
     const { status, message: errMessage } = extractReadableError(err);
-    return jsonResponse({ error: errMessage }, status);
+    return { status, data: { error: errMessage } };
   }
+}
+
+export async function handleChatRequest(body: ChatRequestBody): Promise<Response> {
+  const result = await processChatPayload(body);
+  return jsonResponse(result.data, result.status);
 }
