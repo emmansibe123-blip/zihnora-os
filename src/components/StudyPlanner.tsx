@@ -1,0 +1,2069 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowRightCircle,
+  ArrowUp,
+  BookOpen,
+  Bookmark,
+  CalendarClock,
+  Check,
+  CheckCircle2,
+  ClipboardCheck,
+  Clock,
+  Download,
+  Edit3,
+  FileText,
+  FolderOpen,
+  Layers,
+  Link2,
+  ListTodo,
+  NotebookPen,
+  PenLine,
+  Plus,
+  Repeat,
+  RotateCcw,
+  Sparkles,
+  Stethoscope,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import type {
+  AcademicMode,
+  ChapterStatus,
+  ChapterTopic,
+  DigitalNote,
+  FlashcardItem,
+  FocusmateState,
+  MistakeEntry,
+  MockTestResult,
+  PriorityLevel,
+  StudyResource,
+  StudyTask,
+} from '../types';
+import {
+  DEFAULT_SUBJECTS,
+  addDaysToDateKey,
+  daysUntilDate,
+  getDateKey,
+} from '../utils/storage';
+import {
+  PRACTICE_CQ_BANK,
+  PRACTICE_MCQ_BANK,
+  getPresetChaptersForMode,
+} from '../data/academicData';
+import {
+  deleteResourceFileFromIDB,
+  getResourceFileFromIDB,
+  saveResourceFileToIDB,
+} from '../utils/idb';
+
+interface StudyPlannerProps {
+  state: FocusmateState;
+  onAddTask: (
+    title: string,
+    subject: string,
+    priority: PriorityLevel,
+    date: string,
+    recurring?: 'none' | 'daily' | 'weekly'
+  ) => void;
+  onEditTask: (id: string, patch: Partial<Omit<StudyTask, 'id' | 'createdAt'>>) => void;
+  onToggleTask: (id: string) => void;
+  onDeleteTask: (id: string) => void;
+  onReorderTask: (id: string, direction: 'up' | 'down') => void;
+  onAddExam: (title: string, subject: string, examDate: string) => void;
+  onDeleteExam: (id: string) => void;
+  onAutoGeneratePlan: () => number;
+  onAddChapter: (
+    subject: string,
+    chapterName: string,
+    lecturesTotal?: number,
+    lectureAvgMinutes?: number
+  ) => void;
+  onUpdateChapter: (id: string, patch: Partial<Omit<ChapterTopic, 'id'>>) => void;
+  onDeleteChapter: (id: string) => void;
+  onSetAcademicMode: (mode: AcademicMode) => void;
+  onLoadPresetChapters: (mode: AcademicMode) => number;
+  onConvertNoteToTask: (noteId: string) => void;
+  onDeleteNote: (noteId: string) => void;
+  onAddFlashcard: (item: Omit<FlashcardItem, 'id' | 'createdAt' | 'reviewCount'>) => void;
+  onUpdateFlashcard: (id: string, patch: Partial<FlashcardItem>) => void;
+  onDeleteFlashcard: (id: string) => void;
+  onSaveDigitalNote: (note: Omit<DigitalNote, 'id' | 'updatedAt'>, existingId?: string) => void;
+  onDeleteDigitalNote: (id: string) => void;
+  onAddMistake: (entry: Omit<MistakeEntry, 'id' | 'createdAt'>) => void;
+  onToggleMistakeResolved: (id: string) => void;
+  onDeleteMistake: (id: string) => void;
+  onRecordMockTest: (res: Omit<MockTestResult, 'id'>) => void;
+  onAddResource: (res: Omit<StudyResource, 'id' | 'addedAt'>) => void;
+  onDeleteResource: (id: string) => void;
+}
+
+type PlannerTab = 'tasks' | 'syllabus' | 'flashcards' | 'notebook' | 'practice';
+
+export const StudyPlanner: React.FC<StudyPlannerProps> = ({
+  state,
+  onAddTask,
+  onEditTask,
+  onToggleTask,
+  onDeleteTask,
+  onReorderTask,
+  onAddExam,
+  onDeleteExam,
+  onAutoGeneratePlan,
+  onAddChapter,
+  onUpdateChapter,
+  onDeleteChapter,
+  onSetAcademicMode,
+  onLoadPresetChapters,
+  onConvertNoteToTask,
+  onDeleteNote,
+  onAddFlashcard,
+  onUpdateFlashcard,
+  onDeleteFlashcard,
+  onSaveDigitalNote,
+  onDeleteDigitalNote,
+  onAddMistake,
+  onToggleMistakeResolved,
+  onDeleteMistake,
+  onRecordMockTest,
+  onAddResource,
+  onDeleteResource,
+}) => {
+  const isBn = state.settings.language === 'bn';
+  const todayKey = getDateKey();
+  const [activeTab, setActiveTab] = useState<PlannerTab>('tasks');
+
+  const allSubjects = useMemo(
+    () =>
+      Array.from(
+        new Set([...DEFAULT_SUBJECTS, 'General Knowledge', ...state.customSubjects])
+      ),
+    [state.customSubjects]
+  );
+
+  // Task state
+  const [title, setTitle] = useState('');
+  const [subject, setSubject] = useState(allSubjects[0] ?? 'Physics');
+  const [priority, setPriority] = useState<PriorityLevel>('High');
+  const [date, setDate] = useState(todayKey);
+  const [recurring, setRecurring] = useState<'none' | 'daily' | 'weekly'>('none');
+  const [taskFilter, setTaskFilter] = useState<'all' | 'pending' | 'done'>('all');
+
+  // Task editing
+  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editSubject, setEditSubject] = useState('');
+  const [editPriority, setEditPriority] = useState<PriorityLevel>('Medium');
+  const [editDate, setEditDate] = useState(todayKey);
+
+  // Exam state
+  const [examTitle, setExamTitle] = useState('');
+  const [examSubject, setExamSubject] = useState(allSubjects[0] ?? 'Physics');
+  const [examDate, setExamDate] = useState(todayKey);
+  const [planNotice, setPlanNotice] = useState<string | null>(null);
+
+  // Chapter state
+  const [chapSubject, setChapSubject] = useState(allSubjects[0] ?? 'Physics');
+  const [chapName, setChapName] = useState('');
+  const [chapLectures, setChapLectures] = useState('10');
+  const [chapLecMins, setChapLecMins] = useState('45');
+  const [chapFilterBookmarked, setChapFilterBookmarked] = useState(false);
+  const [chapSubjectFilter, setChapSubjectFilter] = useState('ALL');
+
+  // Flashcards state (SRS 2.0)
+  const [fcFront, setFcFront] = useState('');
+  const [fcBack, setFcBack] = useState('');
+  const [fcSubject, setFcSubject] = useState(allSubjects[0] ?? 'Biology');
+  const [fcTopic, setFcTopic] = useState('');
+  const [fcSubjectFilter, setFcSubjectFilter] = useState('ALL');
+  const [fcQueueMode, setFcQueueMode] = useState<'due' | 'all'>('due');
+  const [fcIndex, setFcIndex] = useState(0);
+  const [fcFlipped, setFcFlipped] = useState(false);
+
+  // Digital Notes & Mistake state
+  const [noteTitle, setNoteTitle] = useState('');
+  const [noteSubject, setNoteSubject] = useState(allSubjects[0] ?? 'Physics');
+  const [noteChapter, setNoteChapter] = useState('');
+  const [noteContent, setNoteContent] = useState('');
+  const [editingNoteId, setEditingNoteId] = useState<string | undefined>(undefined);
+  const [noteSearch, setNoteSearch] = useState('');
+
+  const [mkSubject, setMkSubject] = useState(allSubjects[0] ?? 'Biology');
+  const [mkTopic, setMkTopic] = useState('');
+  const [mkSummary, setMkSummary] = useState('');
+  const [mkReason, setMkReason] = useState('');
+  const [mkCorrection, setMkCorrection] = useState('');
+
+  // Practice MCQ / CQ & Resource Library state
+  const [mcqModeFilter, setMcqModeFilter] = useState<'all' | 'hsc' | 'medical'>('all');
+  const [mcqAnswers, setMcqAnswers] = useState<Record<string, number>>({});
+  const [mcqSubmitted, setMcqSubmitted] = useState(false);
+  const [openCQId, setOpenCQId] = useState<string | null>(null);
+  const [resTitle, setResTitle] = useState('');
+  const [resSubject, setResSubject] = useState(allSubjects[0] ?? 'Physics');
+  const [resUrl, setResUrl] = useState('');
+  const [resNotice, setResNotice] = useState<string | null>(null);
+
+  const notify = (msg: string) => {
+    setPlanNotice(msg);
+    window.setTimeout(() => setPlanNotice(null), 3200);
+  };
+
+  const handleCreateTask = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!title.trim()) return;
+    onAddTask(title.trim(), subject, priority, date, recurring);
+    setTitle('');
+  };
+
+  const beginEdit = (t: StudyTask) => {
+    setEditingTaskId(t.id);
+    setEditTitle(t.title);
+    setEditSubject(t.subject);
+    setEditPriority(t.priority);
+    setEditDate(t.date);
+  };
+
+  const saveEdit = () => {
+    if (!editingTaskId || !editTitle.trim()) return;
+    onEditTask(editingTaskId, {
+      title: editTitle.trim(),
+      subject: editSubject,
+      priority: editPriority,
+      date: editDate,
+    });
+    setEditingTaskId(null);
+  };
+
+  const handleCreateExam = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!examTitle.trim() || !examDate) return;
+    onAddExam(examTitle.trim(), examSubject, examDate);
+    setExamTitle('');
+  };
+
+  const handleAutoPlan = () => {
+    const added = onAutoGeneratePlan();
+    if (added > 0) {
+      notify(
+        isBn
+          ? `আসন্ন পরীক্ষার কাউন্টডাউন অনুযায়ী ${added}টি স্মার্ট স্টাডি টাস্ক তৈরি হয়েছে!`
+          : `Generated ${added} smart study task(s) from your exam countdowns!`
+      );
+    } else {
+      notify(
+        isBn
+          ? 'আগে একটি আসন্ন পরীক্ষা যোগ করুন অথবা আজকের প্ল্যান আগেই তৈরি আছে।'
+          : 'Add an upcoming exam countdown first, or daily tasks are already up to date.'
+      );
+    }
+  };
+
+  const handleCreateChapter = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!chapName.trim()) return;
+    onAddChapter(
+      chapSubject,
+      chapName.trim(),
+      Math.max(1, Math.min(100, Number(chapLectures) || 10)),
+      Math.max(10, Math.min(240, Number(chapLecMins) || 45))
+    );
+    setChapName('');
+  };
+
+  const filteredTasks = useMemo(() => {
+    if (taskFilter === 'pending') return state.tasks.filter((t) => !t.done);
+    if (taskFilter === 'done') return state.tasks.filter((t) => t.done);
+    return state.tasks;
+  }, [state.tasks, taskFilter]);
+
+  const pendingCount = state.tasks.filter((t) => !t.done).length;
+  const doneCount = state.tasks.filter((t) => t.done).length;
+
+  // Lecture & Syllabus stats
+  const syllabusStats = useMemo(() => {
+    const totalChapters = state.chapters.length;
+    const avgMastery =
+      totalChapters > 0
+        ? Math.round(
+            state.chapters.reduce((acc, c) => acc + c.progressPercent, 0) / totalChapters
+          )
+        : 0;
+    let totalLectures = 0;
+    let doneLectures = 0;
+    let remainingMinutes = 0;
+    state.chapters.forEach((c) => {
+      const tot = c.lecturesTotal ?? 0;
+      const done = Math.min(tot, c.lecturesCompleted ?? 0);
+      const avg = c.lectureAvgMinutes ?? 45;
+      totalLectures += tot;
+      doneLectures += done;
+      remainingMinutes += Math.max(0, tot - done) * avg;
+    });
+    return {
+      totalChapters,
+      avgMastery,
+      totalLectures,
+      doneLectures,
+      remainingHours: (remainingMinutes / 60).toFixed(1),
+    };
+  }, [state.chapters]);
+
+  const visibleChapters = useMemo(() => {
+    return state.chapters.filter((ch) => {
+      if (chapFilterBookmarked && !ch.bookmarked) return false;
+      if (chapSubjectFilter !== 'ALL' && ch.subject !== chapSubjectFilter) return false;
+      return true;
+    });
+  }, [chapFilterBookmarked, chapSubjectFilter, state.chapters]);
+
+  // Flashcards SRS 2.0 due queue & progression
+  const filteredFlashcards = useMemo(() => {
+    return state.flashcards.filter(
+      (f) => fcSubjectFilter === 'ALL' || f.subject === fcSubjectFilter
+    );
+  }, [fcSubjectFilter, state.flashcards]);
+
+  const dueFlashcards = useMemo(() => {
+    return filteredFlashcards.filter((f) => f.nextReviewDate <= todayKey);
+  }, [filteredFlashcards, todayKey]);
+
+  const masteredFlashcardsCount = useMemo(() => {
+    return state.flashcards.filter((f) => f.stageDays >= 15).length;
+  }, [state.flashcards]);
+
+  const deckCards =
+    fcQueueMode === 'due' && dueFlashcards.length > 0 ? dueFlashcards : filteredFlashcards;
+  const activeCard = deckCards.length > 0 ? deckCards[fcIndex % deckCards.length] : null;
+
+  const nextStageAfterGood = (current: 1 | 3 | 7 | 15 | 30): 1 | 3 | 7 | 15 | 30 => {
+    if (current === 1) return 3;
+    if (current === 3) return 7;
+    if (current === 7) return 15;
+    return 30;
+  };
+
+  const nextStageAfterEasy = (current: 1 | 3 | 7 | 15 | 30): 1 | 3 | 7 | 15 | 30 => {
+    if (current === 1) return 7;
+    if (current === 3) return 15;
+    return 30;
+  };
+
+  const handleRateFlashcard = (stageDays: 1 | 3 | 7 | 15 | 30) => {
+    if (!activeCard) return;
+    onUpdateFlashcard(activeCard.id, {
+      stageDays,
+      nextReviewDate: addDaysToDateKey(todayKey, stageDays),
+      reviewCount: activeCard.reviewCount + 1,
+    });
+    setFcFlipped(false);
+    setFcIndex((i) => i + 1);
+  };
+
+  const handleLoadStarterFlashcards = () => {
+    const starterDeck: Array<{ subject: string; topic: string; front: string; back: string }> = [
+      {
+        subject: 'Biology',
+        topic: 'Human Physiology · Heart',
+        front: 'মানব হৃদপিণ্ডের স্বাভাবিক পেসমেকার কোনটি ও এর স্পন্দন হার কত?',
+        back: 'SA Node (Sinoatrial Node) — ডান অলিন্দের প্রাচীরে অবস্থিত; স্বাভাবিক হার ৭০–৮০ বার/মিনিট।',
+      },
+      {
+        subject: 'Biology',
+        topic: 'Respiration · Krebs Cycle',
+        front: 'প্রতিটি অ্যাসিটাইল-CoA অণু ক্রেবস চক্রে প্রবেশ করলে কয়টি NADH ও FADH2 উৎপন্ন হয়?',
+        back: '৩টি NADH, ১টি FADH2 এবং ১টি GTP (মোট ১২ ATP সমতুল্য প্রতি চক্রে)।',
+      },
+      {
+        subject: 'Physics',
+        topic: 'Thermodynamics · Carnot Engine',
+        front: 'কার্নো ইঞ্জিনের দক্ষতা (η) সূত্রটি কী?',
+        back: 'η = 1 - (T2 / T1), যেখানে T1 = উৎসের তাপমাত্রা (কেলভিন) এবং T2 = গ্রাহকের তাপমাত্রা (কেলভিন)।',
+      },
+      {
+        subject: 'Physics',
+        topic: 'Electrostatics · Gauss Law',
+        front: 'গাউসের সূত্র অনুযায়ী আবদ্ধ তলের মোট তড়িৎ ফ্লাক্স (Φ) সমান কী?',
+        back: 'Φ = q_enclosed / ε₀ (আবদ্ধ মোট আধান ÷ শূন্য মাধ্যমের ভেদ্যতা)।',
+      },
+      {
+        subject: 'Chemistry',
+        topic: 'Organic ·SN1 vs SN2',
+        front: 'SN1 এবং SN2 বিক্রিয়ার সক্রিয়তার ক্রম (Alkyl Halide) কী?',
+        back: 'SN1: 3° > 2° > 1° > CH3X (কার্বোক্যাটায়ন স্থায়িত্ব)। SN2: CH3X > 1° > 2° > 3° (স্টেরিক বাধা কম)।',
+      },
+      {
+        subject: 'Chemistry',
+        topic: 'Quantitative · pH Buffer',
+        front: 'অ্যাসিডিক বাফার দ্রবণের হেন্ডারসন-হ্যাসেলবাল্ক সমীকরণ কী?',
+        back: 'pH = pKa + log([Salt] / [Acid])।',
+      },
+      {
+        subject: 'Higher Mathematics',
+        topic: 'Calculus · Standard Limit',
+        front: 'lim (x→0) (sin x / x) এবং lim (x→0) (1 + x)^(1/x) এর মান কত?',
+        back: 'lim(sin x / x) = 1 (x রেডিয়ানে) এবং lim(1 + x)^(1/x) = e ≈ 2.718।',
+      },
+      {
+        subject: 'English',
+        topic: 'Medical Grammar · Subjunctive',
+        front: 'Which verb form follows "It is essential that he ___ on time"?',
+        back: 'Base form ("be"): "It is essential that he be on time." (Mandative Subjunctive).',
+      },
+    ];
+
+    const existingFronts = new Set(state.flashcards.map((f) => f.front.trim().toLowerCase()));
+    let added = 0;
+    starterDeck.forEach((card) => {
+      if (!existingFronts.has(card.front.trim().toLowerCase())) {
+        onAddFlashcard({
+          front: card.front,
+          back: card.back,
+          subject: card.subject,
+          topic: card.topic,
+          stageDays: 1,
+          nextReviewDate: todayKey,
+        });
+        added += 1;
+      }
+    });
+    notify(
+      added > 0
+        ? isBn
+          ? `HSC ও মেডিকেল প্রস্তুতির ${added}টি SRS 2.0 ফ্ল্যাশকার্ড যোগ হয়েছে!`
+          : `Added ${added} HSC/Medical starter SRS 2.0 flashcards!`
+        : isBn
+          ? 'স্টার্টার ডেকের সব কার্ড আগেই যোগ করা আছে।'
+          : 'Starter deck cards are already in your collection.'
+    );
+  };
+
+  // Filtered digital notes
+  const filteredNotes = useMemo(() => {
+    const q = noteSearch.trim().toLowerCase();
+    if (!q) return state.digitalNotes;
+    return state.digitalNotes.filter(
+      (n) =>
+        n.title.toLowerCase().includes(q) ||
+        n.subject.toLowerCase().includes(q) ||
+        n.chapter.toLowerCase().includes(q) ||
+        n.content.toLowerCase().includes(q)
+    );
+  }, [noteSearch, state.digitalNotes]);
+
+  // MCQ Bank filter
+  const visibleMCQs = useMemo(() => {
+    return PRACTICE_MCQ_BANK.filter(
+      (q) => mcqModeFilter === 'all' || q.mode === mcqModeFilter
+    );
+  }, [mcqModeFilter]);
+
+  const handleSubmitMCQTest = () => {
+    let score = 0;
+    const weakSet = new Set<string>();
+    visibleMCQs.forEach((q) => {
+      const picked = mcqAnswers[q.id];
+      if (picked === q.correctIndex) {
+        score++;
+      } else {
+        weakSet.add(`${q.subject}: ${q.topic}`);
+        onAddMistake({
+          subject: q.subject,
+          topic: q.topic,
+          source: `Practice MCQ (${q.mode.toUpperCase()})`,
+          questionSummary: q.question,
+          mistakeReason:
+            picked === undefined ? 'Skipped / Unanswered' : `Picked "${q.options[picked]}"`,
+          correction: `${q.options[q.correctIndex]} — ${q.explanation}`,
+          resolved: false,
+        });
+      }
+    });
+    setMcqSubmitted(true);
+    onRecordMockTest({
+      title: `${mcqModeFilter.toUpperCase()} Practice Quiz (${visibleMCQs.length} Qs)`,
+      mode: mcqModeFilter === 'medical' ? 'medical' : 'hsc',
+      subject: mcqModeFilter === 'all' ? 'Mixed' : mcqModeFilter.toUpperCase(),
+      score,
+      total: visibleMCQs.length,
+      durationSeconds: visibleMCQs.length * 45,
+      date: todayKey,
+      weakTopics: Array.from(weakSet),
+    });
+  };
+
+  const handleUploadPDFResource = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const stored = await saveResourceFileToIDB(file);
+      if (!stored) {
+        setResNotice(isBn ? 'ফাইল সংরক্ষণ ব্যর্থ হয়েছে।' : 'Could not store file in IndexedDB.');
+        return;
+      }
+      onAddResource({
+        title: resTitle.trim() || file.name,
+        subject: resSubject,
+        kind: 'pdf',
+        urlOrFilename: file.name,
+        fileSizeKb: Math.max(1, Math.round(file.size / 1024)),
+        idbKey: stored.id,
+      });
+      setResTitle('');
+      setResNotice(
+        isBn
+          ? `"${file.name}" IndexedDB-তে সংরক্ষিত হয়েছে।`
+          : `"${file.name}" stored locally in IndexedDB.`
+      );
+      window.setTimeout(() => setResNotice(null), 3000);
+    } catch {
+      setResNotice(isBn ? 'ফাইল সংরক্ষণ ব্যর্থ হয়েছে।' : 'Could not store file in IndexedDB.');
+    }
+  };
+
+  const handleOpenResource = async (r: StudyResource) => {
+    if (r.kind === 'link') {
+      const cleanUrl = /^https?:\/\//i.test(r.urlOrFilename)
+        ? r.urlOrFilename
+        : `https://${r.urlOrFilename}`;
+      const a = document.createElement('a');
+      a.href = cleanUrl;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.click();
+      return;
+    }
+    if (r.idbKey) {
+      const stored = await getResourceFileFromIDB(r.idbKey);
+      if (!stored) {
+        setResNotice(isBn ? 'লোকাল ফাইল খুঁজে পাওয়া যায়নি।' : 'Stored file not found in IndexedDB.');
+        return;
+      }
+      const a = document.createElement('a');
+      a.href = stored.dataUrl;
+      a.download = stored.filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Header + Segmented Tabs */}
+      <section className="fm-hero p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div>
+          <h1 className="font-display text-2xl font-extrabold flex items-center gap-2">
+            <ListTodo className="w-6 h-6" style={{ color: 'var(--fm-accent)' }} />
+            <span>
+              {isBn ? 'একাডেমিক ও স্টাডি ম্যানেজমেন্ট' : 'Academic & Study Hub'}
+            </span>
+          </h1>
+          <p className="text-xs mt-1" style={{ color: 'var(--fm-muted)' }}>
+            {state.settings.academicMode === 'medical'
+              ? isBn
+                ? 'মেডিকেল অ্যাডমিশন মোড সক্রিয় · টাস্ক, সিলেবাস, ফ্ল্যাশকার্ড ও MCQ/CQ'
+                : 'Medical Admission Mode · Tasks, syllabus, flashcards, notes & MCQ/CQ'
+              : isBn
+                ? 'HSC একাডেমিক মোড সক্রিয় · টাস্ক, সিলেবাস, ফ্ল্যাশকার্ড ও MCQ/CQ'
+                : 'HSC Academic Mode · Tasks, syllabus, flashcards, notes & MCQ/CQ'}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-xl border" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
+          {(
+            [
+              { id: 'tasks', label: isBn ? 'টাস্ক ও পরীক্ষা' : 'Tasks & Routine' },
+              { id: 'syllabus', label: isBn ? 'HSC / মেডিকেল' : 'HSC / Medical' },
+              { id: 'flashcards', label: isBn ? `ফ্ল্যাশকার্ড (${state.flashcards.length})` : `Flashcards (${state.flashcards.length})` },
+              { id: 'notebook', label: isBn ? 'নোটস ও ভুল' : 'Notes & Mistakes' },
+              { id: 'practice', label: isBn ? 'MCQ/CQ ও ফাইল' : 'MCQ/CQ & Files' },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className="px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer transition-colors"
+              style={{
+                background: activeTab === tab.id ? 'var(--fm-accent)' : 'transparent',
+                color: activeTab === tab.id ? 'var(--fm-accent-text)' : 'var(--fm-muted)',
+              }}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {planNotice && (
+        <div
+          className="px-4 py-3 rounded-xl border text-xs font-bold"
+          style={{ background: 'var(--fm-accent-soft)', borderColor: 'var(--fm-cyan)', color: 'var(--fm-cyan)' }}
+        >
+          {planNotice}
+        </div>
+      )}
+
+      {/* TAB 1: TASKS, RECURRING & EXAMS */}
+      {activeTab === 'tasks' && (
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
+          <section className="xl:col-span-7 fm-card p-6 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-display text-lg font-extrabold">
+                {isBn ? 'দৈনিক ও পুনরাবৃত্তি টাস্ক' : 'Daily & Recurring Tasks'}
+              </h2>
+
+              <div className="flex items-center gap-1.5">
+                {(
+                  [
+                    { id: 'all', label: isBn ? `সব (${state.tasks.length})` : `All (${state.tasks.length})` },
+                    { id: 'pending', label: isBn ? `বাকি (${pendingCount})` : `Pending (${pendingCount})` },
+                    { id: 'done', label: isBn ? `সম্পন্ন (${doneCount})` : `Done (${doneCount})` },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setTaskFilter(tab.id)}
+                    className="px-2.5 py-1 rounded-lg border text-xs font-bold cursor-pointer"
+                    style={{
+                      background: taskFilter === tab.id ? 'var(--fm-accent)' : 'var(--fm-input)',
+                      color: taskFilter === tab.id ? 'var(--fm-accent-text)' : 'var(--fm-muted)',
+                      borderColor: taskFilter === tab.id ? 'var(--fm-accent)' : 'var(--fm-line)',
+                    }}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <form onSubmit={handleCreateTask} className="space-y-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                <input
+                  type="text"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder={isBn ? 'নতুন অধ্যায় বা টাস্ক লিখুন...' : 'New chapter or study goal...'}
+                  className="fm-input sm:col-span-5 px-3.5 py-2.5 text-sm"
+                />
+                <select
+                  value={subject}
+                  onChange={(e) => setSubject(e.target.value)}
+                  className="fm-input sm:col-span-3 px-2.5 py-2.5 text-xs"
+                >
+                  {allSubjects.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={priority}
+                  onChange={(e) => setPriority(e.target.value as PriorityLevel)}
+                  className="fm-input sm:col-span-2 px-2.5 py-2.5 text-xs"
+                >
+                  <option value="High">High</option>
+                  <option value="Medium">Medium</option>
+                  <option value="Low">Low</option>
+                </select>
+                <button type="submit" className="fm-btn-primary sm:col-span-2 py-2.5 px-3 text-xs flex items-center justify-center gap-1 cursor-pointer">
+                  <Plus className="w-4 h-4" />
+                  <span>{isBn ? 'যোগ' : 'Add'}</span>
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <input
+                  type="date"
+                  value={date}
+                  onChange={(e) => setDate(e.target.value)}
+                  className="fm-input px-3 py-1.5 text-xs font-mono-num"
+                />
+                <select
+                  value={recurring}
+                  onChange={(e) => setRecurring(e.target.value as 'none' | 'daily' | 'weekly')}
+                  className="fm-input px-3 py-1.5 text-xs"
+                >
+                  <option value="none">{isBn ? 'একবার (One-time)' : 'One-time task'}</option>
+                  <option value="daily">{isBn ? 'প্রতিদিন (Daily Repeat)' : 'Daily Recurring'}</option>
+                  <option value="weekly">{isBn ? 'সাপ্তাহিক (Weekly Repeat)' : 'Weekly Recurring'}</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={handleAutoPlan}
+                  className="fm-btn-secondary px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer ml-auto"
+                >
+                  <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--fm-cyan)' }} />
+                  <span>{isBn ? 'অটো-প্ল্যান' : 'Auto-Plan Exams'}</span>
+                </button>
+              </div>
+            </form>
+
+            <div className="space-y-2 max-h-[420px] overflow-y-auto pr-1">
+              {filteredTasks.length === 0 ? (
+                <div className="p-6 text-center text-xs rounded-xl border" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>
+                  {isBn ? 'এই ফিল্টারে কোনো টাস্ক নেই।' : 'No tasks in this view.'}
+                </div>
+              ) : (
+                filteredTasks.map((t) => {
+                  const isEditing = editingTaskId === t.id;
+                  if (isEditing) {
+                    return (
+                      <div
+                        key={t.id}
+                        className="p-3.5 rounded-xl border space-y-2.5"
+                        style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-accent)' }}
+                      >
+                        <input
+                          type="text"
+                          value={editTitle}
+                          onChange={(e) => setEditTitle(e.target.value)}
+                          className="fm-input w-full px-3 py-2 text-xs"
+                        />
+                        <div className="grid grid-cols-3 gap-2">
+                          <select
+                            value={editSubject}
+                            onChange={(e) => setEditSubject(e.target.value)}
+                            className="fm-input px-2 py-1.5 text-xs"
+                          >
+                            {allSubjects.map((s) => (
+                              <option key={s} value={s}>
+                                {s}
+                              </option>
+                            ))}
+                          </select>
+                          <select
+                            value={editPriority}
+                            onChange={(e) => setEditPriority(e.target.value as PriorityLevel)}
+                            className="fm-input px-2 py-1.5 text-xs"
+                          >
+                            <option value="High">High</option>
+                            <option value="Medium">Medium</option>
+                            <option value="Low">Low</option>
+                          </select>
+                          <input
+                            type="date"
+                            value={editDate}
+                            onChange={(e) => setEditDate(e.target.value)}
+                            className="fm-input px-2 py-1.5 text-xs font-mono-num"
+                          />
+                        </div>
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setEditingTaskId(null)}
+                            className="fm-btn-secondary px-3 py-1.5 text-xs flex items-center gap-1 cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                            <span>{isBn ? 'বাতিল' : 'Cancel'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={saveEdit}
+                            className="fm-btn-primary px-3 py-1.5 text-xs flex items-center gap-1 cursor-pointer"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>{isBn ? 'সেভ' : 'Save'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div
+                      key={t.id}
+                      className="p-3.5 rounded-xl border flex items-center justify-between gap-2"
+                      style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onToggleTask(t.id)}
+                        className="flex items-center gap-3 min-w-0 text-left flex-1 cursor-pointer"
+                      >
+                        <CheckCircle2
+                          className="w-5 h-5 shrink-0"
+                          style={{ color: t.done ? 'var(--fm-green)' : 'var(--fm-muted)' }}
+                        />
+                        <div className="min-w-0">
+                          <div className={`text-sm font-semibold truncate ${t.done ? 'line-through opacity-55' : ''}`}>
+                            {t.title}
+                          </div>
+                          <div className="text-[11px] font-mono-num flex items-center gap-1.5" style={{ color: 'var(--fm-muted)' }}>
+                            <span>{t.subject} · {t.priority} · {t.date}</span>
+                            {t.recurring && t.recurring !== 'none' && (
+                              <span className="inline-flex items-center gap-0.5 font-bold" style={{ color: 'var(--fm-cyan)' }}>
+                                <Repeat className="w-3 h-3" /> {t.recurring}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </button>
+
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => onReorderTask(t.id, 'up')}
+                          className="p-1.5 rounded-lg hover:opacity-80 cursor-pointer"
+                          style={{ color: 'var(--fm-muted)' }}
+                          aria-label="Move up"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onReorderTask(t.id, 'down')}
+                          className="p-1.5 rounded-lg hover:opacity-80 cursor-pointer"
+                          style={{ color: 'var(--fm-muted)' }}
+                          aria-label="Move down"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => beginEdit(t)}
+                          className="p-1.5 rounded-lg hover:opacity-80 cursor-pointer"
+                          style={{ color: 'var(--fm-cyan)' }}
+                          aria-label="Edit task"
+                        >
+                          <Edit3 className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteTask(t.id)}
+                          className="p-1.5 rounded-lg hover:opacity-80 cursor-pointer"
+                          style={{ color: 'var(--fm-red)' }}
+                          aria-label="Delete task"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </section>
+
+          <section className="xl:col-span-5 space-y-6">
+            <div className="fm-card p-6 space-y-4">
+              <h2 className="font-display text-lg font-extrabold flex items-center gap-2">
+                <CalendarClock className="w-5 h-5" style={{ color: 'var(--fm-cyan)' }} />
+                <span>{isBn ? 'পরীক্ষার কাউন্টডাউন' : 'Exam Countdowns'}</span>
+              </h2>
+
+              <form onSubmit={handleCreateExam} className="space-y-2.5">
+                <input
+                  type="text"
+                  value={examTitle}
+                  onChange={(e) => setExamTitle(e.target.value)}
+                  placeholder={isBn ? 'পরীক্ষার নাম (যেমন: মেডিকেল মডেল টেস্ট)' : 'Exam title (e.g., Medical Mock Test)'}
+                  className="fm-input w-full px-3.5 py-2 text-xs"
+                />
+                <div className="grid grid-cols-3 gap-2">
+                  <select
+                    value={examSubject}
+                    onChange={(e) => setExamSubject(e.target.value)}
+                    className="fm-input px-2.5 py-2 text-xs"
+                  >
+                    {allSubjects.map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="date"
+                    value={examDate}
+                    onChange={(e) => setExamDate(e.target.value)}
+                    className="fm-input px-2.5 py-2 text-xs font-mono-num"
+                  />
+                  <button type="submit" className="fm-btn-primary px-3 py-2 text-xs cursor-pointer">
+                    {isBn ? 'যোগ করুন' : 'Add Exam'}
+                  </button>
+                </div>
+              </form>
+
+              <div className="space-y-2 max-h-48 overflow-y-auto">
+                {state.exams.map((ex) => {
+                  const days = daysUntilDate(ex.examDate);
+                  return (
+                    <div
+                      key={ex.id}
+                      className="p-3 rounded-xl border flex items-center justify-between gap-2"
+                      style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold truncate">{ex.title}</div>
+                        <div className="text-[11px]" style={{ color: 'var(--fm-muted)' }}>
+                          {ex.subject} · {ex.examDate}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2.5 shrink-0">
+                        <span className="font-mono-num text-sm font-extrabold" style={{ color: days <= 7 ? 'var(--fm-red)' : 'var(--fm-gold)' }}>
+                          {days >= 0 ? `${days}d` : 'Past'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteExam(ex.id)}
+                          className="p-1 cursor-pointer"
+                          style={{ color: 'var(--fm-red)' }}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="fm-card p-6 space-y-3">
+              <h2 className="font-display text-base font-extrabold flex items-center gap-2">
+                <PenLine className="w-4 h-4" style={{ color: 'var(--fm-gold)' }} />
+                <span>{isBn ? 'সেশন কুইক নোট ইনবক্স' : 'In-Session Quick Notes'}</span>
+              </h2>
+              {state.notes.length === 0 ? (
+                <div className="text-xs" style={{ color: 'var(--fm-muted)' }}>
+                  {isBn
+                    ? 'ফোকাস সেশন চলাকালীন নেওয়া নোটগুলো এখানে জমা থাকবে।'
+                    : 'Notes captured inside the Focus Overlay appear here.'}
+                </div>
+              ) : (
+                <div className="space-y-2 max-h-52 overflow-y-auto">
+                  {state.notes.map((n) => (
+                    <div
+                      key={n.id}
+                      className="p-3 rounded-xl border flex items-start justify-between gap-2"
+                      style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs leading-relaxed">{n.text}</div>
+                        <div className="text-[10px] mt-1" style={{ color: 'var(--fm-muted)' }}>
+                          {n.subject}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {!n.convertedToTask && (
+                          <button
+                            type="button"
+                            onClick={() => onConvertNoteToTask(n.id)}
+                            className="p-1.5 rounded-lg cursor-pointer"
+                            style={{ color: 'var(--fm-green)' }}
+                            title={isBn ? 'টাস্কে রূপান্তর করুন' : 'Convert to task'}
+                          >
+                            <ArrowRightCircle className="w-4 h-4" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => onDeleteNote(n.id)}
+                          className="p-1.5 rounded-lg cursor-pointer"
+                          style={{ color: 'var(--fm-red)' }}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* TAB 2: HSC & MEDICAL ADMISSION SYLLABUS + LECTURE CALCULATOR */}
+      {activeTab === 'syllabus' && (
+        <section className="space-y-5">
+          <div className="fm-card p-5 flex flex-wrap items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onSetAcademicMode('hsc')}
+                className="px-4 py-2 rounded-xl border text-xs font-extrabold flex items-center gap-2 cursor-pointer"
+                style={{
+                  background: state.settings.academicMode === 'hsc' ? 'var(--fm-accent)' : 'var(--fm-input)',
+                  color: state.settings.academicMode === 'hsc' ? 'var(--fm-accent-text)' : 'var(--fm-text)',
+                  borderColor: 'var(--fm-line)',
+                }}
+              >
+                <BookOpen className="w-4 h-4" />
+                <span>{isBn ? 'HSC একাডেমিক মোড' : 'HSC Academic Mode'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onSetAcademicMode('medical')}
+                className="px-4 py-2 rounded-xl border text-xs font-extrabold flex items-center gap-2 cursor-pointer"
+                style={{
+                  background: state.settings.academicMode === 'medical' ? 'var(--fm-accent)' : 'var(--fm-input)',
+                  color: state.settings.academicMode === 'medical' ? 'var(--fm-accent-text)' : 'var(--fm-text)',
+                  borderColor: 'var(--fm-line)',
+                }}
+              >
+                <Stethoscope className="w-4 h-4" />
+                <span>{isBn ? 'মেডিকেল অ্যাডমিশন মোড' : 'Medical Admission Mode'}</span>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                const mode = state.settings.academicMode;
+                const added = onLoadPresetChapters(mode);
+                notify(
+                  added > 0
+                    ? isBn
+                      ? `${mode.toUpperCase()} প্যাক থেকে ${added}টি অধ্যায় যোগ হয়েছে!`
+                      : `Added ${added} preset ${mode.toUpperCase()} chapters!`
+                    : isBn
+                      ? 'এই প্যাকের সব অধ্যায় আগেই যুক্ত আছে।'
+                      : 'All preset chapters for this mode are already loaded.'
+                );
+              }}
+              className="fm-btn-secondary px-4 py-2 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              style={{ color: 'var(--fm-cyan)' }}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>
+                {isBn
+                  ? `${state.settings.academicMode === 'medical' ? 'মেডিকেল' : 'HSC'} সিলেবাস প্যাক লোড (${getPresetChaptersForMode(state.settings.academicMode).length})`
+                  : `Load ${state.settings.academicMode.toUpperCase()} Syllabus Pack (${getPresetChaptersForMode(state.settings.academicMode).length})`}
+              </span>
+            </button>
+          </div>
+
+          {/* Lecture Duration & Mastery Summary */}
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <div className="fm-card p-4">
+              <div className="text-[11px] font-bold" style={{ color: 'var(--fm-muted)' }}>
+                {isBn ? 'মোট অধ্যায়' : 'Tracked Chapters'}
+              </div>
+              <div className="font-mono-num text-2xl font-extrabold mt-1">
+                {syllabusStats.totalChapters}
+              </div>
+            </div>
+            <div className="fm-card p-4">
+              <div className="text-[11px] font-bold" style={{ color: 'var(--fm-muted)' }}>
+                {isBn ? 'গড় দক্ষতা' : 'Average Mastery'}
+              </div>
+              <div className="font-mono-num text-2xl font-extrabold mt-1" style={{ color: 'var(--fm-green)' }}>
+                {syllabusStats.avgMastery}%
+              </div>
+            </div>
+            <div className="fm-card p-4">
+              <div className="text-[11px] font-bold" style={{ color: 'var(--fm-muted)' }}>
+                {isBn ? 'লেকচার সম্পন্ন' : 'Lectures Completed'}
+              </div>
+              <div className="font-mono-num text-2xl font-extrabold mt-1" style={{ color: 'var(--fm-cyan)' }}>
+                {syllabusStats.doneLectures}/{syllabusStats.totalLectures}
+              </div>
+            </div>
+            <div className="fm-card p-4">
+              <div className="text-[11px] font-bold" style={{ color: 'var(--fm-muted)' }}>
+                {isBn ? 'বাকি লেকচার সময়' : 'Remaining Lecture Time'}
+              </div>
+              <div className="font-mono-num text-2xl font-extrabold mt-1" style={{ color: 'var(--fm-gold)' }}>
+                {syllabusStats.remainingHours}h
+              </div>
+            </div>
+          </div>
+
+          <div className="fm-card p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-display text-lg font-extrabold">
+                {isBn ? 'অধ্যায় ও লেকচার ক্যালকুলেটর' : 'Chapter & Lecture Progress'}
+              </h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={chapSubjectFilter}
+                  onChange={(e) => setChapSubjectFilter(e.target.value)}
+                  className="fm-input px-2.5 py-1.5 text-xs"
+                >
+                  <option value="ALL">{isBn ? 'সব বিষয়' : 'All Subjects'}</option>
+                  {allSubjects.map((s) => (
+                    <option key={s} value={s}>{s}</option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setChapFilterBookmarked((v) => !v)}
+                  className="px-3 py-1.5 rounded-lg border text-xs font-bold flex items-center gap-1 cursor-pointer"
+                  style={{
+                    background: chapFilterBookmarked ? 'var(--fm-accent-soft)' : 'var(--fm-input)',
+                    borderColor: chapFilterBookmarked ? 'var(--fm-gold)' : 'var(--fm-line)',
+                    color: chapFilterBookmarked ? 'var(--fm-gold)' : 'var(--fm-muted)',
+                  }}
+                >
+                  <Bookmark className="w-3.5 h-3.5" />
+                  <span>{isBn ? 'বুকমার্ক' : 'Bookmarked'}</span>
+                </button>
+              </div>
+            </div>
+
+            <form onSubmit={handleCreateChapter} className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+              <select
+                value={chapSubject}
+                onChange={(e) => setChapSubject(e.target.value)}
+                className="fm-input sm:col-span-3 px-3 py-2 text-xs"
+              >
+                {allSubjects.map((s) => (
+                  <option key={s} value={s}>{s}</option>
+                ))}
+              </select>
+              <input
+                type="text"
+                value={chapName}
+                onChange={(e) => setChapName(e.target.value)}
+                placeholder={isBn ? 'অধ্যায় / টপিকের নাম...' : 'Chapter / Topic name...'}
+                className="fm-input sm:col-span-4 px-3.5 py-2 text-xs"
+              />
+              <input
+                type="number"
+                min={1}
+                max={100}
+                value={chapLectures}
+                onChange={(e) => setChapLectures(e.target.value)}
+                title="Total Lectures"
+                placeholder="Lectures"
+                className="fm-input sm:col-span-2 px-2.5 py-2 text-xs font-mono-num"
+              />
+              <input
+                type="number"
+                min={10}
+                max={240}
+                value={chapLecMins}
+                onChange={(e) => setChapLecMins(e.target.value)}
+                title="Minutes per Lecture"
+                placeholder="Min/Lec"
+                className="fm-input sm:col-span-1 px-2 py-2 text-xs font-mono-num"
+              />
+              <button type="submit" className="fm-btn-primary sm:col-span-2 py-2 px-3 text-xs cursor-pointer">
+                {isBn ? 'অধ্যায় যোগ' : 'Add Chapter'}
+              </button>
+            </form>
+
+            {visibleChapters.length === 0 ? (
+              <div className="text-xs p-6 rounded-xl border text-center" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>
+                {isBn
+                  ? 'কোনো অধ্যায় নেই। উপরের প্যাক লোড করুন বা নতুন অধ্যায় যোগ করুন।'
+                  : 'No matching chapters. Load a preset pack or add a chapter above.'}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                {visibleChapters.map((ch) => {
+                  const totalLec = ch.lecturesTotal ?? 10;
+                  const doneLec = ch.lecturesCompleted ?? 0;
+                  const avgMin = ch.lectureAvgMinutes ?? 45;
+                  const remHrs = ((Math.max(0, totalLec - doneLec) * avgMin) / 60).toFixed(1);
+                  return (
+                    <div
+                      key={ch.id}
+                      className="p-4 rounded-xl border space-y-2.5"
+                      style={{
+                        background: 'var(--fm-input)',
+                        borderColor: ch.bookmarked ? 'var(--fm-gold)' : 'var(--fm-line)',
+                      }}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--fm-cyan)' }}>
+                            {ch.subject}
+                          </div>
+                          <div className="text-sm font-bold truncate" title={ch.chapterName}>
+                            {ch.chapterName}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => onUpdateChapter(ch.id, { bookmarked: !ch.bookmarked })}
+                            className="p-1 cursor-pointer"
+                            style={{ color: ch.bookmarked ? 'var(--fm-gold)' : 'var(--fm-muted)' }}
+                            aria-label="Bookmark chapter"
+                          >
+                            <Bookmark className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteChapter(ch.id)}
+                            className="p-1 cursor-pointer"
+                            style={{ color: 'var(--fm-red)' }}
+                            aria-label="Delete chapter"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          step={5}
+                          value={ch.progressPercent}
+                          onChange={(e) => {
+                            const pct = Number(e.target.value);
+                            const status: ChapterStatus =
+                              pct >= 100 ? 'mastered' : pct > 0 ? 'in-progress' : 'not-started';
+                            onUpdateChapter(ch.id, { progressPercent: pct, status, updatedAt: Date.now() });
+                          }}
+                          className="flex-1 accent-[var(--fm-green)] cursor-pointer"
+                        />
+                        <span className="font-mono-num text-xs font-extrabold w-10 text-right" style={{ color: ch.progressPercent >= 100 ? 'var(--fm-green)' : 'var(--fm-gold)' }}>
+                          {ch.progressPercent}%
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 text-[11px] pt-1 border-t" style={{ borderColor: 'var(--fm-line)' }}>
+                        <div className="flex items-center gap-1.5 font-mono-num">
+                          <span style={{ color: 'var(--fm-muted)' }}>
+                            {isBn ? 'লেকচার:' : 'Lec:'} {doneLec}/{totalLec}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdateChapter(ch.id, {
+                                lecturesCompleted: Math.max(0, doneLec - 1),
+                              })
+                            }
+                            className="fm-btn-secondary px-1.5 py-0.5 cursor-pointer"
+                          >
+                            -
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const nextDone = Math.min(totalLec, doneLec + 1);
+                              const autoPct = Math.round((nextDone / Math.max(1, totalLec)) * 100);
+                              onUpdateChapter(ch.id, {
+                                lecturesCompleted: nextDone,
+                                progressPercent: Math.max(ch.progressPercent, autoPct),
+                                status: autoPct >= 100 ? 'mastered' : 'in-progress',
+                                updatedAt: Date.now(),
+                              });
+                            }}
+                            className="fm-btn-secondary px-1.5 py-0.5 cursor-pointer"
+                          >
+                            +
+                          </button>
+                        </div>
+                        <span className="font-mono-num" style={{ color: 'var(--fm-gold)' }}>
+                          {remHrs}h left
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* TAB 3: SRS FLASHCARDS 2.0 (1 / 3 / 7 / 15 / 30d Smart Interval) */}
+      {activeTab === 'flashcards' && (
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
+          <section className="xl:col-span-5 fm-card p-6 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-display text-lg font-extrabold flex items-center gap-2">
+                <Layers className="w-5 h-5" style={{ color: 'var(--fm-accent)' }} />
+                <span>{isBn ? 'SRS 2.0 ফ্ল্যাশকার্ড তৈরি' : 'SRS 2.0 Flashcard Maker'}</span>
+              </h2>
+              <button
+                type="button"
+                onClick={handleLoadStarterFlashcards}
+                className="fm-btn-secondary px-2.5 py-1.5 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                style={{ color: 'var(--fm-cyan)' }}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>{isBn ? 'HSC/মেডিকেল ডেক লোড' : 'Load HSC/Med Deck'}</span>
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!fcFront.trim() || !fcBack.trim()) return;
+                onAddFlashcard({
+                  front: fcFront.trim(),
+                  back: fcBack.trim(),
+                  subject: fcSubject,
+                  topic: fcTopic.trim() || 'Core Recall',
+                  stageDays: 1,
+                  nextReviewDate: todayKey,
+                });
+                setFcFront('');
+                setFcBack('');
+                setFcTopic('');
+              }}
+              className="space-y-3"
+            >
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  value={fcSubject}
+                  onChange={(e) => setFcSubject(e.target.value)}
+                  className="fm-input px-3 py-2 text-xs"
+                >
+                  {allSubjects.map((s) => (
+                    <option key={s} value={s}>{s}</option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  value={fcTopic}
+                  onChange={(e) => setFcTopic(e.target.value)}
+                  placeholder={isBn ? 'টপিক (যেমন: এনজাইম)' : 'Topic (e.g., Enzyme)'}
+                  className="fm-input px-3 py-2 text-xs"
+                />
+              </div>
+              <textarea
+                rows={2}
+                value={fcFront}
+                onChange={(e) => setFcFront(e.target.value)}
+                placeholder={isBn ? 'প্রশ্ন / সূত্রের নাম (সামনের দিক)...' : 'Front: Question / Formula / Term...'}
+                className="fm-input w-full px-3.5 py-2 text-xs"
+              />
+              <textarea
+                rows={3}
+                value={fcBack}
+                onChange={(e) => setFcBack(e.target.value)}
+                placeholder={isBn ? 'সঠিক উত্তর ও ব্যাখ্যা (পেছনের দিক)...' : 'Back: Answer & key recall cues...'}
+                className="fm-input w-full px-3.5 py-2 text-xs"
+              />
+              <button type="submit" className="fm-btn-primary w-full py-2.5 text-xs cursor-pointer">
+                {isBn ? 'ফ্ল্যাশকার্ড সেভ করুন' : 'Add to SRS 2.0 Recall Deck'}
+              </button>
+            </form>
+
+            <div className="grid grid-cols-3 gap-2 pt-2 border-t text-center" style={{ borderColor: 'var(--fm-line)' }}>
+              <div className="p-2.5 rounded-xl border" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
+                <div className="font-mono-num text-base font-extrabold" style={{ color: 'var(--fm-gold)' }}>
+                  {dueFlashcards.length}
+                </div>
+                <div className="text-[10px]" style={{ color: 'var(--fm-muted)' }}>
+                  {isBn ? 'আজকের রিভিউ' : 'Due Today'}
+                </div>
+              </div>
+              <div className="p-2.5 rounded-xl border" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
+                <div className="font-mono-num text-base font-extrabold" style={{ color: 'var(--fm-green)' }}>
+                  {masteredFlashcardsCount}
+                </div>
+                <div className="text-[10px]" style={{ color: 'var(--fm-muted)' }}>
+                  {isBn ? 'আয়ত্ত (১৫-৩০দ)' : 'Mastered 15d+'}
+                </div>
+              </div>
+              <div className="p-2.5 rounded-xl border" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
+                <div className="font-mono-num text-base font-extrabold" style={{ color: 'var(--fm-cyan)' }}>
+                  {state.flashcards.length}
+                </div>
+                <div className="text-[10px]" style={{ color: 'var(--fm-muted)' }}>
+                  {isBn ? 'মোট কার্ড' : 'Total Cards'}
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section className="xl:col-span-7 fm-card p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-display text-lg font-extrabold flex items-center gap-2">
+                <Clock className="w-5 h-5" style={{ color: 'var(--fm-gold)' }} />
+                <span>{isBn ? 'স্মার্ট স্পেসড রিপিটেশন ডেক (SRS 2.0)' : 'Smart Active Recall Deck (SRS 2.0)'}</span>
+              </h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={fcSubjectFilter}
+                  onChange={(e) => {
+                    setFcSubjectFilter(e.target.value);
+                    setFcIndex(0);
+                    setFcFlipped(false);
+                  }}
+                  className="fm-input px-2.5 py-1 text-[11px]"
+                >
+                  <option value="ALL">{isBn ? 'সব বিষয়' : 'All Subjects'}</option>
+                  {allSubjects.map((s) => (
+                    <option key={s} value={s}>{s}</option>
+                  ))}
+                </select>
+                <div className="flex items-center gap-1 p-0.5 rounded-lg border text-[11px] font-bold" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFcQueueMode('due');
+                      setFcIndex(0);
+                    }}
+                    className="px-2 py-1 rounded-md cursor-pointer"
+                    style={{
+                      background: fcQueueMode === 'due' ? 'var(--fm-accent)' : 'transparent',
+                      color: fcQueueMode === 'due' ? 'var(--fm-accent-text)' : 'var(--fm-muted)',
+                    }}
+                  >
+                    {isBn ? `বাকি (${dueFlashcards.length})` : `Due (${dueFlashcards.length})`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFcQueueMode('all');
+                      setFcIndex(0);
+                    }}
+                    className="px-2 py-1 rounded-md cursor-pointer"
+                    style={{
+                      background: fcQueueMode === 'all' ? 'var(--fm-accent)' : 'transparent',
+                      color: fcQueueMode === 'all' ? 'var(--fm-accent-text)' : 'var(--fm-muted)',
+                    }}
+                  >
+                    {isBn ? `সব (${filteredFlashcards.length})` : `All (${filteredFlashcards.length})`}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {!activeCard ? (
+              <div className="p-8 rounded-2xl border text-center space-y-3" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>
+                <p className="text-xs">
+                  {isBn
+                    ? 'বাম পাশ থেকে ফ্ল্যাশকার্ড তৈরি করুন অথবা ১ ক্লিকে HSC/মেডিকেল স্টার্টার ডেক লোড করে SRS 2.0 শুরু করুন!'
+                    : 'Create a flashcard on the left or load the HSC/Medical starter deck in 1 click to begin SRS 2.0 review!'}
+                </p>
+                <button
+                  type="button"
+                  onClick={handleLoadStarterFlashcards}
+                  className="fm-btn-primary px-4 py-2 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>{isBn ? '৮টি HSC/মেডিকেল কার্ড লোড করুন' : 'Load 8 HSC/Medical Starter Cards'}</span>
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                <div
+                  onClick={() => setFcFlipped((v) => !v)}
+                  className="p-7 rounded-2xl border min-h-[210px] flex flex-col justify-between cursor-pointer transition-all"
+                  style={{
+                    background: 'var(--fm-input)',
+                    borderColor: fcFlipped ? 'var(--fm-green)' : 'var(--fm-accent)',
+                  }}
+                >
+                  <div className="flex items-center justify-between text-xs font-bold gap-2">
+                    <span style={{ color: 'var(--fm-cyan)' }}>
+                      {activeCard.subject} · {activeCard.topic}
+                    </span>
+                    <span className="font-mono-num whitespace-nowrap" style={{ color: 'var(--fm-muted)' }}>
+                      {activeCard.stageDays}d · {fcFlipped ? (isBn ? 'উত্তর দেখানো হচ্ছে' : 'Answer Shown') : (isBn ? 'উত্তর দেখতে ক্লিক করুন' : 'Tap to reveal')}
+                    </span>
+                  </div>
+
+                  <div className="py-5 text-center text-base sm:text-lg font-bold leading-relaxed">
+                    {fcFlipped ? activeCard.back : activeCard.front}
+                  </div>
+
+                  <div className="flex items-center justify-between text-[11px]" style={{ color: 'var(--fm-muted)' }}>
+                    <span>
+                      {isBn
+                        ? `রিভিউ ${activeCard.reviewCount} বার · পরবর্তী তারিখ: ${activeCard.nextReviewDate}`
+                        : `Reviewed ${activeCard.reviewCount}x · Next due: ${activeCard.nextReviewDate}`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDeleteFlashcard(activeCard.id);
+                      }}
+                      className="text-xs font-bold cursor-pointer"
+                      style={{ color: 'var(--fm-red)' }}
+                    >
+                      {isBn ? 'মুছুন' : 'Delete Card'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Smart SRS 2.0 Adaptive Rating */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {(
+                    [
+                      {
+                        d: 1 as const,
+                        label: isBn ? 'আবার (১দ)' : 'Again · 1d',
+                        sub: isBn ? 'রিসেট' : 'Reset',
+                        color: 'var(--fm-red)',
+                      },
+                      {
+                        d: 3 as const,
+                        label: isBn ? 'কঠিন (৩দ)' : 'Hard · 3d',
+                        sub: isBn ? '৩ দিন পর' : 'In 3 days',
+                        color: 'var(--fm-gold)',
+                      },
+                      {
+                        d: nextStageAfterGood(activeCard.stageDays),
+                        label: isBn
+                          ? `ভালো (${nextStageAfterGood(activeCard.stageDays)}দ)`
+                          : `Good · ${nextStageAfterGood(activeCard.stageDays)}d`,
+                        sub: `${activeCard.stageDays}d → ${nextStageAfterGood(activeCard.stageDays)}d`,
+                        color: 'var(--fm-cyan)',
+                      },
+                      {
+                        d: nextStageAfterEasy(activeCard.stageDays),
+                        label: isBn
+                          ? `সহজ (${nextStageAfterEasy(activeCard.stageDays)}দ)`
+                          : `Easy · ${nextStageAfterEasy(activeCard.stageDays)}d`,
+                        sub: isBn ? 'দ্রুত উন্নতি' : 'Fast-track',
+                        color: 'var(--fm-green)',
+                      },
+                    ]
+                  ).map((opt) => (
+                    <button
+                      key={`${opt.label}-${opt.d}`}
+                      type="button"
+                      onClick={() => handleRateFlashcard(opt.d)}
+                      className="fm-btn-secondary py-2.5 px-2 text-center cursor-pointer space-y-0.5"
+                    >
+                      <div className="text-xs font-extrabold" style={{ color: opt.color }}>
+                        {opt.label}
+                      </div>
+                      <div className="text-[10px]" style={{ color: 'var(--fm-muted)' }}>
+                        {opt.sub}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* TAB 4: DIGITAL NOTEBOOK & MISTAKE NOTEBOOK */}
+      {activeTab === 'notebook' && (
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
+          <section className="xl:col-span-6 fm-card p-6 space-y-4">
+            <h2 className="font-display text-lg font-extrabold flex items-center gap-2">
+              <NotebookPen className="w-5 h-5" style={{ color: 'var(--fm-cyan)' }} />
+              <span>{isBn ? 'ডিজিটাল নোটবুক (অধ্যায়ভিত্তিক)' : 'Digital Chapter Notebook'}</span>
+            </h2>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!noteTitle.trim() || !noteContent.trim()) return;
+                onSaveDigitalNote(
+                  {
+                    title: noteTitle.trim(),
+                    subject: noteSubject,
+                    chapter: noteChapter.trim() || 'General',
+                    content: noteContent.trim(),
+                    bookmarked: false,
+                  },
+                  editingNoteId
+                );
+                setNoteTitle('');
+                setNoteChapter('');
+                setNoteContent('');
+                setEditingNoteId(undefined);
+              }}
+              className="space-y-2.5"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <input
+                  type="text"
+                  value={noteTitle}
+                  onChange={(e) => setNoteTitle(e.target.value)}
+                  placeholder={isBn ? 'নোটের শিরোনাম...' : 'Note title...'}
+                  className="fm-input sm:col-span-2 px-3 py-2 text-xs"
+                />
+                <select
+                  value={noteSubject}
+                  onChange={(e) => setNoteSubject(e.target.value)}
+                  className="fm-input px-2.5 py-2 text-xs"
+                >
+                  {allSubjects.map((s) => (
+                    <option key={s} value={s}>{s}</option>
+                  ))}
+                </select>
+              </div>
+              <input
+                type="text"
+                value={noteChapter}
+                onChange={(e) => setNoteChapter(e.target.value)}
+                placeholder={isBn ? 'অধ্যায়ের নাম (যেমন: জৈব রসায়ন)' : 'Chapter / topic reference'}
+                className="fm-input w-full px-3 py-2 text-xs"
+              />
+              <textarea
+                rows={4}
+                value={noteContent}
+                onChange={(e) => setNoteContent(e.target.value)}
+                placeholder={isBn ? 'মূল সূত্র, সংজ্ঞা বা সংক্ষিপ্ত নোট লিখুন...' : 'Write key formulas, definitions, or bullet notes...'}
+                className="fm-input w-full px-3.5 py-2 text-xs"
+              />
+              <div className="flex justify-end gap-2">
+                {editingNoteId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingNoteId(undefined);
+                      setNoteTitle('');
+                      setNoteChapter('');
+                      setNoteContent('');
+                    }}
+                    className="fm-btn-secondary px-3 py-2 text-xs font-bold cursor-pointer"
+                  >
+                    {isBn ? 'বাতিল' : 'Cancel'}
+                  </button>
+                )}
+                <button type="submit" className="fm-btn-primary px-4 py-2 text-xs cursor-pointer">
+                  {editingNoteId ? (isBn ? 'আপডেট নোট' : 'Update Note') : (isBn ? 'নোট সেভ করুন' : 'Save Note')}
+                </button>
+              </div>
+            </form>
+
+            <input
+              type="text"
+              value={noteSearch}
+              onChange={(e) => setNoteSearch(e.target.value)}
+              placeholder={isBn ? 'নোট খুঁজুন...' : 'Search notes...'}
+              className="fm-input w-full px-3 py-2 text-xs"
+            />
+
+            <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+              {filteredNotes.length === 0 ? (
+                <div className="text-xs text-center py-6" style={{ color: 'var(--fm-muted)' }}>
+                  {isBn ? 'এখনো কোনো ডিজিটাল নোট নেই।' : 'No digital notes saved yet.'}
+                </div>
+              ) : (
+                filteredNotes.map((n) => (
+                  <div key={n.id} className="p-3.5 rounded-xl border space-y-1.5" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-extrabold">{n.title}</div>
+                        <div className="text-[10px]" style={{ color: 'var(--fm-cyan)' }}>
+                          {n.subject} · {n.chapter}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingNoteId(n.id);
+                            setNoteTitle(n.title);
+                            setNoteSubject(n.subject);
+                            setNoteChapter(n.chapter);
+                            setNoteContent(n.content);
+                          }}
+                          className="p-1 cursor-pointer"
+                          style={{ color: 'var(--fm-cyan)' }}
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteDigitalNote(n.id)}
+                          className="p-1 cursor-pointer"
+                          style={{ color: 'var(--fm-red)' }}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                    <p className="text-xs whitespace-pre-wrap leading-relaxed" style={{ color: 'var(--fm-muted)' }}>
+                      {n.content}
+                    </p>
+                  </div>
+                ))
+              )}
+            </div>
+          </section>
+
+          <section className="xl:col-span-6 fm-card p-6 space-y-4">
+            <h2 className="font-display text-lg font-extrabold flex items-center gap-2">
+              <RotateCcw className="w-5 h-5" style={{ color: 'var(--fm-red)' }} />
+              <span>{isBn ? 'মিস্টেক নোটবুক (ভুলের বিশ্লেষণ)' : 'Mistake Notebook'}</span>
+            </h2>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!mkSummary.trim()) return;
+                onAddMistake({
+                  subject: mkSubject,
+                  topic: mkTopic.trim() || 'Exam Drill',
+                  source: 'Self-Logged',
+                  questionSummary: mkSummary.trim(),
+                  mistakeReason: mkReason.trim() || 'Conceptual / Silly mistake',
+                  correction: mkCorrection.trim() || 'Review key concept',
+                  resolved: false,
+                });
+                setMkTopic('');
+                setMkSummary('');
+                setMkReason('');
+                setMkCorrection('');
+              }}
+              className="space-y-2.5"
+            >
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  value={mkSubject}
+                  onChange={(e) => setMkSubject(e.target.value)}
+                  className="fm-input px-3 py-2 text-xs"
+                >
+                  {allSubjects.map((s) => (
+                    <option key={s} value={s}>{s}</option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  value={mkTopic}
+                  onChange={(e) => setMkTopic(e.target.value)}
+                  placeholder={isBn ? 'টপিক' : 'Topic'}
+                  className="fm-input px-3 py-2 text-xs"
+                />
+              </div>
+              <input
+                type="text"
+                value={mkSummary}
+                onChange={(e) => setMkSummary(e.target.value)}
+                placeholder={isBn ? 'কোন প্রশ্নে ভুল হয়েছিল?' : 'Question or concept missed...'}
+                className="fm-input w-full px-3 py-2 text-xs"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={mkReason}
+                  onChange={(e) => setMkReason(e.target.value)}
+                  placeholder={isBn ? 'ভুলের কারণ' : 'Why missed?'}
+                  className="fm-input px-3 py-2 text-xs"
+                />
+                <input
+                  type="text"
+                  value={mkCorrection}
+                  onChange={(e) => setMkCorrection(e.target.value)}
+                  placeholder={isBn ? 'সঠিক নিয়ম / উত্তর' : 'Correct concept / answer'}
+                  className="fm-input px-3 py-2 text-xs"
+                />
+              </div>
+              <button type="submit" className="fm-btn-primary w-full py-2 text-xs cursor-pointer">
+                {isBn ? 'ভুল নোটবুকে যোগ করুন' : 'Log Mistake'}
+              </button>
+            </form>
+
+            <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+              {state.mistakes.length === 0 ? (
+                <div className="text-xs text-center py-6" style={{ color: 'var(--fm-muted)' }}>
+                  {isBn
+                    ? 'কোনো ভুল লগ নেই — MCQ অনুশীলনে ভুল করলে স্বয়ংক্রিয়ভাবে এখানে যোগ হবে।'
+                    : 'No mistakes logged yet. Wrong practice MCQs also auto-log here.'}
+                </div>
+              ) : (
+                state.mistakes.map((m) => (
+                  <div
+                    key={m.id}
+                    className="p-3.5 rounded-xl border space-y-1.5"
+                    style={{
+                      background: 'var(--fm-input)',
+                      borderColor: m.resolved ? 'var(--fm-green)' : 'var(--fm-line)',
+                      opacity: m.resolved ? 0.72 : 1,
+                    }}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="text-[11px] font-bold" style={{ color: 'var(--fm-gold)' }}>
+                        {m.subject} · {m.topic} ({m.source})
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => onToggleMistakeResolved(m.id)}
+                          className="text-[11px] font-bold cursor-pointer"
+                          style={{ color: m.resolved ? 'var(--fm-green)' : 'var(--fm-cyan)' }}
+                        >
+                          {m.resolved ? (isBn ? 'সমাধানকৃত' : 'Resolved') : (isBn ? 'সমাধান চিহ্নিত' : 'Mark Fixed')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteMistake(m.id)}
+                          className="p-1 cursor-pointer"
+                          style={{ color: 'var(--fm-red)' }}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                    <div className="text-xs font-semibold">{m.questionSummary}</div>
+                    <div className="text-[11px]" style={{ color: 'var(--fm-green)' }}>
+                      {isBn ? 'সঠিক:' : 'Fix:'} {m.correction}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* TAB 5: MCQ/CQ MOCK TESTS & INDEXEDDB STUDY RESOURCE LIBRARY */}
+      {activeTab === 'practice' && (
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
+          <section className="xl:col-span-7 fm-card p-6 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-display text-lg font-extrabold flex items-center gap-2">
+                <ClipboardCheck className="w-5 h-5" style={{ color: 'var(--fm-accent)' }} />
+                <span>{isBn ? 'HSC ও মেডিকেল MCQ মডেল টেস্ট' : 'HSC & Medical MCQ Practice'}</span>
+              </h2>
+              <div className="flex items-center gap-1.5">
+                {(['all', 'hsc', 'medical'] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => {
+                      setMcqModeFilter(m);
+                      setMcqAnswers({});
+                      setMcqSubmitted(false);
+                    }}
+                    className="px-2.5 py-1 rounded-lg border text-xs font-bold uppercase cursor-pointer"
+                    style={{
+                      background: mcqModeFilter === m ? 'var(--fm-accent)' : 'var(--fm-input)',
+                      color: mcqModeFilter === m ? 'var(--fm-accent-text)' : 'var(--fm-muted)',
+                      borderColor: 'var(--fm-line)',
+                    }}
+                  >
+                    {m}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-4 max-h-[460px] overflow-y-auto pr-1">
+              {visibleMCQs.map((q, idx) => {
+                const chosen = mcqAnswers[q.id];
+                return (
+                  <div key={q.id} className="p-4 rounded-xl border space-y-2.5" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
+                    <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--fm-cyan)' }}>
+                      Q{idx + 1} · {q.mode.toUpperCase()} · {q.subject} ({q.topic})
+                    </div>
+                    <div className="text-xs font-bold leading-relaxed">{q.question}</div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {q.options.map((opt, optIdx) => {
+                        const selected = chosen === optIdx;
+                        const isCorrect = optIdx === q.correctIndex;
+                        let borderColor = 'var(--fm-line)';
+                        if (mcqSubmitted) {
+                          if (isCorrect) borderColor = 'var(--fm-green)';
+                          else if (selected) borderColor = 'var(--fm-red)';
+                        } else if (selected) {
+                          borderColor = 'var(--fm-accent)';
+                        }
+                        return (
+                          <button
+                            key={opt}
+                            type="button"
+                            disabled={mcqSubmitted}
+                            onClick={() => setMcqAnswers((prev) => ({ ...prev, [q.id]: optIdx }))}
+                            className="px-3 py-2 rounded-lg border text-left text-xs font-semibold cursor-pointer"
+                            style={{
+                              background: selected ? 'var(--fm-accent-soft)' : 'var(--fm-surface)',
+                              borderColor,
+                            }}
+                          >
+                            {opt}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {mcqSubmitted && (
+                      <div className="text-[11px] pt-1" style={{ color: chosen === q.correctIndex ? 'var(--fm-green)' : 'var(--fm-gold)' }}>
+                        {q.explanation}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t" style={{ borderColor: 'var(--fm-line)' }}>
+              {mcqSubmitted ? (
+                <>
+                  <span className="text-xs font-extrabold" style={{ color: 'var(--fm-green)' }}>
+                    {isBn ? 'ফলাফল:' : 'Score:'}{' '}
+                    {visibleMCQs.filter((q) => mcqAnswers[q.id] === q.correctIndex).length}/{visibleMCQs.length}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMcqAnswers({});
+                      setMcqSubmitted(false);
+                    }}
+                    className="fm-btn-secondary px-4 py-2 text-xs font-bold cursor-pointer"
+                  >
+                    {isBn ? 'পুনরায় দিন' : 'Retake Quiz'}
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleSubmitMCQTest}
+                  className="fm-btn-primary px-5 py-2.5 text-xs ml-auto cursor-pointer"
+                >
+                  {isBn ? 'সাবমিট ও মূল্যায়ন' : 'Submit & Auto-Log Mistakes'}
+                </button>
+              )}
+            </div>
+          </section>
+
+          <section className="xl:col-span-5 space-y-6">
+            {/* CQ Bank */}
+            <div className="fm-card p-6 space-y-3">
+              <h2 className="font-display text-base font-extrabold flex items-center gap-2">
+                <FileText className="w-4 h-4" style={{ color: 'var(--fm-gold)' }} />
+                <span>{isBn ? 'সৃজনশীল (CQ) প্র্যাকটিস ব্যাংক' : 'Creative Question (CQ) Bank'}</span>
+              </h2>
+              <div className="space-y-2.5">
+                {PRACTICE_CQ_BANK.map((cq) => {
+                  const open = openCQId === cq.id;
+                  return (
+                    <div key={cq.id} className="p-3.5 rounded-xl border space-y-2" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
+                      <div className="flex items-center justify-between text-[11px] font-bold">
+                        <span style={{ color: 'var(--fm-cyan)' }}>{cq.subject} · {cq.chapter}</span>
+                        <button
+                          type="button"
+                          onClick={() => setOpenCQId(open ? null : cq.id)}
+                          className="cursor-pointer"
+                          style={{ color: 'var(--fm-gold)' }}
+                        >
+                          {open ? (isBn ? 'লুকান' : 'Hide Key') : (isBn ? 'উত্তর সংকেত' : 'Solution Key')}
+                        </button>
+                      </div>
+                      <p className="text-xs leading-relaxed font-semibold">{cq.stem}</p>
+                      <ul className="space-y-1 text-[11px]" style={{ color: 'var(--fm-muted)' }}>
+                        {cq.subQuestions.map((sq) => (
+                          <li key={sq}>{sq}</li>
+                        ))}
+                      </ul>
+                      {open && (
+                        <div className="pt-2 border-t space-y-1 text-[11px]" style={{ borderColor: 'var(--fm-line)', color: 'var(--fm-green)' }}>
+                          {cq.keyPoints.map((kp) => (
+                            <div key={kp}>• {kp}</div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Study Resource & PDF Library (IndexedDB) */}
+            <div className="fm-card p-6 space-y-3">
+              <h2 className="font-display text-base font-extrabold flex items-center gap-2">
+                <FolderOpen className="w-4 h-4" style={{ color: 'var(--fm-green)' }} />
+                <span>{isBn ? 'রিসোর্স ও PDF লাইব্রেরি (IndexedDB)' : 'Study Resource & PDF Library'}</span>
+              </h2>
+
+              <div className="space-y-2">
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={resTitle}
+                    onChange={(e) => setResTitle(e.target.value)}
+                    placeholder={isBn ? 'নোট/পিডিএফ নাম...' : 'Resource title...'}
+                    className="fm-input px-3 py-2 text-xs"
+                  />
+                  <select
+                    value={resSubject}
+                    onChange={(e) => setResSubject(e.target.value)}
+                    className="fm-input px-2.5 py-2 text-xs"
+                  >
+                    {allSubjects.map((s) => (
+                      <option key={s} value={s}>{s}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex gap-2">
+                  <input
+                    type="url"
+                    value={resUrl}
+                    onChange={(e) => setResUrl(e.target.value)}
+                    placeholder="https://... (Optional Web Link)"
+                    className="fm-input flex-1 px-3 py-2 text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!resUrl.trim()) return;
+                      onAddResource({
+                        title: resTitle.trim() || resUrl.trim(),
+                        subject: resSubject,
+                        kind: 'link',
+                        urlOrFilename: resUrl.trim(),
+                      });
+                      setResTitle('');
+                      setResUrl('');
+                    }}
+                    className="fm-btn-secondary px-3 py-2 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                  >
+                    <Link2 className="w-3.5 h-3.5" />
+                    <span>{isBn ? 'লিংক' : 'Link'}</span>
+                  </button>
+                </div>
+
+                <label className="fm-btn-primary w-full py-2 px-3 text-xs flex items-center justify-center gap-1.5 cursor-pointer">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{isBn ? 'PDF / ফাইল আপলোড (অফলাইন IndexedDB)' : 'Upload PDF / Document (IndexedDB)'}</span>
+                  <input type="file" accept=".pdf,.txt,.md,.png,.jpg,.jpeg" onChange={handleUploadPDFResource} className="hidden" />
+                </label>
+
+                {resNotice && (
+                  <div className="text-[11px] font-semibold" style={{ color: 'var(--fm-cyan)' }}>
+                    {resNotice}
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-2 max-h-44 overflow-y-auto">
+                {state.resources.length === 0 ? (
+                  <div className="text-xs text-center py-3" style={{ color: 'var(--fm-muted)' }}>
+                    {isBn ? 'কোনো PDF বা স্টাডি লিংক যুক্ত নেই।' : 'No PDFs or study links saved yet.'}
+                  </div>
+                ) : (
+                  state.resources.map((r) => (
+                    <div key={r.id} className="p-2.5 rounded-xl border flex items-center justify-between gap-2 text-xs" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
+                      <div className="min-w-0">
+                        <div className="font-bold truncate">{r.title}</div>
+                        <div className="text-[10px]" style={{ color: 'var(--fm-muted)' }}>
+                          {r.subject} · {r.kind.toUpperCase()} {r.fileSizeKb ? `(${r.fileSizeKb} KB)` : ''}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenResource(r)}
+                          className="fm-btn-secondary px-2 py-1 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                          style={{ color: 'var(--fm-cyan)' }}
+                        >
+                          <Download className="w-3 h-3" />
+                          <span>{r.kind === 'link' ? (isBn ? 'খুলুন' : 'Open') : (isBn ? 'ডাউনলোড' : 'Get')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (r.idbKey) await deleteResourceFileFromIDB(r.idbKey).catch(() => {});
+                            onDeleteResource(r.id);
+                          }}
+                          className="p-1 cursor-pointer"
+                          style={{ color: 'var(--fm-red)' }}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
+    </div>
+  );
+};

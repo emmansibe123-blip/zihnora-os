@@ -1,0 +1,373 @@
+import React from 'react';
+import {
+  Award,
+  Calculator,
+  ChartLine,
+  Clock,
+  Command,
+  Cpu,
+  Database,
+  Download,
+  Gamepad2,
+  HeartPulse,
+  House,
+  ListTodo,
+  Lock,
+  LogOut,
+  MoonStar,
+  Palette,
+  PanelLeftClose,
+  Settings as SettingsIcon,
+  ShieldCheck,
+  Sparkles,
+  User,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import type { Language, NavSection } from '../types';
+import { ZihnoraLogo } from './ZihnoraLogo';
+import { PWAInstallButton } from './PWAInstallButton';
+
+interface SidebarProps {
+  activeNav: NavSection;
+  onSelectNav: (nav: NavSection) => void;
+  appName?: string;
+  ownerName: string;
+  avatarDataUrl: string | null;
+  streak: number;
+  todayMinutes: number;
+  onlyMeEnabled: boolean;
+  soundEnabled: boolean;
+  language: Language;
+  onToggleLanguage: () => void;
+  onToggleSound: () => void;
+  onLockNow: () => void;
+  onOpenAuthGateway: () => void;
+  onOpenCommandPalette: () => void;
+  onOpenThemeSettings: () => void;
+  onExportAppBackup: () => void;
+  onOpenCalculator: () => void;
+  onOpenScholarCard: () => void;
+  mobileOpen: boolean;
+  onCloseMobile: () => void;
+  desktopOpen?: boolean;
+  onCloseDesktop?: () => void;
+}
+
+export const Sidebar: React.FC<SidebarProps> = ({
+  activeNav,
+  onSelectNav,
+  appName,
+  ownerName,
+  avatarDataUrl,
+  streak,
+  todayMinutes,
+  onlyMeEnabled,
+  soundEnabled,
+  language,
+  onToggleLanguage,
+  onToggleSound,
+  onLockNow,
+  onOpenAuthGateway,
+  onOpenCommandPalette,
+  onOpenThemeSettings,
+  onExportAppBackup,
+  onOpenCalculator,
+  onOpenScholarCard,
+  mobileOpen,
+  onCloseMobile,
+  desktopOpen = true,
+  onCloseDesktop,
+}) => {
+  const isBn = language === 'bn';
+  const brandTitle = appName?.trim() || 'ZIHNORA';
+  const sidebarOwnerLabel =
+    !ownerName || ownerName === 'Student Scholar' || ownerName === 'My ZIHNORA Space'
+      ? isBn ? 'নবাগত অভিযাত্রী 🐣' : 'Rising Explorer 🐣'
+      : ownerName;
+
+  const workspaceNav: { id: NavSection; label: string; icon: React.ReactNode }[] = [
+    { id: 'dashboard', label: isBn ? 'ড্যাশবোর্ড' : 'Overview', icon: <House className="w-4 h-4" /> },
+    { id: 'focus', label: isBn ? 'ফোকাস রুম' : 'Focus Room', icon: <Clock className="w-4 h-4" /> },
+    { id: 'salah', label: isBn ? 'সালাত ও কুরআন' : 'Salah & Quran', icon: <MoonStar className="w-4 h-4" /> },
+    { id: 'planner', label: isBn ? 'স্টাডি ও একাডেমিক' : 'Study & Academic', icon: <ListTodo className="w-4 h-4" /> },
+    { id: 'ai', label: isBn ? 'এআই স্টাডি টিউটর' : 'AI Study Tutor', icon: <Sparkles className="w-4 h-4" /> },
+    { id: 'insights', label: isBn ? 'ইনসাইটস' : 'Insights', icon: <ChartLine className="w-4 h-4" /> },
+  ];
+
+  const growthNav: { id: NavSection; label: string; icon: React.ReactNode }[] = [
+    { id: 'challenges', label: isBn ? 'প্র্যাকটিস অ্যারেনা' : 'Practice Arena', icon: <Award className="w-4 h-4" /> },
+    { id: 'life', label: isBn ? 'জীবন ও অভ্যাস' : 'Life & Habits', icon: <HeartPulse className="w-4 h-4" /> },
+    { id: 'entertain', label: isBn ? 'ব্রেইন রিচার্জ' : 'Mind Recharge', icon: <Gamepad2 className="w-4 h-4" /> },
+    { id: 'profile', label: isBn ? 'স্টুডেন্ট প্রোফাইল' : 'Profile', icon: <User className="w-4 h-4" /> },
+    { id: 'engine', label: isBn ? 'ইঞ্জিন ও রোডম্যাপ' : 'Engine & Roadmap', icon: <Cpu className="w-4 h-4" /> },
+    { id: 'settings', label: isBn ? 'সেটিংস' : 'Preferences', icon: <SettingsIcon className="w-4 h-4" /> },
+  ];
+
+  const handleSelect = (id: NavSection) => {
+    onSelectNav(id);
+    onCloseMobile();
+  };
+
+  return (
+    <>
+      {mobileOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-black/50 backdrop-blur-xs md:hidden"
+          onClick={onCloseMobile}
+        />
+      )}
+
+      <aside
+        className={`no-print fixed md:sticky top-0 left-0 z-50 h-screen shrink-0 flex flex-col border-r transition-all duration-300 ease-in-out ${
+          mobileOpen ? 'translate-x-0 w-[264px] p-4' : '-translate-x-full w-0 p-0 md:translate-x-0'
+        } ${
+          desktopOpen
+            ? 'md:w-[264px] md:p-4 md:opacity-100 md:pointer-events-auto'
+            : 'md:w-0 md:p-0 md:border-r-0 md:opacity-0 md:pointer-events-none md:overflow-hidden'
+        }`}
+        style={{
+          background: 'var(--fm-sidebar)',
+          borderColor: 'var(--fm-line)',
+          backdropFilter: 'blur(20px)',
+        }}
+      >
+        <div className="flex items-center justify-between gap-2 px-1 pb-3.5 border-b min-w-[230px]" style={{ borderColor: 'var(--fm-line)' }}>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <ZihnoraLogo size={36} className="shrink-0" />
+            <div className="min-w-0">
+              <div className="font-display font-extrabold text-[16px] tracking-tight truncate">
+                {brandTitle}
+              </div>
+              <div
+                className={`text-[10px] font-bold uppercase ${isBn ? 'tracking-normal' : 'tracking-[0.16em]'}`}
+                style={{ color: 'var(--fm-cyan)' }}
+              >
+                {isBn ? 'মেধা ও শৃঙ্খলার আলো' : 'YOUR SPACE · YOUR PACE'}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1">
+            {/* Desktop close button */}
+            <button
+              type="button"
+              onClick={onCloseDesktop || onCloseMobile}
+              className="hidden md:flex items-center justify-center p-1.5 rounded-lg border hover:opacity-85 cursor-pointer transition-colors"
+              style={{
+                borderColor: 'var(--fm-line)',
+                background: 'var(--fm-surface-2)',
+                color: 'var(--fm-muted)',
+              }}
+              title={isBn ? 'সাইডবার বন্ধ করুন (Ctrl+B)' : 'Close sidebar (Ctrl+B)'}
+              aria-label="Close sidebar"
+            >
+              <PanelLeftClose className="w-4 h-4" />
+            </button>
+
+            {/* Mobile close button */}
+            <button
+              type="button"
+              onClick={onCloseMobile}
+              className="md:hidden p-1.5 rounded-lg hover:opacity-80 cursor-pointer"
+              style={{ color: 'var(--fm-muted)' }}
+              aria-label="Close menu"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Owner Profile & Language Switcher */}
+        <div
+          className="mt-3.5 p-2.5 rounded-xl border flex items-center gap-2.5"
+          style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
+        >
+          <button
+            type="button"
+            onClick={() => handleSelect('profile')}
+            className="w-9 h-9 rounded-full overflow-hidden shrink-0 border flex items-center justify-center font-display font-bold text-xs cursor-pointer"
+            style={{
+              background: 'var(--fm-accent-soft)',
+              borderColor: 'var(--fm-accent)',
+              color: 'var(--fm-accent)',
+            }}
+            title={isBn ? 'স্টুডেন্ট প্রোফাইল দেখুন' : 'Open Student Profile'}
+          >
+            {avatarDataUrl ? (
+              <img src={avatarDataUrl} alt={sidebarOwnerLabel} className="w-full h-full object-cover" />
+            ) : (
+              sidebarOwnerLabel.charAt(0).toUpperCase()
+            )}
+          </button>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="text-xs font-bold truncate">{sidebarOwnerLabel}</span>
+              <button
+                type="button"
+                onClick={onToggleLanguage}
+                className="px-2 py-0.5 rounded-md text-[10px] font-bold border whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                style={{
+                  background: 'var(--fm-accent-soft)',
+                  borderColor: 'var(--fm-line)',
+                  color: 'var(--fm-accent)',
+                }}
+                title="Switch language (English / বাংলা)"
+              >
+                {isBn ? 'EN' : 'বাংলা'}
+              </button>
+            </div>
+            <div className="mt-0.5 text-[11px] tabular-nums" style={{ color: 'var(--fm-muted)' }}>
+              {isBn ? `আজ ${todayMinutes} মি. · ${streak} দিন` : `${todayMinutes}m today · ${streak}d streak`}
+            </div>
+          </div>
+        </div>
+
+        {/* Navigation */}
+        <nav className="mt-4 flex-1 overflow-y-auto space-y-4 pr-0.5">
+          <div>
+            <div
+              className={`px-2.5 mb-1.5 text-[10px] font-extrabold uppercase ${isBn ? 'tracking-normal' : 'tracking-[0.16em]'}`}
+              style={{ color: 'var(--fm-muted)' }}
+            >
+              {isBn ? 'ওয়ার্কস্পেস' : 'WORKSPACE'}
+            </div>
+            <div className="space-y-0.5">
+              {workspaceNav.map((item) => {
+                const active = activeNav === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleSelect(item.id)}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-semibold transition-all text-left cursor-pointer whitespace-nowrap"
+                    style={{
+                      background: active ? 'var(--fm-accent-soft)' : 'transparent',
+                      color: active ? 'var(--fm-accent)' : 'var(--fm-text)',
+                      border: active ? '1px solid var(--fm-line)' : '1px solid transparent',
+                    }}
+                  >
+                    {item.icon}
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <div
+              className={`px-2.5 mb-1.5 text-[10px] font-extrabold uppercase ${isBn ? 'tracking-normal' : 'tracking-[0.16em]'}`}
+              style={{ color: 'var(--fm-muted)' }}
+            >
+              {isBn ? 'দক্ষতা ও প্রোফাইল' : 'GROWTH & PROFILE'}
+            </div>
+            <div className="space-y-0.5">
+              {growthNav.map((item) => {
+                const active = activeNav === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleSelect(item.id)}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-semibold transition-all text-left cursor-pointer whitespace-nowrap"
+                    style={{
+                      background: active ? 'var(--fm-accent-soft)' : 'transparent',
+                      color: active ? 'var(--fm-accent)' : 'var(--fm-text)',
+                      border: active ? '1px solid var(--fm-line)' : '1px solid transparent',
+                    }}
+                  >
+                    {item.icon}
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </nav>
+
+        {/* Bottom quick actions */}
+        <div className="pt-3 border-t space-y-1.5" style={{ borderColor: 'var(--fm-line)' }}>
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={onOpenCalculator}
+              className="fm-btn-secondary flex items-center justify-center gap-1.5 px-2 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap hover:border-cyan-400"
+              style={{ color: 'var(--fm-cyan)' }}
+              title={isBn ? 'বৈজ্ঞানিক ক্যালকুলেটর খুলুন' : 'Open Scientific Calculator'}
+            >
+              <Calculator className="w-3.5 h-3.5" />
+              <span>{isBn ? 'ক্যালকুলেটর' : 'Calculator'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenScholarCard}
+              className="fm-btn-secondary flex items-center justify-center gap-1.5 px-2 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap hover:border-amber-400"
+              style={{ color: 'var(--fm-gold)' }}
+              title={isBn ? 'ডিজিটাল স্কলার আইডি কার্ড দেখুন' : 'View Scholar ID Card'}
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>{isBn ? 'আইডি কার্ড' : 'Scholar ID'}</span>
+            </button>
+          </div>
+          <PWAInstallButton language={language} />
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={onToggleSound}
+              className="fm-btn-secondary flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
+            >
+              {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+              <span>{soundEnabled ? (isBn ? 'সাউন্ড' : 'Sound') : (isBn ? 'মিউট' : 'Muted')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenThemeSettings}
+              className="fm-btn-secondary flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
+            >
+              <Palette className="w-3.5 h-3.5" />
+              <span>{isBn ? 'থিম' : 'Themes'}</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={onExportAppBackup}
+              className="fm-btn-secondary flex items-center justify-center gap-1.5 px-2 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
+              title={isBn ? 'পড়াশোনার ডেটা ফাইল সেভ (এটি অ্যাপ নয়, ডেটা ব্যাকআপ)' : 'Save study data backup (importable later)'}
+            >
+              <Database className="w-3.5 h-3.5" style={{ color: 'var(--fm-green)' }} />
+              <span>{isBn ? 'ডেটা ব্যাকআপ' : 'Data Save'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onLockNow}
+              className="fm-btn-secondary flex items-center justify-center gap-1.5 px-2 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
+              style={{ color: 'var(--fm-gold)' }}
+              title={
+                onlyMeEnabled
+                  ? isBn ? 'এখনই স্ক্রিন লক করুন' : 'Lock workspace now'
+                  : isBn ? 'পাসকোড লক সেট ও চালু করুন' : 'Set passcode & lock workspace'
+              }
+            >
+              <Lock className="w-3.5 h-3.5" />
+              <span>{isBn ? 'লক' : 'Lock'}</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={onOpenAuthGateway}
+            className="fm-btn-secondary w-full flex items-center justify-center gap-1.5 px-2 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
+            style={{ color: 'var(--fm-cyan)' }}
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span>{isBn ? 'সাইন ইন / অ্যাকাউন্ট' : 'Account / Auth'}</span>
+          </button>
+        </div>
+      </aside>
+    </>
+  );
+};

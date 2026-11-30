@@ -1,0 +1,8 @@
+{
+  "name": "ZIHNORA",
+  "description": "ZIHNORA — Personal Productivity & Academic OS featuring HSC/Medical syllabus management, Math/English/IQ Arena, strict Focus Lock, Salah & Adhkar tracker, Personal Life Manager, and Gemini Study Assistant.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

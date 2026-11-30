@@ -1,0 +1,524 @@
+export type NavSection =
+  | 'dashboard'
+  | 'focus'
+  | 'salah'
+  | 'planner'
+  | 'life'
+  | 'ai'
+  | 'insights'
+  | 'challenges'
+  | 'entertain'
+  | 'profile'
+  | 'engine'
+  | 'settings';
+
+export type ThemeId =
+  | 'midnight-blue'
+  | 'apple-light'
+  | 'aurora-purple'
+  | 'emerald-focus'
+  | 'warm-sunset'
+  | 'cyber-neon'
+  | 'ocean-glass';
+
+export type ChallengeCategory = 'Random' | 'Mathematics' | 'English' | 'IQ';
+export type ChallengeDifficulty = 'Easy' | 'Medium' | 'Advanced' | 'Very Hard' | 'Expert';
+export type PriorityLevel = 'High' | 'Medium' | 'Low';
+export type AmbientSoundType = 'off' | 'rain' | 'brown' | 'drone';
+export type Language = 'bn' | 'en';
+export type SalahName = 'Fajr' | 'Dhuhr' | 'Asr' | 'Maghrib' | 'Isha';
+export type SalahMethod = 'Karachi' | 'MWL' | 'ISNA' | 'Makkah';
+export type AsrJuristic = 'Hanafi' | 'Shafi' | 'Salafi';
+export type SkyPhase = 'auto' | 'fajr' | 'dhuhr' | 'asr' | 'maghrib' | 'isha';
+export type FocusModeType = 'pomodoro' | 'deep-work';
+export type AcademicMode = 'hsc' | 'medical';
+export type DistractionReason = 'phone' | 'fatigue' | 'noise' | 'social' | 'other';
+
+export interface DayStats {
+  focusMinutes: number;
+  breakMinutes: number;
+  sessions: number;
+  cycles: number;
+  longestSession: number;
+  subjects: Record<string, number>;
+}
+
+export interface SessionHistoryItem {
+  id: string;
+  date: string;
+  timestamp: number;
+  subject: string;
+  task: string;
+  mode: FocusModeType;
+  focusMinutes: number;
+  breakMinutes: number;
+  cycleCompleted: boolean;
+  tabLeaveCount?: number;
+  totalAwaySeconds?: number;
+  distractionReason?: DistractionReason;
+}
+
+export interface StudyTask {
+  id: string;
+  title: string;
+  subject: string;
+  priority: PriorityLevel;
+  date: string;
+  done: boolean;
+  createdAt: number;
+  recurring?: 'none' | 'daily' | 'weekly';
+}
+
+export interface QuickNote {
+  id: string;
+  text: string;
+  subject: string;
+  createdAt: number;
+  convertedToTask?: boolean;
+}
+
+export interface ExamCountdown {
+  id: string;
+  title: string;
+  subject: string;
+  examDate: string;
+  createdAt: number;
+}
+
+export type ChapterStatus = 'not-started' | 'in-progress' | 'mastered';
+
+export interface ChapterTopic {
+  id: string;
+  subject: string;
+  chapterName: string;
+  progressPercent: number;
+  status: ChapterStatus;
+  updatedAt: number;
+  lecturesTotal?: number;
+  lecturesCompleted?: number;
+  lectureAvgMinutes?: number;
+  bookmarked?: boolean;
+}
+
+export interface FlashcardItem {
+  id: string;
+  front: string;
+  back: string;
+  subject: string;
+  topic: string;
+  stageDays: 1 | 3 | 7 | 15 | 30;
+  nextReviewDate: string;
+  reviewCount: number;
+  createdAt: number;
+}
+
+export interface DigitalNote {
+  id: string;
+  title: string;
+  subject: string;
+  chapter: string;
+  content: string;
+  bookmarked: boolean;
+  updatedAt: number;
+}
+
+export interface MistakeEntry {
+  id: string;
+  subject: string;
+  topic: string;
+  source: string;
+  questionSummary: string;
+  mistakeReason: string;
+  correction: string;
+  resolved: boolean;
+  createdAt: number;
+}
+
+export interface MockTestResult {
+  id: string;
+  title: string;
+  mode: 'hsc' | 'medical' | 'arena';
+  subject: string;
+  score: number;
+  total: number;
+  durationSeconds: number;
+  date: string;
+  weakTopics: string[];
+}
+
+export interface StudyResource {
+  id: string;
+  title: string;
+  subject: string;
+  kind: 'pdf' | 'link' | 'note';
+  urlOrFilename: string;
+  fileSizeKb?: number;
+  idbKey?: string;
+  addedAt: number;
+}
+
+export interface DistractionLog {
+  id: string;
+  timestamp: number;
+  date: string;
+  subject: string;
+  reason: DistractionReason;
+  awaySeconds: number;
+}
+
+export interface SpacedRepetitionItem {
+  id: string;
+  kind: 'Mathematics' | 'English' | 'IQ';
+  challengeId: string;
+  stageDays: 1 | 3 | 7 | 15 | 30;
+  nextReviewDate: string;
+  wrongCount: number;
+  lastReviewedAt: number;
+}
+
+export interface ReviewEntry {
+  nextWeekGoal: string;
+  weeklyReflection: string;
+  monthlyGoal?: string;
+  monthlyReflection?: string;
+  updatedAt: number;
+}
+
+export interface StrictScheduleSlot {
+  id: string;
+  title: string;
+  subject: string;
+  startTime: string;
+  endTime: string;
+  durationMinutes: number;
+  strictAntiSwitch: boolean;
+  autoFullscreen: boolean;
+  enabled: boolean;
+  daysOfWeek: number[];
+  isAutoFajr?: boolean;
+}
+
+export interface SalahDayLog {
+  Fajr: boolean;
+  Dhuhr: boolean;
+  Asr: boolean;
+  Maghrib: boolean;
+  Isha: boolean;
+  jamaahCount: number;
+}
+
+export interface HifzRevisionEntry {
+  id: string;
+  surah: string;
+  ayahRange: string;
+  lastRevised: string;
+}
+
+export interface QuranHifzState {
+  juzCompleted: number[];
+  lastSurahRead: number;
+  hifzRevisions: HifzRevisionEntry[];
+  ramadanDaysDone: number[];
+  naflToday: {
+    dateKey: string;
+    tahajjud: boolean;
+    duha: boolean;
+    witr: boolean;
+    charity: boolean;
+    dhikrCount: number;
+  };
+}
+
+export interface SalahSettings {
+  cityId: string;
+  cityName: string;
+  latitude: number;
+  longitude: number;
+  timezoneOffset: number;
+  method: SalahMethod;
+  asrJuristic: AsrJuristic;
+  adhanEnabled: boolean;
+  adhanVolume: number;
+  reminderMinutesBefore: number;
+  autoPrayerPause: boolean;
+}
+
+export interface HabitDefinition {
+  id: string;
+  name: string;
+  nameBn: string;
+  targetPerWeek: number;
+  createdAt: number;
+}
+
+export type MoodLevel = 'great' | 'good' | 'okay' | 'low';
+
+export interface WellnessDayLog {
+  sleepHours: number;
+  waterGlasses: number;
+  mood: MoodLevel;
+  workoutMinutes: number;
+  workoutType: string;
+}
+
+export interface PersonalGoal {
+  id: string;
+  title: string;
+  category: 'Academic' | 'Health' | 'Faith' | 'Skill';
+  deadline: string;
+  progressPercent: number;
+  done: boolean;
+  createdAt: number;
+}
+
+export interface JournalEntry {
+  id: string;
+  date: string;
+  mood: MoodLevel;
+  highlight: string;
+  gratitude: string;
+  notes: string;
+  updatedAt: number;
+}
+
+export interface BookItem {
+  id: string;
+  title: string;
+  author: string;
+  category: string;
+  totalPages: number;
+  currentPage: number;
+  status: 'reading' | 'completed' | 'wishlist';
+  updatedAt: number;
+}
+
+export interface ExpenseEntry {
+  id: string;
+  title: string;
+  category: 'Books' | 'Food' | 'Transport' | 'Course' | 'Other';
+  amount: number;
+  date: string;
+  kind: 'expense' | 'allowance';
+}
+
+export interface DashboardWidgetPrefs {
+  targetProgress: boolean;
+  reflection: boolean;
+  nextSalah: boolean;
+  weeklyTrend: boolean;
+  todayTasks: boolean;
+  topSubjects: boolean;
+  habitSnapshot: boolean;
+}
+
+export interface StudentProfile {
+  fullName: string;
+  email: string;
+  phone: string;
+  dateOfBirth: string;
+  gender: string;
+  bloodGroup: string;
+  nationality: string;
+  religion: string;
+  presentAddress: string;
+  permanentAddress: string;
+  targetExam: string;
+  motto: string;
+  avatarDataUrl: string | null;
+  joinedAt: string;
+
+  sscBoard: string;
+  sscGroup: string;
+  sscYear: string;
+  sscRoll: string;
+  sscReg: string;
+  sscGpa: string;
+  sscSchool: string;
+
+  hscBoard: string;
+  hscGroup: string;
+  hscYear: string;
+  hscRoll: string;
+  hscReg: string;
+  hscGpa: string;
+  hscCollege: string;
+
+  fatherName: string;
+  fatherOccupation: string;
+  fatherPhone: string;
+  motherName: string;
+  motherOccupation: string;
+  motherPhone: string;
+  guardianName: string;
+  emergencyContact: string;
+  homeDistrict: string;
+}
+
+export interface LocalAccount {
+  id: string;
+  username: string;
+  contact: string;
+  fullName: string;
+  passwordHash: string;
+  createdAt: number;
+  avatarDataUrl: string | null;
+}
+
+export interface EntertainStats {
+  memoryBestLevel: number;
+  stroopBestScore: number;
+  triviaCorrect: number;
+  breathingSessions: number;
+}
+
+export interface ActiveSession {
+  id: string;
+  mode: FocusModeType;
+  phase: 'focus' | 'break';
+  subject: string;
+  task: string;
+  focusDurationMinutes: number;
+  breakDurationMinutes: number;
+  totalSeconds: number;
+  startedAt: number;
+  endsAt: number;
+  strictScheduleMode?: boolean;
+  tabLeaveCount: number;
+  totalAwaySeconds: number;
+  awayStartedAt: number | null;
+  pausedAt: number | null;
+  pausedReason: string | null;
+  activeChallengeKind?: 'Mathematics' | 'English' | 'IQ';
+  activeChallengeId?: string;
+  exitAttemptsLeft?: number;
+  exitLockUntil?: number | null;
+}
+
+export interface Settings {
+  theme: ThemeId;
+  language: Language;
+  dailyTarget: number;
+  defaultFocusMinutes: number;
+  defaultFocusMode: FocusModeType;
+  breakMode: 'auto' | 'custom';
+  customBreakMinutes: number;
+  soundEnabled: boolean;
+  soundVolume: number;
+  focusStartSound: boolean;
+  breakStartSound: boolean;
+  sessionAlarm: boolean;
+  breakAlarm: boolean;
+  ambientSound: AmbientSoundType;
+  ambientVolume: number;
+  notificationsEnabled: boolean;
+  fullscreenOnFocus: boolean;
+  exitChallengeEnabled: boolean;
+  challengeCategory: ChallengeCategory;
+  challengeDifficulty: ChallengeDifficulty;
+  ownerName: string;
+  onlyMeLockEnabled: boolean;
+  passcodeHash: string | null;
+  lockOnOpen: boolean;
+  customCursorEnabled: boolean;
+  animationsEnabled: boolean;
+  selectedSurahNumber: number;
+  academicMode: AcademicMode;
+  customAppName: string;
+  customAccentHex: string | null;
+  reducedMotion: boolean;
+  highContrast: boolean;
+  fontScale: 'normal' | 'large';
+  autoSalahSky: boolean;
+  skyPhaseOverride: SkyPhase;
+  dashboardWidgets: DashboardWidgetPrefs;
+}
+
+export interface FocusmateState {
+  days: Record<string, DayStats>;
+  history: SessionHistoryItem[];
+  tasks: StudyTask[];
+  notes: QuickNote[];
+  exams: ExamCountdown[];
+  chapters: ChapterTopic[];
+  flashcards: FlashcardItem[];
+  digitalNotes: DigitalNote[];
+  mistakes: MistakeEntry[];
+  mockTests: MockTestResult[];
+  resources: StudyResource[];
+  distractionLogs: DistractionLog[];
+  spacedRepetition: SpacedRepetitionItem[];
+  review: ReviewEntry;
+  customSubjects: string[];
+  schedules: StrictScheduleSlot[];
+  salahLogs: Record<string, SalahDayLog>;
+  adhkarLogs: Record<string, string[]>;
+  quranHifz: QuranHifzState;
+  salahSettings: SalahSettings;
+  habits: HabitDefinition[];
+  habitLogs: Record<string, string[]>;
+  wellnessLogs: Record<string, WellnessDayLog>;
+  goals: PersonalGoal[];
+  journals: JournalEntry[];
+  books: BookItem[];
+  expenses: ExpenseEntry[];
+  studentProfile: StudentProfile;
+  entertainStats: EntertainStats;
+  settings: Settings;
+  activeSession: ActiveSession | null;
+  lastBackupAt: number | null;
+  longestStreakEver: number;
+  xp: number;
+  unlockedAchievements: string[];
+  bookmarkedReflections: string[];
+}
+
+export interface MathChallenge {
+  id: string;
+  topic: string;
+  difficulty: ChallengeDifficulty;
+  question: string;
+  acceptedAnswers: string[];
+  numericAnswer?: number;
+  numericTolerance?: number;
+  hint: string;
+  explanation: string;
+}
+
+export interface EnglishChallenge {
+  id: string;
+  category: string;
+  difficulty: ChallengeDifficulty;
+  question: string;
+  acceptedAnswers: string[];
+  keywordGroups?: string[][];
+  minWords?: number;
+  hint: string;
+  explanation: string;
+}
+
+export interface IQChallenge {
+  id: string;
+  category: string;
+  difficulty: ChallengeDifficulty;
+  question: string;
+  options?: string[];
+  acceptedAnswers: string[];
+  numericAnswer?: number;
+  numericTolerance?: number;
+  hint: string;
+  explanation: string;
+}
+
+export interface DailyReflection {
+  id: string;
+  type: string;
+  arabic?: string;
+  primaryText: string;
+  secondaryText: string;
+  reference: string;
+}
+
+export interface EvaluationResult {
+  correct: boolean;
+  feedback: string;
+}

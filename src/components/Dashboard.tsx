@@ -1,0 +1,1233 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowRight,
+  BellRing,
+  BookOpen,
+  Bookmark,
+  CalendarClock,
+  Check,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Download,
+  Droplets,
+  Flame,
+  HeartPulse,
+  MoonStar,
+  Pause,
+  Play,
+  Share2,
+  ShieldAlert,
+  SlidersHorizontal,
+  Sparkles,
+  Target,
+  User,
+  Volume2,
+} from 'lucide-react';
+import type { DashboardWidgetPrefs, FocusmateState, NavSection } from '../types';
+import {
+  calculateStreak,
+  createEmptyDay,
+  createEmptySalahLog,
+  createEmptyWellnessLog,
+  daysUntilDate,
+  formatSecondsClock,
+  getDateKey,
+  getRecentDateKeys,
+} from '../utils/storage';
+import {
+  CURATED_DAILY_AYAHS,
+  MOTIVATIONAL_QUOTES,
+  VERIFIED_HADITHS,
+  getAlafasyAyahUrl,
+  getDailyHadith,
+  getDailyMotivation,
+} from '../data/iqChallenges';
+import { resolveSalahSkyPhase } from '../data/themes';
+import { computeSmartProductivityScore } from '../data/academicData';
+import { getNextSalah } from '../utils/salah';
+import {
+  ADHAN_STREAM_URL,
+  playChime,
+  quranSequencePlayer,
+  recitationPlayer,
+} from '../utils/audio';
+import { StudyHeatmap } from './StudyHeatmap';
+
+interface DashboardProps {
+  state: FocusmateState;
+  onNavigate: (nav: NavSection) => void;
+  onOpenSurah?: (surahNum: number) => void;
+  onQuickStartFocus: (minutes?: number) => void;
+  onToggleTask: (taskId: string) => void;
+  onExportBackup: () => void;
+  onToggleWidget?: (key: keyof DashboardWidgetPrefs) => void;
+  onToggleBookmarkReflection?: (reflectionId: string) => void;
+}
+
+const NextSalahCard: React.FC<{
+  salahSettings: FocusmateState['salahSettings'];
+  isBn: boolean;
+  fullWidth: boolean;
+  onTestAdhan: () => void;
+  onNavigate: (nav: NavSection) => void;
+}> = ({ salahSettings, isBn, fullWidth, onTestAdhan, onNavigate }) => {
+  const [tickNow, setTickNow] = useState(() => new Date());
+  useEffect(() => {
+    const id = window.setInterval(() => setTickNow(new Date()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+  const nextSalah = useMemo(() => getNextSalah(tickNow, salahSettings), [tickNow, salahSettings]);
+
+  return (
+    <div className={`${fullWidth ? 'xl:col-span-12' : 'xl:col-span-5'} fm-card p-6 flex flex-col justify-between gap-4`}>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <div className="text-xs font-bold" style={{ color: 'var(--fm-green)' }}>
+            {isBn ? 'পরবর্তী সালাত' : 'Next Salah'}
+          </div>
+          <div className="font-display text-2xl font-extrabold mt-0.5">
+            {isBn ? nextSalah.nameBn : nextSalah.name} · {nextSalah.timeFormatted}
+          </div>
+          <div className="text-xs mt-0.5" style={{ color: 'var(--fm-muted)' }}>
+            {salahSettings.cityName} · {salahSettings.asrJuristic}
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={onTestAdhan}
+          className="fm-btn-secondary px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5 cursor-pointer shrink-0"
+        >
+          <BellRing className="w-3.5 h-3.5" style={{ color: 'var(--fm-gold)' }} />
+          <span>{isBn ? 'আযান' : 'Adhan'}</span>
+        </button>
+      </div>
+
+      <div className="py-3 border-y text-center" style={{ borderColor: 'var(--fm-line)' }}>
+        <div className="font-mono-num text-3xl sm:text-4xl font-extrabold" style={{ color: 'var(--fm-cyan)' }}>
+          {formatSecondsClock(nextSalah.secondsRemaining)}
+        </div>
+      </div>
+
+      <div className="flex items-center gap-2 text-xs">
+        <button
+          type="button"
+          onClick={() => onNavigate('salah')}
+          className="fm-btn-secondary flex-1 py-2 px-3 font-semibold cursor-pointer"
+        >
+          {isBn ? 'সালাত ও সূরা' : 'Salah & Surahs'}
+        </button>
+        <button
+          type="button"
+          onClick={() => onNavigate('focus')}
+          className="fm-btn-secondary py-2 px-3 font-semibold flex items-center gap-1.5 cursor-pointer"
+          style={{ color: 'var(--fm-gold)' }}
+        >
+          <ShieldAlert className="w-3.5 h-3.5" />
+          <span>{isBn ? 'ফোকাস লক' : 'Focus Lock'}</span>
+        </button>
+      </div>
+    </div>
+  );
+};
+
+export const Dashboard: React.FC<DashboardProps> = ({
+  state,
+  onNavigate,
+  onOpenSurah,
+  onQuickStartFocus,
+  onToggleTask,
+  onExportBackup,
+  onToggleWidget,
+  onToggleBookmarkReflection,
+}) => {
+  const isBn = state.settings.language === 'bn';
+  const todayKey = getDateKey();
+  const todayStats = state.days[todayKey] ?? createEmptyDay();
+  const todaySalah = state.salahLogs[todayKey] ?? createEmptySalahLog();
+  const todayWellness = state.wellnessLogs[todayKey] ?? createEmptyWellnessLog();
+  const todayHabitsDone = state.habitLogs[todayKey] ?? [];
+  const widgets = state.settings.dashboardWidgets;
+  const appTitle = state.settings.customAppName?.trim() || 'ZIHNORA';
+  const streak = calculateStreak(state.days);
+  const completedSalahCount = (['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'] as const).filter(
+    (p) => todaySalah[p]
+  ).length;
+  const [customizeOpen, setCustomizeOpen] = useState(false);
+
+  const [reflectionTab, setReflectionTab] = useState<'ayah' | 'hadith' | 'motivation' | 'saved'>('ayah');
+  const [ayahOffset, setAyahOffset] = useState(0);
+  const [hadithOffset, setHadithOffset] = useState(0);
+  const [motivationOffset, setMotivationOffset] = useState(0);
+  const [shareCopiedId, setShareCopiedId] = useState<string | null>(null);
+  const [now, setNow] = useState(() => new Date());
+  const [audioPlayingLabel, setAudioPlayingLabel] = useState(recitationPlayer.currentLabel);
+  const [isAudioPlaying, setIsAudioPlaying] = useState(recitationPlayer.isPlaying);
+
+  const dayKey = getDateKey(now);
+  const baseDailyIdx = useMemo(() => {
+    const start = new Date(now.getFullYear(), 0, 0);
+    const dayOfYear = Math.floor((now.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
+    return dayOfYear % CURATED_DAILY_AYAHS.length;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dayKey]);
+
+  const currentAyahIdx = (baseDailyIdx + ayahOffset + CURATED_DAILY_AYAHS.length) % CURATED_DAILY_AYAHS.length;
+  const dailyAyah = CURATED_DAILY_AYAHS[currentAyahIdx];
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(new Date()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    return recitationPlayer.subscribe(() => {
+      setIsAudioPlaying(recitationPlayer.isPlaying);
+      setAudioPlayingLabel(recitationPlayer.currentLabel);
+    });
+  }, []);
+
+  const dailyHadith = useMemo(() => getDailyHadith(hadithOffset), [hadithOffset]);
+  const dailyMotivation = useMemo(() => getDailyMotivation(motivationOffset), [motivationOffset]);
+  const bookmarkedIds = state.bookmarkedReflections ?? [];
+  const activeSky = useMemo(
+    () => resolveSalahSkyPhase(now, state.salahSettings, state.settings.skyPhaseOverride ?? 'auto'),
+    [now, state.salahSettings, state.settings.skyPhaseOverride]
+  );
+
+  const greetingInfo = useMemo(() => {
+    const h = now.getHours();
+    const mins = now.getMinutes();
+    const hm = h + mins / 60;
+    if (isBn) {
+      if (hm < 5) return { text: 'রাতের শান্ত অধ্যয়ন', emoji: '🦉🌌' };
+      if (hm < 12) return { text: 'সুপ্রভাত', emoji: '🌅🐦' };
+      if (hm < 15) return { text: 'শুভ দুপুর', emoji: '☀️🕊️' };
+      if (hm < 17) return { text: 'শুভ অপরাহ্ণ', emoji: '🌤️🐦' };
+      if (hm < 19.5) return { text: 'শুভ সন্ধ্যা', emoji: '🌇🕊️' };
+      return { text: 'শুভ রাত্রি', emoji: '🌙✨' };
+    }
+    if (hm < 5) return { text: 'Quiet Midnight Study', emoji: '🦉🌌' };
+    if (hm < 12) return { text: 'Good Morning', emoji: '🌅🐦' };
+    if (hm < 15) return { text: 'Good Noon', emoji: '☀️🕊️' };
+    if (hm < 17) return { text: 'Good Afternoon', emoji: '🌤️🐦' };
+    if (hm < 19.5) return { text: 'Good Evening', emoji: '🌇🕊️' };
+    return { text: 'Good Night', emoji: '🌙✨' };
+  }, [isBn, now]);
+
+  const dateTimeBanner = useMemo(() => {
+    const locale = isBn ? 'bn-BD' : 'en-US';
+    const gregorian = now.toLocaleDateString(locale, {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    });
+    const timeStr = now.toLocaleTimeString(locale, {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
+    let hijri = '';
+    try {
+      hijri = new Intl.DateTimeFormat(
+        isBn ? 'bn-BD-u-ca-islamic-umalqura' : 'en-US-u-ca-islamic-umalqura',
+        { day: 'numeric', month: 'long', year: 'numeric' }
+      ).format(now);
+    } catch {
+      hijri = '';
+    }
+    return { gregorian, timeStr, hijri };
+  }, [isBn, now]);
+
+  const scholarDisplay = useMemo(() => {
+    const rawName = (state.studentProfile.fullName || state.settings.ownerName || '').trim();
+    const isDefaultPlaceholder =
+      !rawName || rawName === 'Student Scholar' || rawName === 'My ZIHNORA Space';
+    const xp = state.xp;
+    const rank =
+      xp >= 1000
+        ? isBn ? 'মাস্টার স্কলার 🦅' : 'Master Scholar 🦅'
+        : xp >= 500
+          ? isBn ? 'অধ্যবসায়ী সাধক 🕊️' : 'Dedicated Scholar 🕊️'
+          : xp >= 150
+            ? isBn ? 'জ্ঞান অন্বেষী 🐦' : 'Knowledge Seeker 🐦'
+            : isBn ? 'নবাগত অভিযাত্রী 🐣' : 'Rising Explorer 🐣';
+    return isDefaultPlaceholder ? rank : `${rawName} · ${rank}`;
+  }, [isBn, state.settings.ownerName, state.studentProfile.fullName, state.xp]);
+
+  const weeklyBars = useMemo(() => {
+    const keys = getRecentDateKeys(7);
+    const maxMins = Math.max(
+      state.settings.dailyTarget,
+      ...keys.map((k) => state.days[k]?.focusMinutes ?? 0),
+      60
+    );
+    return keys.map((key) => {
+      const dateObj = new Date(`${key}T00:00:00`);
+      const label = dateObj.toLocaleDateString(isBn ? 'bn-BD' : 'en-US', { weekday: 'short' });
+      const minutes = state.days[key]?.focusMinutes ?? 0;
+      const pct = Math.round((minutes / maxMins) * 100);
+      return { key, label, minutes, pct };
+    });
+  }, [isBn, state.days, state.settings.dailyTarget]);
+
+  const targetMetrics = useMemo(() => {
+    const dailyTarget = Math.max(1, state.settings.dailyTarget);
+    const weeklyTarget = dailyTarget * 7;
+    const monthlyTarget = dailyTarget * 30;
+
+    const weekKeys = getRecentDateKeys(7);
+    const monthKeys = getRecentDateKeys(30);
+
+    const weeklyDone = weekKeys.reduce((acc, k) => acc + (state.days[k]?.focusMinutes ?? 0), 0);
+    const monthlyDone = monthKeys.reduce((acc, k) => acc + (state.days[k]?.focusMinutes ?? 0), 0);
+
+    return {
+      dailyDone: todayStats.focusMinutes,
+      dailyTarget,
+      dailyPct: Math.min(100, Math.round((todayStats.focusMinutes / dailyTarget) * 100)),
+      weeklyDone,
+      weeklyTarget,
+      weeklyPct: Math.min(100, Math.round((weeklyDone / weeklyTarget) * 100)),
+      monthlyDone,
+      monthlyTarget,
+      monthlyPct: Math.min(100, Math.round((monthlyDone / monthlyTarget) * 100)),
+    };
+  }, [state.days, state.settings.dailyTarget, todayStats.focusMinutes]);
+
+  const topSubjects = useMemo(() => {
+    const totals: Record<string, number> = {};
+    Object.values(state.days).forEach((d) => {
+      Object.entries(d.subjects || {}).forEach(([subj, mins]) => {
+        totals[subj] = (totals[subj] ?? 0) + mins;
+      });
+    });
+    return Object.entries(totals)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 4);
+  }, [state.days]);
+
+  const nearestExam = useMemo(() => {
+    return [...state.exams]
+      .filter((e) => daysUntilDate(e.examDate) >= 0)
+      .sort((a, b) => daysUntilDate(a.examDate) - daysUntilDate(b.examDate))[0];
+  }, [state.exams]);
+
+  const todayTasks = useMemo(() => {
+    return state.tasks.filter((t) => !t.done || t.date === todayKey).slice(0, 5);
+  }, [state.tasks, todayKey]);
+
+  const dueSpacedCount = useMemo(() => {
+    return state.spacedRepetition.filter((item) => item.nextReviewDate <= todayKey).length;
+  }, [state.spacedRepetition, todayKey]);
+
+  const smartScore = useMemo(() => computeSmartProductivityScore(state), [state]);
+
+  const needsBackupReminder = useMemo(() => {
+    if (state.history.length < 3) return false;
+    if (!state.lastBackupAt) return true;
+    return Date.now() - state.lastBackupAt > 7 * 24 * 60 * 60 * 1000;
+  }, [state.history.length, state.lastBackupAt]);
+
+  const getDailyArabicUrls = (ayah = dailyAyah): string[] => {
+    if (ayah.id === 'ayah-103-1') {
+      return [
+        getAlafasyAyahUrl(103, 1),
+        getAlafasyAyahUrl(103, 2),
+        getAlafasyAyahUrl(103, 3),
+      ];
+    }
+    return [getAlafasyAyahUrl(ayah.surahNum, ayah.ayahNum)];
+  };
+
+  const dualAyahLabel = `Alafasy + Bangla · ${dailyAyah.reference}`;
+  const banglaAyahLabel = `Bangla Ayah · ${dailyAyah.reference}`;
+  const singleAyahLabel = `Mishary Alafasy · ${dailyAyah.reference}`;
+  const isPlayingAyahDual = isAudioPlaying && audioPlayingLabel === dualAyahLabel;
+  const isPlayingAyahBangla = isAudioPlaying && audioPlayingLabel === banglaAyahLabel;
+  const isPlayingSingleAyah = isAudioPlaying && audioPlayingLabel === singleAyahLabel;
+
+  const handleToggleAyahDual = async () => {
+    quranSequencePlayer.stop();
+    if (isPlayingAyahDual) {
+      recitationPlayer.stop();
+      return;
+    }
+    const label = dualAyahLabel;
+    const arabicUrls = getDailyArabicUrls(dailyAyah);
+    let banglaClip = '';
+    try {
+      const { DAILY_AYAH_BANGLA_CLIPS } = await import('../data/dailyAyahBanglaClips');
+      banglaClip = DAILY_AYAH_BANGLA_CLIPS[dailyAyah.id] ?? '';
+    } catch {
+      banglaClip = '';
+    }
+    recitationPlayer.playUrls(
+      banglaClip ? [...arabicUrls, banglaClip] : arabicUrls,
+      label,
+      state.settings.soundVolume,
+      () => playChime('focusStart', state.settings, true)
+    );
+  };
+
+  const handleToggleAyahBanglaOnly = async () => {
+    quranSequencePlayer.stop();
+    if (isPlayingAyahBangla) {
+      recitationPlayer.stop();
+      return;
+    }
+    const label = banglaAyahLabel;
+    try {
+      const { DAILY_AYAH_BANGLA_CLIPS } = await import('../data/dailyAyahBanglaClips');
+      const banglaClip = DAILY_AYAH_BANGLA_CLIPS[dailyAyah.id];
+      if (banglaClip) {
+        recitationPlayer.playUrl(
+          banglaClip,
+          label,
+          state.settings.soundVolume,
+          () => playChime('focusStart', state.settings, true)
+        );
+        return;
+      }
+    } catch {
+      // ignore
+    }
+    playChime('focusStart', state.settings, true);
+  };
+
+  const handleTogglePlaySingleAyah = () => {
+    quranSequencePlayer.stop();
+    if (isPlayingSingleAyah) {
+      recitationPlayer.stop();
+    } else {
+      recitationPlayer.playUrls(
+        getDailyArabicUrls(dailyAyah),
+        singleAyahLabel,
+        state.settings.soundVolume,
+        () => playChime('focusStart', state.settings, true)
+      );
+    }
+  };
+
+  const handleTestAdhan = () => {
+    const label = 'Adhan Reminder';
+    if (isAudioPlaying && audioPlayingLabel === label) {
+      recitationPlayer.stop();
+    } else {
+      recitationPlayer.playUrl(
+        ADHAN_STREAM_URL,
+        label,
+        state.salahSettings.adhanVolume,
+        () => playChime('adhanFallback', state.settings, true)
+      );
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      {needsBackupReminder && (
+        <div
+          className="px-4 py-3 rounded-xl border flex flex-wrap items-center justify-between gap-3"
+          style={{ background: 'rgba(232, 201, 138, 0.08)', borderColor: 'var(--fm-gold)' }}
+        >
+          <div className="text-xs font-semibold flex items-center gap-2">
+            <Download className="w-4 h-4 shrink-0" style={{ color: 'var(--fm-gold)' }} />
+            <span>
+              {isBn
+                ? 'ডেটা সুরক্ষার জন্য একটি JSON ব্যাকআপ সেভ করুন।'
+                : 'Save a fresh JSON backup to protect your study history.'}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onExportBackup}
+            className="fm-btn-secondary px-3 py-1.5 text-xs font-bold cursor-pointer"
+            style={{ color: 'var(--fm-gold)' }}
+          >
+            {isBn ? 'ব্যাকআপ নিন' : 'Backup Now'}
+          </button>
+        </div>
+      )}
+
+      {/* Clean Hero */}
+      <section className="fm-hero p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+        <div className="space-y-2 max-w-2xl">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-bold" style={{ color: 'var(--fm-cyan)' }}>
+            <span>
+              {greetingInfo.emoji} {greetingInfo.text}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono-num">{dateTimeBanner.timeStr}</span>
+            <span aria-hidden="true">·</span>
+            <button
+              type="button"
+              onClick={() => onNavigate('profile')}
+              className="hover:underline cursor-pointer text-left"
+              style={{ color: 'var(--fm-gold)' }}
+              title={isBn ? 'প্রোফাইলে আপনার নাম পরিবর্তন করুন' : 'Edit your name in Profile'}
+            >
+              {scholarDisplay}
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-medium" style={{ color: 'var(--fm-muted)' }}>
+            <span>📅 {dateTimeBanner.gregorian}</span>
+            {dateTimeBanner.hijri && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>🌙 {dateTimeBanner.hijri}</span>
+              </>
+            )}
+            {state.settings.autoSalahSky && (
+              <>
+                <span aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('settings')}
+                  className="hover:underline cursor-pointer"
+                  style={{ color: 'var(--fm-cyan)' }}
+                  title={isBn ? 'সালাত-ভিত্তিক আকাশ লাইটিং সেটিংস' : 'Salah-Time Dynamic Sky Settings'}
+                >
+                  {activeSky.emoji} {isBn ? activeSky.labelBn : activeSky.labelEn}
+                </button>
+              </>
+            )}
+          </div>
+          <h1
+            className={`font-display text-2xl sm:text-[32px] font-extrabold leading-tight ${isBn ? 'tracking-normal' : 'tracking-tight'}`}
+            style={{ textWrap: 'balance', color: 'var(--fm-text)' }}
+          >
+            <span style={{ color: 'var(--fm-cyan)' }}>ZIHNORA</span>
+            <span className="block text-lg sm:text-xl font-bold mt-0.5" style={{ color: 'var(--fm-text)' }}>
+              Your Daily Progress
+            </span>
+            <span className="block text-xs sm:text-sm font-semibold tracking-wide uppercase mt-1" style={{ color: 'var(--fm-gold)' }}>
+              Focus • Salah • Study • Growth
+            </span>
+          </h1>
+          <p className="text-sm font-mono-num" style={{ color: 'var(--fm-muted)' }}>
+            {isBn
+              ? `${targetMetrics.dailyDone}/${targetMetrics.dailyTarget} মি. (${targetMetrics.dailyPct}%) · স্মার্ট স্কোর ${smartScore.score}/100 · ${state.xp} XP`
+              : `${targetMetrics.dailyDone}/${targetMetrics.dailyTarget}m (${targetMetrics.dailyPct}%) · Smart Score ${smartScore.score}/100 · ${state.xp} XP`}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => onQuickStartFocus(state.settings.defaultFocusMinutes)}
+            className="fm-btn-primary px-5 py-2.5 text-sm flex items-center gap-2 cursor-pointer whitespace-nowrap"
+          >
+            <Play className="w-4 h-4" />
+            <span>
+              {isBn
+                ? `${state.settings.defaultFocusMinutes} মি. ফোকাস`
+                : `Start ${state.settings.defaultFocusMinutes}m Focus`}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('ai')}
+            className="fm-btn-secondary px-3.5 py-2.5 text-sm font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+          >
+            <Sparkles className="w-4 h-4" style={{ color: 'var(--fm-accent)' }} />
+            <span>{isBn ? 'এআই টিউটর' : 'AI Tutor'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('profile')}
+            className="fm-btn-secondary px-3.5 py-2.5 text-sm font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+          >
+            <User className="w-4 h-4" style={{ color: 'var(--fm-cyan)' }} />
+            <span>{isBn ? 'প্রোফাইল' : 'Profile'}</span>
+          </button>
+          {onToggleWidget && (
+            <button
+              type="button"
+              onClick={() => setCustomizeOpen((v) => !v)}
+              className="fm-btn-secondary p-2.5 cursor-pointer"
+              title={isBn ? 'ড্যাশবোর্ড উইজেট কাস্টমাইজ' : 'Customize Dashboard Widgets'}
+            >
+              <SlidersHorizontal className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+      </section>
+
+      {customizeOpen && onToggleWidget && (
+        <section className="fm-card p-4 space-y-2.5">
+          <div className="flex items-center justify-between text-xs font-extrabold">
+            <span>{isBn ? 'ড্যাশবোর্ড উইজেট দেখান / লুকান' : 'Customize Visible Dashboard Widgets'}</span>
+            <button
+              type="button"
+              onClick={() => setCustomizeOpen(false)}
+              className="text-xs cursor-pointer"
+              style={{ color: 'var(--fm-muted)' }}
+            >
+              {isBn ? 'বন্ধ করুন' : 'Done'}
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {(
+              [
+                { key: 'targetProgress', label: isBn ? 'টার্গেট প্রগ্রেস' : 'Target Progress' },
+                { key: 'reflection', label: isBn ? 'দৈনিক আয়াত/হাদিস' : 'Daily Ayah / Hadith' },
+                { key: 'nextSalah', label: isBn ? 'পরবর্তী সালাত' : 'Next Salah' },
+                { key: 'weeklyTrend', label: isBn ? '৭ দিনের চার্ট' : '7-Day Trend' },
+                { key: 'todayTasks', label: isBn ? 'আজকের টাস্ক' : "Today's Tasks" },
+                { key: 'topSubjects', label: isBn ? 'বিষয়ভিত্তিক সময়' : 'Top Subjects' },
+                { key: 'habitSnapshot', label: isBn ? 'অভ্যাস ও স্বাস্থ্য' : 'Habits & Wellness' },
+              ] as { key: keyof DashboardWidgetPrefs; label: string }[]
+            ).map((w) => {
+              const active = widgets[w.key];
+              return (
+                <button
+                  key={w.key}
+                  type="button"
+                  onClick={() => onToggleWidget(w.key)}
+                  className="px-3 py-1.5 rounded-lg border text-xs font-bold cursor-pointer"
+                  style={{
+                    background: active ? 'var(--fm-accent-soft)' : 'var(--fm-input)',
+                    borderColor: active ? 'var(--fm-accent)' : 'var(--fm-line)',
+                    color: active ? 'var(--fm-accent)' : 'var(--fm-muted)',
+                  }}
+                >
+                  {active ? '✓ ' : ''}
+                  {w.label}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* 4 KPI Cards */}
+      <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="fm-card fm-kpi-card p-5">
+          <div className="flex items-center justify-between text-xs font-semibold" style={{ color: 'var(--fm-muted)' }}>
+            <span>{isBn ? 'আজকের ফোকাস' : "Today's Focus"}</span>
+            <Clock className="w-4 h-4" style={{ color: 'var(--fm-accent)' }} />
+          </div>
+          <div className="mt-2.5 font-mono-num text-2xl sm:text-3xl font-extrabold">
+            {todayStats.focusMinutes} <span className="text-sm font-semibold" style={{ color: 'var(--fm-muted)' }}>min</span>
+          </div>
+          <div className="mt-2.5 h-1.5 w-full rounded-full overflow-hidden" style={{ background: 'var(--fm-line)' }}>
+            <div className="h-full transition-all" style={{ width: `${targetMetrics.dailyPct}%`, background: 'var(--fm-accent)' }} />
+          </div>
+        </div>
+
+        <div className="fm-card fm-kpi-card p-5">
+          <div className="flex items-center justify-between text-xs font-semibold" style={{ color: 'var(--fm-muted)' }}>
+            <span>{isBn ? 'ধারাবাহিক স্ট্রিক' : 'Study Streak'}</span>
+            <Flame className="w-4 h-4" style={{ color: 'var(--fm-gold)' }} />
+          </div>
+          <div className="mt-2.5 font-mono-num text-2xl sm:text-3xl font-extrabold">
+            {streak} <span className="text-sm font-semibold" style={{ color: 'var(--fm-muted)' }}>{isBn ? 'দিন' : 'days'}</span>
+          </div>
+          <div className="mt-1.5 text-xs font-mono-num" style={{ color: 'var(--fm-muted)' }}>
+            {isBn ? `${todayStats.cycles}টি পূর্ণ সাইকেল` : `${todayStats.cycles} cycles today`}
+          </div>
+        </div>
+
+        <div className="fm-card fm-kpi-card p-5">
+          <div className="flex items-center justify-between text-xs font-semibold" style={{ color: 'var(--fm-muted)' }}>
+            <span>{isBn ? 'আজকের সালাত' : "Today's Salah"}</span>
+            <MoonStar className="w-4 h-4" style={{ color: 'var(--fm-green)' }} />
+          </div>
+          <div className="mt-2.5 font-mono-num text-2xl sm:text-3xl font-extrabold">
+            {completedSalahCount}<span className="text-lg" style={{ color: 'var(--fm-muted)' }}>/5</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('salah')}
+            className="mt-1.5 text-xs font-semibold flex items-center gap-1 cursor-pointer"
+            style={{ color: 'var(--fm-green)' }}
+          >
+            <span>{isBn ? 'সালাত ট্র্যাকার' : 'Salah Tracker'}</span>
+            <ArrowRight className="w-3 h-3" />
+          </button>
+        </div>
+
+        <div className="fm-card fm-kpi-card p-5">
+          <div className="flex items-center justify-between text-xs font-semibold" style={{ color: 'var(--fm-muted)' }}>
+            <span>{isBn ? 'আসন্ন পরীক্ষা' : 'Nearest Exam'}</span>
+            <CalendarClock className="w-4 h-4" style={{ color: 'var(--fm-cyan)' }} />
+          </div>
+          {nearestExam ? (
+            <>
+              <div className="mt-2.5 font-mono-num text-2xl sm:text-3xl font-extrabold">
+                {daysUntilDate(nearestExam.examDate)} <span className="text-sm font-semibold" style={{ color: 'var(--fm-muted)' }}>{isBn ? 'দিন' : 'days'}</span>
+              </div>
+              <div className="mt-1.5 text-xs truncate" style={{ color: 'var(--fm-muted)' }}>
+                {nearestExam.title} · {nearestExam.subject}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="mt-2.5 text-base font-extrabold" style={{ color: 'var(--fm-muted)' }}>
+                {isBn ? 'কোনো পরীক্ষা নেই' : 'No Exam Set'}
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('planner')}
+                className="mt-1.5 text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                style={{ color: 'var(--fm-cyan)' }}
+              >
+                <span>{isBn ? 'পরীক্ষা যোগ করুন' : 'Add Exam'}</span>
+                <ArrowRight className="w-3 h-3" />
+              </button>
+            </>
+          )}
+        </div>
+      </section>
+
+      {/* Clean Target Progress Strip */}
+      {widgets.targetProgress && (
+        <section className="fm-card p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-display text-sm font-extrabold flex items-center gap-2">
+              <Target className="w-4 h-4" style={{ color: 'var(--fm-accent)' }} />
+              <span>{isBn ? 'টার্গেট প্রগ্রেস' : 'Target Progress'}</span>
+            </h2>
+            {dueSpacedCount > 0 && (
+              <button
+                type="button"
+                onClick={() => onNavigate('challenges')}
+                className="text-xs font-bold cursor-pointer"
+                style={{ color: 'var(--fm-gold)' }}
+              >
+                {isBn ? `${dueSpacedCount}টি রিভিউ বাকি →` : `${dueSpacedCount} reviews due →`}
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5 pt-1">
+            {[
+              {
+                label: isBn ? 'দৈনিক' : 'Daily',
+                done: targetMetrics.dailyDone,
+                goal: targetMetrics.dailyTarget,
+                pct: targetMetrics.dailyPct,
+                color: 'var(--fm-accent)',
+              },
+              {
+                label: isBn ? 'সাপ্তাহিক (৭ দিন)' : 'Weekly (7d)',
+                done: targetMetrics.weeklyDone,
+                goal: targetMetrics.weeklyTarget,
+                pct: targetMetrics.weeklyPct,
+                color: 'var(--fm-cyan)',
+              },
+              {
+                label: isBn ? 'মাসিক (৩০ দিন)' : 'Monthly (30d)',
+                done: targetMetrics.monthlyDone,
+                goal: targetMetrics.monthlyTarget,
+                pct: targetMetrics.monthlyPct,
+                color: 'var(--fm-green)',
+              },
+            ].map((item) => (
+              <div key={item.label} className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold">{item.label}</span>
+                  <span className="font-mono-num font-bold" style={{ color: item.color }}>
+                    {item.done} / {item.goal}m ({item.pct}%)
+                  </span>
+                </div>
+                <div className="h-2 w-full rounded-full overflow-hidden" style={{ background: 'var(--fm-input)' }}>
+                  <div className="h-full transition-all" style={{ width: `${item.pct}%`, background: item.color }} />
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Unified Daily Reflection Carousel (Ayah | Hadith | Motivation | Saved) + Next Salah */}
+      {(widgets.reflection || widgets.nextSalah) && (
+        <section className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+          {widgets.reflection && (() => {
+            const currentRefId =
+              reflectionTab === 'ayah'
+                ? dailyAyah.id
+                : reflectionTab === 'hadith'
+                  ? dailyHadith.id
+                  : dailyMotivation.id;
+            const isBookmarked = bookmarkedIds.includes(currentRefId);
+
+            const handleShareCurrent = async () => {
+              const shareText =
+                reflectionTab === 'ayah'
+                  ? `${dailyAyah.arabic}\n${dailyAyah.bangla}\n${dailyAyah.english} (${dailyAyah.reference}) — via ZIHNORA`
+                  : reflectionTab === 'hadith'
+                    ? `${dailyHadith.arabic}\n${dailyHadith.bangla}\n${dailyHadith.english} (${dailyHadith.reference}) — via ZIHNORA`
+                    : `${dailyMotivation.bangla}\n${dailyMotivation.english} — ${dailyMotivation.author} (ZIHNORA)`;
+              try {
+                if (typeof navigator !== 'undefined' && navigator.share) {
+                  await navigator.share({ title: 'ZIHNORA Reflection', text: shareText });
+                } else {
+                  await navigator.clipboard.writeText(shareText);
+                }
+                setShareCopiedId(currentRefId);
+                window.setTimeout(() => setShareCopiedId(null), 2000);
+              } catch {
+                try {
+                  await navigator.clipboard.writeText(shareText);
+                  setShareCopiedId(currentRefId);
+                  window.setTimeout(() => setShareCopiedId(null), 2000);
+                } catch {
+                  // Ignore clipboard restrictions
+                }
+              }
+            };
+
+            const handlePrev = () => {
+              if (reflectionTab === 'ayah') {
+                setAyahOffset((v) => (v - 1 + CURATED_DAILY_AYAHS.length) % CURATED_DAILY_AYAHS.length);
+              } else if (reflectionTab === 'hadith') {
+                setHadithOffset((v) => (v - 1 + VERIFIED_HADITHS.length) % VERIFIED_HADITHS.length);
+              } else {
+                setMotivationOffset((v) => (v - 1 + MOTIVATIONAL_QUOTES.length) % MOTIVATIONAL_QUOTES.length);
+              }
+            };
+
+            const handleNext = () => {
+              if (reflectionTab === 'ayah') {
+                setAyahOffset((v) => (v + 1) % CURATED_DAILY_AYAHS.length);
+              } else if (reflectionTab === 'hadith') {
+                setHadithOffset((v) => (v + 1) % VERIFIED_HADITHS.length);
+              } else {
+                setMotivationOffset((v) => (v + 1) % MOTIVATIONAL_QUOTES.length);
+              }
+            };
+
+            const allSavedItems = [
+              ...CURATED_DAILY_AYAHS.filter((a) => bookmarkedIds.includes(a.id)).map((a) => ({
+                id: a.id,
+                title: a.reference,
+                bn: a.bangla,
+                en: a.english,
+              })),
+              ...VERIFIED_HADITHS.filter((h) => bookmarkedIds.includes(h.id)).map((h) => ({
+                id: h.id,
+                title: h.reference,
+                bn: h.bangla,
+                en: h.english,
+              })),
+              ...MOTIVATIONAL_QUOTES.filter((m) => bookmarkedIds.includes(m.id)).map((m) => ({
+                id: m.id,
+                title: m.author,
+                bn: m.bangla,
+                en: m.english,
+              })),
+            ];
+
+            return (
+              <div className={`${widgets.nextSalah ? 'xl:col-span-7' : 'xl:col-span-12'} fm-quote p-6 flex flex-col justify-between gap-4`}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg border" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
+                    {(
+                      [
+                        { id: 'ayah' as const, label: isBn ? 'দৈনিক আয়াত' : 'Daily Ayah' },
+                        { id: 'hadith' as const, label: isBn ? 'সহীহ হাদিস' : 'Sahih Hadith' },
+                        { id: 'motivation' as const, label: isBn ? 'মোটিভেশন' : 'Motivation' },
+                        { id: 'saved' as const, label: isBn ? `সেভড (${bookmarkedIds.length})` : `Saved (${bookmarkedIds.length})` },
+                      ]
+                    ).map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setReflectionTab(item.id)}
+                        className="px-2.5 py-1 rounded-md text-xs font-bold cursor-pointer whitespace-nowrap"
+                        style={{
+                          background: reflectionTab === item.id ? 'var(--fm-accent)' : 'transparent',
+                          color: reflectionTab === item.id ? 'var(--fm-accent-text)' : 'var(--fm-muted)',
+                        }}
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {reflectionTab !== 'saved' && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {reflectionTab === 'ayah' && (
+                        <button
+                          type="button"
+                          onClick={handleToggleAyahDual}
+                          className="fm-btn-primary px-3 py-1.5 text-xs flex items-center gap-1.5 cursor-pointer"
+                        >
+                          {isPlayingAyahDual ? <Pause className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                          <span>
+                            {isPlayingAyahDual
+                              ? isBn ? 'বিরতি' : 'Pause'
+                              : isBn ? 'আরবি + বাংলা' : 'Arabic + Bangla'}
+                          </span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handlePrev}
+                        className="fm-btn-secondary p-1.5 cursor-pointer"
+                        title={isBn ? 'পূর্ববর্তী' : 'Previous'}
+                      >
+                        <ChevronLeft className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleNext}
+                        className="fm-btn-secondary p-1.5 cursor-pointer"
+                        title={isBn ? 'পরবর্তী' : 'Next'}
+                      >
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onToggleBookmarkReflection?.(currentRefId)}
+                        className="fm-btn-secondary p-1.5 cursor-pointer"
+                        style={{ color: isBookmarked ? 'var(--fm-gold)' : 'var(--fm-muted)' }}
+                        title={isBookmarked ? (isBn ? 'বুকমার্ক সরান' : 'Remove Bookmark') : (isBn ? 'বুকমার্ক করুন' : 'Bookmark')}
+                      >
+                        <Bookmark className="w-3.5 h-3.5" fill={isBookmarked ? 'currentColor' : 'none'} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleShareCurrent}
+                        className="fm-btn-secondary px-2 py-1.5 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                        style={{ color: shareCopiedId === currentRefId ? 'var(--fm-green)' : 'var(--fm-cyan)' }}
+                        title={isBn ? 'শেয়ার / কপি করুন' : 'Share or Copy'}
+                      >
+                        {shareCopiedId === currentRefId ? <Check className="w-3.5 h-3.5" /> : <Share2 className="w-3.5 h-3.5" />}
+                        <span>{shareCopiedId === currentRefId ? (isBn ? 'কপি হয়েছে' : 'Copied') : (isBn ? 'শেয়ার' : 'Share')}</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {reflectionTab === 'ayah' ? (
+                  <>
+                    <div className="font-arabic text-xl sm:text-2xl leading-[1.85] text-right">
+                      {dailyAyah.arabic}
+                    </div>
+                    <div className="space-y-2 border-t pt-3" style={{ borderColor: 'var(--fm-line)' }}>
+                      <p className="text-sm font-semibold leading-relaxed">{dailyAyah.bangla}</p>
+                      <p className="text-xs leading-relaxed" style={{ color: 'var(--fm-muted)' }}>
+                        {dailyAyah.english} — <span className="font-semibold" style={{ color: 'var(--fm-gold)' }}>{dailyAyah.reference}</span>
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={handleToggleAyahBanglaOnly}
+                          className="fm-btn-secondary px-2.5 py-1 text-[11px] font-bold flex items-center gap-1.5 cursor-pointer"
+                          style={{ color: isPlayingAyahBangla ? 'var(--fm-green)' : 'var(--fm-gold)' }}
+                        >
+                          {isPlayingAyahBangla ? <Pause className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />}
+                          <span>
+                            {isPlayingAyahBangla
+                              ? isBn ? 'বাংলা বিরতি' : 'Pause Bangla'
+                              : isBn ? 'শুধু বাংলা (পুরুষ কণ্ঠ)' : 'Bangla Only (Male)'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleTogglePlaySingleAyah}
+                          className="fm-btn-secondary px-2.5 py-1 text-[11px] font-bold flex items-center gap-1.5 cursor-pointer"
+                          style={{ color: isPlayingSingleAyah ? 'var(--fm-cyan)' : 'var(--fm-text)' }}
+                        >
+                          {isPlayingSingleAyah ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                          <span>
+                            {isPlayingSingleAyah
+                              ? isBn ? 'আয়াত বিরতি' : 'Pause Ayah'
+                              : isBn ? 'শুধু আরবি' : 'Arabic Only'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => (onOpenSurah ? onOpenSurah(dailyAyah.surahNum) : onNavigate('salah'))}
+                          className="fm-btn-secondary px-2.5 py-1 text-[11px] font-bold flex items-center gap-1 cursor-pointer ml-auto"
+                          style={{ color: 'var(--fm-cyan)' }}
+                        >
+                          <BookOpen className="w-3 h-3" />
+                          <span>{isBn ? 'সব ১১৪ সূরা ও অনুবাদ →' : 'All 114 Surahs Hub →'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                ) : reflectionTab === 'hadith' ? (
+                  <>
+                    <div className="font-arabic text-xl sm:text-2xl leading-[1.9] text-right">
+                      {dailyHadith.arabic}
+                    </div>
+                    <div className="space-y-1 border-t pt-3" style={{ borderColor: 'var(--fm-line)' }}>
+                      <p className="text-sm font-semibold leading-relaxed">{dailyHadith.bangla}</p>
+                      <p className="text-xs leading-relaxed" style={{ color: 'var(--fm-muted)' }}>
+                        {dailyHadith.english} — <span className="font-semibold" style={{ color: 'var(--fm-cyan)' }}>{dailyHadith.reference}</span> · {dailyHadith.narrator}
+                      </p>
+                    </div>
+                  </>
+                ) : reflectionTab === 'motivation' ? (
+                  <div className="space-y-3 py-2">
+                    <div className="text-xs font-extrabold uppercase tracking-wider" style={{ color: 'var(--fm-gold)' }}>
+                      ✦ {dailyMotivation.tag}
+                    </div>
+                    <p className="text-base sm:text-lg font-bold leading-relaxed">
+                      “{dailyMotivation.bangla}”
+                    </p>
+                    <p className="text-xs leading-relaxed border-t pt-3" style={{ color: 'var(--fm-muted)', borderColor: 'var(--fm-line)' }}>
+                      {dailyMotivation.english} — <span className="font-semibold" style={{ color: 'var(--fm-cyan)' }}>{dailyMotivation.author}</span>
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5 max-h-56 overflow-y-auto pr-1">
+                    {allSavedItems.length === 0 ? (
+                      <div className="py-8 text-center text-xs" style={{ color: 'var(--fm-muted)' }}>
+                        {isBn
+                          ? 'এখনো কোনো আয়াত, হাদিস বা উক্তি বুকমার্ক করা হয়নি। উপরে বুকমার্ক আইকনে ক্লিক করে সংরক্ষণ করুন।'
+                          : 'No reflections bookmarked yet. Tap the Bookmark icon on any Ayah, Hadith, or Quote to save it here.'}
+                      </div>
+                    ) : (
+                      allSavedItems.map((item) => (
+                        <div
+                          key={item.id}
+                          className="p-3 rounded-xl border flex items-start justify-between gap-3"
+                          style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}
+                        >
+                          <div className="space-y-1 min-w-0">
+                            <div className="text-[11px] font-bold" style={{ color: 'var(--fm-gold)' }}>
+                              {item.title}
+                            </div>
+                            <div className="text-xs font-semibold leading-relaxed">{item.bn}</div>
+                            <div className="text-[11px]" style={{ color: 'var(--fm-muted)' }}>{item.en}</div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => onToggleBookmarkReflection?.(item.id)}
+                            className="p-1 cursor-pointer shrink-0"
+                            style={{ color: 'var(--fm-gold)' }}
+                            title={isBn ? 'বুকমার্ক সরান' : 'Remove Bookmark'}
+                          >
+                            <Bookmark className="w-3.5 h-3.5" fill="currentColor" />
+                          </button>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {/* Next Salah Live Card */}
+          {widgets.nextSalah && (
+            <NextSalahCard
+              salahSettings={state.salahSettings}
+              isBn={isBn}
+              fullWidth={!widgets.reflection}
+              onTestAdhan={handleTestAdhan}
+              onNavigate={onNavigate}
+            />
+          )}
+        </section>
+      )}
+
+      {/* Weekly Trend + Today's Tasks + Top Subjects */}
+      {(widgets.weeklyTrend || widgets.todayTasks || widgets.topSubjects) && (
+        <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          {widgets.weeklyTrend && (
+            <div className="lg:col-span-5 fm-card p-6">
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="font-display text-base font-extrabold">
+              {isBn ? 'গত ৭ দিনের ফোকাস' : '7-Day Focus Trend'}
+            </h2>
+            <button
+              type="button"
+              onClick={() => onNavigate('insights')}
+              className="text-xs font-semibold cursor-pointer"
+              style={{ color: 'var(--fm-accent)' }}
+            >
+              {isBn ? 'বিস্তারিত →' : 'Insights →'}
+            </button>
+          </div>
+
+          <div className="h-44 flex items-end justify-between gap-2 pt-2">
+            {weeklyBars.map((bar) => (
+              <div key={bar.key} className="flex-1 flex flex-col items-center gap-2 h-full justify-end">
+                <span className="font-mono-num text-[10px] font-bold" style={{ color: 'var(--fm-muted)' }}>
+                  {bar.minutes}m
+                </span>
+                <div className="w-full max-w-[34px] h-28 rounded-lg overflow-hidden flex items-end" style={{ background: 'var(--fm-input)' }}>
+                  <div
+                    className="w-full rounded-t-md transition-all"
+                    style={{
+                      height: `${Math.max(4, bar.pct)}%`,
+                      background:
+                        bar.key === todayKey
+                          ? 'linear-gradient(180deg, var(--fm-cyan), var(--fm-accent))'
+                          : 'var(--fm-accent-strong)',
+                    }}
+                  />
+                </div>
+                <span className="text-[11px] font-semibold" style={{ color: bar.key === todayKey ? 'var(--fm-cyan)' : 'var(--fm-muted)' }}>
+                  {bar.label}
+                </span>
+              </div>
+            ))}
+          </div>
+            </div>
+          )}
+
+          {widgets.todayTasks && (
+            <div className="lg:col-span-4 fm-card p-6 flex flex-col justify-between">
+          <div>
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="font-display text-base font-extrabold">
+                {isBn ? 'আজকের টাস্ক' : "Today's Tasks"}
+              </h2>
+              <button
+                type="button"
+                onClick={() => onNavigate('planner')}
+                className="text-xs font-semibold cursor-pointer"
+                style={{ color: 'var(--fm-accent)' }}
+              >
+                {isBn ? 'প্ল্যানার →' : 'Planner →'}
+              </button>
+            </div>
+
+            {todayTasks.length === 0 ? (
+              <div className="py-6 text-center text-xs" style={{ color: 'var(--fm-muted)' }}>
+                {isBn ? 'কোনো সক্রিয় টাস্ক নেই।' : 'No active study tasks yet.'}
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {todayTasks.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => onToggleTask(t.id)}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl border text-left cursor-pointer transition-opacity hover:opacity-90"
+                    style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}
+                  >
+                    <CheckCircle2
+                      className="w-4 h-4 shrink-0"
+                      style={{ color: t.done ? 'var(--fm-green)' : 'var(--fm-muted)' }}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className={`text-xs font-semibold truncate ${t.done ? 'line-through opacity-60' : ''}`}>
+                        {t.title}
+                      </div>
+                      <div className="text-[11px]" style={{ color: 'var(--fm-muted)' }}>
+                        {t.subject} · {t.priority}
+                      </div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('challenges')}
+            className="mt-4 fm-btn-secondary w-full py-2 text-xs font-semibold cursor-pointer"
+          >
+            {isBn ? 'Math · English · IQ অনুশীলন' : 'Practice Arena'}
+          </button>
+            </div>
+          )}
+
+          {widgets.topSubjects && (
+            <div className="lg:col-span-3 fm-card p-6 flex flex-col justify-between">
+          <div>
+            <h2 className="font-display text-base font-extrabold mb-4">
+              {isBn ? 'বিষয়ভিত্তিক সময়' : 'Top Subjects'}
+            </h2>
+            {topSubjects.length === 0 ? (
+              <div className="text-xs leading-relaxed" style={{ color: 'var(--fm-muted)' }}>
+                {isBn
+                  ? 'ফোকাস সেশন শেষে অগ্রগতি দেখা যাবে।'
+                  : 'Complete a focus block to see subjects here.'}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {topSubjects.map(([subj, mins]) => {
+                  const maxSubj = topSubjects[0][1] || 1;
+                  const pct = Math.round((mins / maxSubj) * 100);
+                  return (
+                    <div key={subj} className="space-y-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-semibold truncate pr-2">{subj}</span>
+                        <span className="font-mono-num font-bold" style={{ color: 'var(--fm-cyan)' }}>
+                          {mins}m
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full rounded-full overflow-hidden" style={{ background: 'var(--fm-input)' }}>
+                        <div className="h-full" style={{ width: `${pct}%`, background: 'var(--fm-accent)' }} />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('engine')}
+            className="mt-4 fm-btn-secondary w-full py-2 text-xs font-semibold cursor-pointer"
+          >
+            {isBn ? 'ইঞ্জিন ও রোডম্যাপ →' : 'Engine & Roadmap →'}
+          </button>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* 52-Week Study Heatmap */}
+      <section>
+        <StudyHeatmap days={state.days} language={state.settings.language} />
+      </section>
+
+      {/* Today's Habits & Wellness Snapshot */}
+      {widgets.habitSnapshot && (
+        <section className="fm-card p-5 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div
+              className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
+              style={{ background: 'var(--fm-accent-soft)', color: 'var(--fm-green)' }}
+            >
+              <HeartPulse className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="font-display text-sm font-extrabold">
+                {isBn ? 'আজকের অভ্যাস ও স্বাস্থ্য সংক্ষেপ' : "Today's Habits & Wellness Snapshot"}
+              </h2>
+              <div className="text-xs font-mono-num flex flex-wrap items-center gap-3 mt-0.5" style={{ color: 'var(--fm-muted)' }}>
+                <span>
+                  {isBn ? 'অভ্যাস:' : 'Habits:'} {todayHabitsDone.length}/{state.habits.length}
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <Droplets className="w-3.5 h-3.5" style={{ color: 'var(--fm-cyan)' }} />
+                  {todayWellness.waterGlasses}/8 {isBn ? 'গ্লাস' : 'glasses'}
+                </span>
+                <span>
+                  {isBn ? 'ঘুম:' : 'Sleep:'} {todayWellness.sleepHours}h
+                </span>
+                <span>
+                  {isBn ? 'ব্যায়াম:' : 'Workout:'} {todayWellness.workoutMinutes}m
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('life')}
+            className="fm-btn-secondary px-4 py-2 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+          >
+            <span>{isBn ? 'লাইফ ও অভ্যাস হাব' : 'Open Life Manager'}</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </section>
+      )}
+    </div>
+  );
+};

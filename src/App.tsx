@@ -1,0 +1,1851 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { motion, AnimatePresence } from 'motion/react';
+import { Bell, Command, Lock, Menu, MoonStar, PanelLeftClose, PanelLeftOpen, Play, ShieldCheck, X } from 'lucide-react';
+import type {
+  AcademicMode,
+  ActiveSession,
+  AmbientSoundType,
+  BookItem,
+  ChapterTopic,
+  DashboardWidgetPrefs,
+  DigitalNote,
+  DistractionReason,
+  EntertainStats,
+  ExpenseEntry,
+  FlashcardItem,
+  FocusModeType,
+  FocusmateState,
+  HabitDefinition,
+  JournalEntry,
+  LocalAccount,
+  MistakeEntry,
+  MockTestResult,
+  NavSection,
+  PersonalGoal,
+  PriorityLevel,
+  QuranHifzState,
+  ReviewEntry,
+  SalahName,
+  SalahSettings,
+  Settings,
+  StrictScheduleSlot,
+  StudentProfile,
+  StudyResource,
+  StudyTask,
+  ThemeId,
+  WellnessDayLog,
+} from './types';
+import {
+  addDaysToDateKey,
+  calculateStreak,
+  createAutoFajrSchedule,
+  createEmptyDay,
+  createEmptySalahLog,
+  createEmptyWellnessLog,
+  createInitialState,
+  daysUntilDate,
+  downloadTextFile,
+  getActiveAuthUserId,
+  getDateKey,
+  hashPasscode,
+  loadLocalAccounts,
+  loadState,
+  mergeWithDefaults,
+  resolveBreakMinutes,
+  saveLocalAccounts,
+  saveState,
+  setActiveAuthUserId,
+} from './utils/storage';
+import { applyTheme, THEMES } from './data/themes';
+import {
+  ADHAN_STREAM_URL,
+  ambientEngine,
+  playChime,
+  recitationPlayer,
+  requestNotificationPermission,
+  showBrowserNotification,
+} from './utils/audio';
+import { computeSalahTimes, formatDecimalHour } from './utils/salah';
+import { ALAFASY_SURAHS, getAlafasyBanglaDualSurahUrl } from './data/iqChallenges';
+import { ACHIEVEMENT_BADGES, getPresetChaptersForMode } from './data/academicData';
+
+import { Sidebar } from './components/Sidebar';
+import { LockScreen } from './components/LockScreen';
+import { AuthGateway } from './components/AuthGateway';
+import { CustomCursor } from './components/CustomCursor';
+import { CommandPalette } from './components/CommandPalette';
+import { Dashboard } from './components/Dashboard';
+import { FocusRoom } from './components/FocusRoom';
+import { FocusOverlay } from './components/FocusOverlay';
+import { SalahHub, type SalahTab } from './components/SalahHub';
+import { StudyPlanner } from './components/StudyPlanner';
+import { LifeManager } from './components/LifeManager';
+import { AIAssistant } from './components/AIAssistant';
+import { Insights } from './components/Insights';
+import { ChallengeArena } from './components/ChallengeArena';
+import { EntertainmentHub } from './components/EntertainmentHub';
+import { StudentProfileView } from './components/StudentProfile';
+import { EngineRoadmap } from './components/EngineRoadmap';
+import { SettingsView } from './components/SettingsView';
+import { ZihnoraLogo } from './components/ZihnoraLogo';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
+import { FloatingScroller } from './components/FloatingScroller';
+import { ScientificCalculator } from './components/ScientificCalculator';
+import { DigitalScholarIdCard } from './components/DigitalScholarIdCard';
+
+function withUnlockedAchievements(next: FocusmateState): FocusmateState {
+  let bonusXp = 0;
+  const unlocked = [...next.unlockedAchievements];
+  for (const badge of ACHIEVEMENT_BADGES) {
+    if (!unlocked.includes(badge.id) && badge.check(next)) {
+      unlocked.push(badge.id);
+      bonusXp += badge.xpReward;
+    }
+  }
+  if (bonusXp === 0 && unlocked.length === next.unlockedAchievements.length) {
+    return next;
+  }
+  return {
+    ...next,
+    xp: next.xp + bonusXp,
+    unlockedAchievements: unlocked,
+  };
+}
+
+export default function App() {
+  const [state, setState] = useState<FocusmateState>(() => loadState());
+  const [accounts, setAccounts] = useState<LocalAccount[]>(() => loadLocalAccounts());
+  const [authVisible, setAuthVisible] = useState<boolean>(() => !getActiveAuthUserId());
+  const [locked, setLocked] = useState<boolean>(() => {
+    const initial = loadState();
+    return Boolean(
+      initial.settings.onlyMeLockEnabled &&
+        initial.settings.passcodeHash &&
+        initial.settings.lockOnOpen
+    );
+  });
+
+  const [activeNav, setActiveNav] = useState<NavSection>('dashboard');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
+  const [remainingSeconds, setRemainingSeconds] = useState<number>(0);
+  const [adhanBanner, setAdhanBanner] = useState<string | null>(null);
+  const [salahDeepTarget, setSalahDeepTarget] = useState<{
+    tab: SalahTab;
+    surahNum: number;
+  } | null>(null);
+  const [welcomeBanner, setWelcomeBanner] = useState<string | null>(null);
+  const [calcOpen, setCalcOpen] = useState(false);
+  const [scholarCardOpen, setScholarCardOpen] = useState(false);
+  const [quickLockModalOpen, setQuickLockModalOpen] = useState(false);
+  const [quickPassInput, setQuickPassInput] = useState('');
+  const [quickLockErr, setQuickLockErr] = useState<string | null>(null);
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState<boolean>(() => {
+    try {
+      const stored = localStorage.getItem('zihnora_sidebar_open');
+      return stored !== null ? stored === 'true' : true;
+    } catch {
+      return true;
+    }
+  });
+
+  const toggleDesktopSidebar = useCallback(() => {
+    setDesktopSidebarOpen((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('zihnora_sidebar_open', String(next));
+      } catch {}
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
+        const target = e.target as HTMLElement | null;
+        if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+          return;
+        }
+        e.preventDefault();
+        toggleDesktopSidebar();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [toggleDesktopSidebar]);
+
+  const triggeredAdhanRef = useRef<Set<string>>(new Set());
+
+  // Sync state to localStorage & theme vars
+  useEffect(() => {
+    saveState(state);
+  }, [state]);
+
+  useEffect(() => {
+    const syncTheme = () => {
+      applyTheme(state.settings.theme, {
+        customAccentHex: state.settings.customAccentHex,
+        highContrast: state.settings.highContrast,
+        reducedMotion: state.settings.reducedMotion,
+        fontScale: state.settings.fontScale,
+        autoSalahSky: state.settings.autoSalahSky,
+        skyPhaseOverride: state.settings.skyPhaseOverride,
+        salahSettings: state.salahSettings,
+      });
+    };
+    syncTheme();
+    const id = window.setInterval(syncTheme, 60_000);
+    return () => window.clearInterval(id);
+  }, [
+    state.settings.theme,
+    state.settings.customAccentHex,
+    state.settings.highContrast,
+    state.settings.reducedMotion,
+    state.settings.fontScale,
+    state.settings.autoSalahSky,
+    state.settings.skyPhaseOverride,
+    state.salahSettings,
+  ]);
+
+  // Ambient engine lifecycle
+  useEffect(() => {
+    if (state.activeSession && !state.activeSession.pausedAt) {
+      ambientEngine.start(state.settings.ambientSound, state.settings.ambientVolume);
+    } else if (!state.activeSession && state.settings.ambientSound !== 'off') {
+      ambientEngine.start(state.settings.ambientSound, state.settings.ambientVolume);
+    } else {
+      ambientEngine.stop();
+    }
+  }, [state.activeSession, state.settings.ambientSound, state.settings.ambientVolume]);
+
+  useEffect(() => {
+    return () => {
+      ambientEngine.stop();
+      recitationPlayer.stop();
+    };
+  }, []);
+
+  // Global Ctrl+K / Cmd+K launcher
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  // Active Focus/Break session completion helpers
+  const recordCompletedFocus = useCallback((sess: ActiveSession, countCycleImmediately = false) => {
+    const dateKey = getDateKey();
+    setState((prev) => {
+      const existingDay = prev.days[dateKey] ?? createEmptyDay();
+      const updatedDay = {
+        ...existingDay,
+        focusMinutes: existingDay.focusMinutes + sess.focusDurationMinutes,
+        sessions: existingDay.sessions + 1,
+        cycles: existingDay.cycles + (countCycleImmediately ? 1 : 0),
+        longestSession: Math.max(existingDay.longestSession, sess.focusDurationMinutes),
+        subjects: {
+          ...existingDay.subjects,
+          [sess.subject]:
+            (existingDay.subjects[sess.subject] ?? 0) + sess.focusDurationMinutes,
+        },
+      };
+
+      const nextDays = { ...prev.days, [dateKey]: updatedDay };
+      const currentStreak = calculateStreak(nextDays);
+
+      return withUnlockedAchievements({
+        ...prev,
+        days: nextDays,
+        xp: prev.xp + 25,
+        longestStreakEver: Math.max(prev.longestStreakEver || 0, currentStreak),
+        history: [
+          {
+            id: sess.id,
+            date: dateKey,
+            timestamp: Date.now(),
+            subject: sess.subject,
+            task: sess.task,
+            mode: sess.mode ?? 'pomodoro',
+            focusMinutes: sess.focusDurationMinutes,
+            breakMinutes: sess.breakDurationMinutes,
+            cycleCompleted: countCycleImmediately,
+            tabLeaveCount: sess.tabLeaveCount ?? 0,
+            totalAwaySeconds: sess.totalAwaySeconds ?? 0,
+          },
+          ...prev.history.slice(0, 299),
+        ],
+      });
+    });
+  }, []);
+
+  const recordCompletedBreak = useCallback((sess: ActiveSession) => {
+    const dateKey = getDateKey();
+    setState((prev) => {
+      const existingDay = prev.days[dateKey] ?? createEmptyDay();
+      const updatedDay = {
+        ...existingDay,
+        breakMinutes: existingDay.breakMinutes + sess.breakDurationMinutes,
+        cycles: existingDay.cycles + 1,
+      };
+      const updatedHistory = prev.history.map((h) =>
+        h.id === sess.id ? { ...h, cycleCompleted: true } : h
+      );
+      return {
+        ...prev,
+        days: { ...prev.days, [dateKey]: updatedDay },
+        history: updatedHistory,
+      };
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!state.activeSession) {
+      setRemainingSeconds(0);
+      return;
+    }
+
+    const tick = () => {
+      const sess = state.activeSession;
+      if (!sess) return;
+
+      if (sess.pausedAt !== null) {
+        const pausedRemaining = Math.max(0, Math.ceil((sess.endsAt - sess.pausedAt) / 1000));
+        setRemainingSeconds(pausedRemaining);
+        return;
+      }
+
+      const secs = Math.max(0, Math.ceil((sess.endsAt - Date.now()) / 1000));
+      setRemainingSeconds(secs);
+
+      if (secs <= 0) {
+        if (sess.phase === 'focus') {
+          const isDeepWork = sess.mode === 'deep-work' || sess.breakDurationMinutes <= 0;
+          recordCompletedFocus(sess, isDeepWork);
+          playChime('sessionComplete', state.settings);
+
+          if (isDeepWork) {
+            showBrowserNotification(
+              'ZIHNORA Deep Work Complete',
+              `${sess.focusDurationMinutes}m ${sess.subject} deep work block complete!`,
+              state.settings.notificationsEnabled
+            );
+            if (document.fullscreenElement) {
+              document.exitFullscreen?.().catch(() => {});
+            }
+            setState((prev) => ({ ...prev, activeSession: null }));
+          } else {
+            showBrowserNotification(
+              'ZIHNORA Focus Complete',
+              `${sess.focusDurationMinutes}m ${sess.subject} complete. Break (${sess.breakDurationMinutes}m) started!`,
+              state.settings.notificationsEnabled
+            );
+            const breakSecs = sess.breakDurationMinutes * 60;
+            setState((prev) => {
+              if (!prev.activeSession || prev.activeSession.id !== sess.id) return prev;
+              return {
+                ...prev,
+                activeSession: {
+                  ...prev.activeSession,
+                  phase: 'break',
+                  totalSeconds: breakSecs,
+                  startedAt: Date.now(),
+                  endsAt: Date.now() + breakSecs * 1000,
+                },
+              };
+            });
+            playChime('breakStart', state.settings);
+          }
+        } else {
+          recordCompletedBreak(sess);
+          playChime('breakComplete', state.settings);
+          showBrowserNotification(
+            'ZIHNORA Break Finished',
+            'Break complete — ready for your next deep focus block.',
+            state.settings.notificationsEnabled
+          );
+          if (document.fullscreenElement) {
+            document.exitFullscreen?.().catch(() => {});
+          }
+          setState((prev) => ({ ...prev, activeSession: null }));
+        }
+      }
+    };
+
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [recordCompletedBreak, recordCompletedFocus, state.activeSession, state.settings]);
+
+  // Automatic Salah, Adhan & Auto Prayer Pause Loop (checks every 15 seconds)
+  useEffect(() => {
+    const checkSalah = () => {
+      const now = new Date();
+      const dateKey = getDateKey(now);
+      const times = computeSalahTimes(now, state.salahSettings);
+      const currentHour = now.getHours() + now.getMinutes() / 60;
+      const leadHours = state.salahSettings.reminderMinutesBefore / 60;
+      const prayers: SalahName[] = ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'];
+
+      for (const prayer of prayers) {
+        const targetHour = times[prayer];
+
+        // Pre-reminder
+        const preKey = `${dateKey}-${prayer}-pre`;
+        if (
+          state.salahSettings.adhanEnabled &&
+          leadHours > 0 &&
+          Math.abs(currentHour - (targetHour - leadHours)) < 1 / 60 &&
+          !triggeredAdhanRef.current.has(preKey)
+        ) {
+          triggeredAdhanRef.current.add(preKey);
+          const msg =
+            state.settings.language === 'bn'
+              ? `${prayer} ওয়াক্তের ${state.salahSettings.reminderMinutesBefore} মিনিট বাকি (${formatDecimalHour(targetHour)})`
+              : `${prayer} Salah in ${state.salahSettings.reminderMinutesBefore} min (${formatDecimalHour(targetHour)})`;
+          setAdhanBanner(msg);
+          showBrowserNotification('ZIHNORA Salah Reminder', msg, state.settings.notificationsEnabled);
+        }
+
+        // Exact Adhan time & Auto Prayer Pause
+        const exactKey = `${dateKey}-${prayer}-adhan`;
+        if (
+          Math.abs(currentHour - targetHour) < 1 / 60 &&
+          !triggeredAdhanRef.current.has(exactKey)
+        ) {
+          triggeredAdhanRef.current.add(exactKey);
+          const msg =
+            state.settings.language === 'bn'
+              ? `আযান: ${prayer} ওয়াক্ত শুরু হয়েছে (${formatDecimalHour(targetHour)})`
+              : `Adhan Time: ${prayer} has begun (${formatDecimalHour(targetHour)})`;
+          setAdhanBanner(msg);
+          showBrowserNotification('ZIHNORA Adhan', msg, state.settings.notificationsEnabled);
+
+          if (state.salahSettings.adhanEnabled) {
+            recitationPlayer.playUrl(
+              ADHAN_STREAM_URL,
+              `Adhan · ${prayer}`,
+              state.salahSettings.adhanVolume,
+              () => playChime('adhanFallback', state.settings, true)
+            );
+          }
+
+          if (state.salahSettings.autoPrayerPause) {
+            setState((prev) => {
+              if (
+                !prev.activeSession ||
+                prev.activeSession.phase !== 'focus' ||
+                prev.activeSession.pausedAt !== null
+              ) {
+                return prev;
+              }
+              return {
+                ...prev,
+                activeSession: {
+                  ...prev.activeSession,
+                  pausedAt: Date.now(),
+                  pausedReason: 'salah',
+                },
+              };
+            });
+          }
+        }
+      }
+    };
+
+    const id = window.setInterval(checkSalah, 15000);
+    return () => window.clearInterval(id);
+  }, [state.salahSettings, state.settings]);
+
+  // State updaters
+  const updateSettings = useCallback((patch: Partial<Settings>) => {
+    setState((prev) => ({ ...prev, settings: { ...prev.settings, ...patch } }));
+  }, []);
+
+  const updateSalahSettings = useCallback((patch: Partial<SalahSettings>) => {
+    setState((prev) => {
+      const nextSalah = { ...prev.salahSettings, ...patch };
+      const freshFajr = createAutoFajrSchedule(nextSalah);
+      const hasFajr = prev.schedules.some((s) => s.id === 'sched-auto-fajr' || s.isAutoFajr);
+      const nextSchedules = hasFajr
+        ? prev.schedules.map((s) =>
+            s.id === 'sched-auto-fajr' || s.isAutoFajr
+              ? { ...freshFajr, enabled: s.enabled, subject: s.subject }
+              : s
+          )
+        : [freshFajr, ...prev.schedules];
+      return {
+        ...prev,
+        salahSettings: nextSalah,
+        schedules: nextSchedules,
+      };
+    });
+  }, []);
+
+  const startFocusSession = useCallback(
+    (opts: {
+      subject: string;
+      task: string;
+      focusMinutes: number;
+      mode?: FocusModeType;
+      strictScheduleMode: boolean;
+    }) => {
+      if (state.settings.notificationsEnabled) {
+        requestNotificationPermission();
+      }
+      const mode: FocusModeType = opts.mode ?? state.settings.defaultFocusMode ?? 'pomodoro';
+      const clampedMins = Math.max(5, Math.min(720, Math.round(opts.focusMinutes)));
+      const breakMins = resolveBreakMinutes(clampedMins, state.settings, mode);
+      const totalSeconds = clampedMins * 60;
+      const nowMs = Date.now();
+
+      if (state.settings.fullscreenOnFocus || opts.strictScheduleMode) {
+        document.documentElement.requestFullscreen?.().catch(() => {});
+      }
+
+      playChime('focusStart', state.settings);
+
+      setState((prev) => ({
+        ...prev,
+        activeSession: {
+          id: `sess-${nowMs}`,
+          mode,
+          phase: 'focus',
+          subject: opts.subject,
+          task: opts.task,
+          focusDurationMinutes: clampedMins,
+          breakDurationMinutes: breakMins,
+          totalSeconds,
+          startedAt: nowMs,
+          endsAt: nowMs + totalSeconds * 1000,
+          strictScheduleMode: opts.strictScheduleMode,
+          tabLeaveCount: 0,
+          totalAwaySeconds: 0,
+          awayStartedAt: null,
+          pausedAt: null,
+          pausedReason: null,
+          exitAttemptsLeft: 3,
+          exitLockUntil: null,
+        },
+      }));
+    },
+    [state.settings]
+  );
+
+  const handleQuickStartFocus = (mins = state.settings.defaultFocusMinutes) => {
+    startFocusSession({
+      subject: state.customSubjects[0] ?? 'Physics',
+      task: state.settings.language === 'bn' ? 'ডিপ ফোকাস ব্লক' : 'Deep Focus Block',
+      focusMinutes: mins,
+      mode: state.settings.defaultFocusMode,
+      strictScheduleMode: true,
+    });
+  };
+
+  const handleResumeSession = useCallback(() => {
+    setState((prev) => {
+      if (!prev.activeSession || prev.activeSession.pausedAt === null) return prev;
+      const pausedMs = Math.max(0, Date.now() - prev.activeSession.pausedAt);
+      return {
+        ...prev,
+        activeSession: {
+          ...prev.activeSession,
+          endsAt: prev.activeSession.endsAt + pausedMs,
+          pausedAt: null,
+          pausedReason: null,
+        },
+      };
+    });
+  }, []);
+
+  const handleTabLeave = useCallback(() => {
+    setState((prev) => {
+      if (
+        !prev.activeSession ||
+        prev.activeSession.phase !== 'focus' ||
+        prev.activeSession.pausedAt !== null
+      ) {
+        return prev;
+      }
+      if (prev.activeSession.awayStartedAt !== null) return prev;
+      return {
+        ...prev,
+        activeSession: {
+          ...prev.activeSession,
+          tabLeaveCount: (prev.activeSession.tabLeaveCount ?? 0) + 1,
+          awayStartedAt: Date.now(),
+        },
+      };
+    });
+  }, []);
+
+  const handleTabReturn = useCallback(() => {
+    setState((prev) => {
+      if (!prev.activeSession || prev.activeSession.awayStartedAt === null) {
+        return prev;
+      }
+      const deltaSec = Math.max(
+        1,
+        Math.round((Date.now() - prev.activeSession.awayStartedAt) / 1000)
+      );
+      return {
+        ...prev,
+        activeSession: {
+          ...prev.activeSession,
+          totalAwaySeconds: (prev.activeSession.totalAwaySeconds ?? 0) + deltaSec,
+          awayStartedAt: null,
+        },
+      };
+    });
+  }, []);
+
+  const handleUpdateGateState = useCallback(
+    (patch: {
+      activeChallengeKind?: 'Mathematics' | 'English' | 'IQ';
+      activeChallengeId?: string;
+      exitAttemptsLeft?: number;
+      exitLockUntil?: number | null;
+    }) => {
+      setState((prev) => {
+        if (!prev.activeSession) return prev;
+        return {
+          ...prev,
+          activeSession: {
+            ...prev.activeSession,
+            ...patch,
+          },
+        };
+      });
+    },
+    []
+  );
+
+  const handleRecordSpacedRepetitionResult = useCallback(
+    (kind: 'Mathematics' | 'English' | 'IQ', challengeId: string, correct: boolean) => {
+      const todayKey = getDateKey();
+      setState((prev) => {
+        const existingIdx = prev.spacedRepetition.findIndex(
+          (item) => item.kind === kind && item.challengeId === challengeId
+        );
+
+        if (!correct) {
+          const nextReviewDate = addDaysToDateKey(todayKey, 1);
+          if (existingIdx >= 0) {
+            const updated = [...prev.spacedRepetition];
+            updated[existingIdx] = {
+              ...updated[existingIdx],
+              stageDays: 1,
+              nextReviewDate,
+              wrongCount: updated[existingIdx].wrongCount + 1,
+              lastReviewedAt: Date.now(),
+            };
+            return { ...prev, spacedRepetition: updated };
+          }
+          return {
+            ...prev,
+            spacedRepetition: [
+              {
+                id: `sr-${kind}-${challengeId}`,
+                kind,
+                challengeId,
+                stageDays: 1,
+                nextReviewDate,
+                wrongCount: 1,
+                lastReviewedAt: Date.now(),
+              },
+              ...prev.spacedRepetition,
+            ],
+          };
+        }
+
+        // Advance spaced repetition: 1 -> 3 -> 7 -> 15 -> 30 -> graduate (+15 XP)
+        if (existingIdx >= 0) {
+          const item = prev.spacedRepetition[existingIdx];
+          const nextStageMap: Record<1 | 3 | 7 | 15 | 30, 3 | 7 | 15 | 30 | null> = {
+            1: 3,
+            3: 7,
+            7: 15,
+            15: 30,
+            30: null,
+          };
+          const nextStage = nextStageMap[item.stageDays];
+          if (nextStage) {
+            const updated = [...prev.spacedRepetition];
+            updated[existingIdx] = {
+              ...item,
+              stageDays: nextStage,
+              nextReviewDate: addDaysToDateKey(todayKey, nextStage),
+              lastReviewedAt: Date.now(),
+            };
+            return { ...prev, xp: prev.xp + 15, spacedRepetition: updated };
+          }
+          return {
+            ...prev,
+            xp: prev.xp + 25,
+            spacedRepetition: prev.spacedRepetition.filter((_, idx) => idx !== existingIdx),
+          };
+        }
+
+        return { ...prev, xp: prev.xp + 10 };
+      });
+    },
+    []
+  );
+
+  const handleAutoGeneratePlan = useCallback((): number => {
+    const todayKey = getDateKey();
+    const upcomingExams = state.exams
+      .filter((e) => daysUntilDate(e.examDate) >= 0)
+      .sort((a, b) => daysUntilDate(a.examDate) - daysUntilDate(b.examDate));
+
+    if (upcomingExams.length === 0) return 0;
+
+    const newTasks: StudyTask[] = [];
+    upcomingExams.slice(0, 3).forEach((exam, idx) => {
+      const daysLeft = daysUntilDate(exam.examDate);
+      const taskTitle =
+        daysLeft <= 3
+          ? `[Auto] ${exam.title}: Final Revision & Past Questions (${daysLeft}d left)`
+          : `[Auto] ${exam.title}: Core Practice & Weak Topic Drill (${daysLeft}d left)`;
+
+      const duplicate = state.tasks.some(
+        (t) => t.date === todayKey && t.subject === exam.subject && t.title.includes(exam.title)
+      );
+      if (!duplicate) {
+        newTasks.push({
+          id: `task-auto-${Date.now()}-${idx}`,
+          title: taskTitle,
+          subject: exam.subject,
+          priority: daysLeft <= 7 ? 'High' : 'Medium',
+          date: todayKey,
+          done: false,
+          createdAt: Date.now() + idx,
+        });
+      }
+    });
+
+    if (newTasks.length > 0) {
+      setState((prev) => ({
+        ...prev,
+        tasks: [...newTasks, ...prev.tasks],
+      }));
+    }
+    return newTasks.length;
+  }, [state.exams, state.tasks]);
+
+  const handleAuthenticated = (account: LocalAccount, isNewSignup: boolean) => {
+    if (isNewSignup) {
+      const nextAccounts = [account, ...accounts];
+      setAccounts(nextAccounts);
+      saveLocalAccounts(nextAccounts);
+    }
+    setActiveAuthUserId(account.id);
+    setState((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        ownerName: account.fullName,
+      },
+      studentProfile: {
+        ...prev.studentProfile,
+        fullName: account.fullName,
+        email: account.contact.includes('@') ? account.contact : prev.studentProfile.email,
+        phone: !account.contact.includes('@') && account.contact ? account.contact : prev.studentProfile.phone,
+        avatarDataUrl: account.avatarDataUrl ?? prev.studentProfile.avatarDataUrl,
+      },
+    }));
+    setActiveNav('dashboard');
+    setAuthVisible(false);
+    setWelcomeBanner(
+      state.settings.language === 'bn'
+        ? `স্বাগতম, ${account.fullName}! 🌟 ZIHNORA ওয়ার্কস্পেসে প্রবেশ সফল হয়েছে।`
+        : `Welcome back, ${account.fullName}! 🌟 ZIHNORA workspace unlocked.`
+    );
+    window.setTimeout(() => setWelcomeBanner(null), 4000);
+  };
+
+  const handleContinueGuest = () => {
+    setActiveAuthUserId('guest');
+    setActiveNav('dashboard');
+    setAuthVisible(false);
+    setWelcomeBanner(
+      state.settings.language === 'bn'
+        ? 'স্বাগতম! 🌟 গেস্ট মোডে ZIHNORA ওয়ার্কস্পেস ওপেন হয়েছে।'
+        : 'Welcome! 🌟 ZIHNORA guest workspace opened.'
+    );
+    window.setTimeout(() => setWelcomeBanner(null), 4000);
+  };
+
+  const handleVerifyLock = async (passcode: string): Promise<boolean> => {
+    const hash = await hashPasscode(passcode);
+    if (hash === state.settings.passcodeHash) {
+      setLocked(false);
+      return true;
+    }
+    return false;
+  };
+
+  const handleExportBackup = () => {
+    const nowMs = Date.now();
+    const nextState = { ...state, lastBackupAt: nowMs };
+    setState(nextState);
+    downloadTextFile(
+      `zihnora-data-backup-${getDateKey()}.json`,
+      JSON.stringify(nextState, null, 2),
+      'application/json;charset=utf-8'
+    );
+    setWelcomeBanner(
+      state.settings.language === 'bn'
+        ? 'পড়াশোনার ডেটা ব্যাকআপ ডাউনলোড হয়েছে! (এটি সেটিংস থেকে রিস্টোর করার ডেটা ফাইল)'
+        : 'Study data backup saved! (Importable later from Preferences > Restore)'
+    );
+    window.setTimeout(() => setWelcomeBanner(null), 5000);
+  };
+
+  const handleImportBackup = (jsonText: string): boolean => {
+    try {
+      const parsed = JSON.parse(jsonText);
+      if (!parsed || typeof parsed !== 'object' || !parsed.settings) return false;
+      const merged = mergeWithDefaults(parsed as Partial<FocusmateState>);
+      const validThemes = new Set<string>(THEMES.map((t) => t.id));
+      if (!validThemes.has(merged.settings.theme)) {
+        merged.settings.theme = 'midnight-blue';
+      }
+      merged.settings.dailyTarget = Math.max(15, Math.min(720, Number(merged.settings.dailyTarget) || 120));
+      merged.settings.defaultFocusMinutes = Math.max(5, Math.min(720, Number(merged.settings.defaultFocusMinutes) || 35));
+      merged.settings.soundVolume = Math.max(0, Math.min(1, Number(merged.settings.soundVolume) ?? 0.75));
+      merged.settings.ambientVolume = Math.max(0, Math.min(1, Number(merged.settings.ambientVolume) ?? 0.45));
+      setState(merged);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const handleToggleTask = useCallback((taskId: string) => {
+    setState((prev) => {
+      const target = prev.tasks.find((t) => t.id === taskId);
+      if (!target) return prev;
+      const markingDone = !target.done;
+      const nextTasks = prev.tasks.map((t) => {
+        if (t.id !== taskId) return t;
+        if (markingDone && (t.recurring === 'daily' || t.recurring === 'weekly')) {
+          return { ...t, done: true, recurring: 'none' as const };
+        }
+        return { ...t, done: markingDone };
+      });
+      if (markingDone && (target.recurring === 'daily' || target.recurring === 'weekly')) {
+        nextTasks.unshift({
+          ...target,
+          id: `task-${Date.now()}`,
+          done: false,
+          date: addDaysToDateKey(target.date, target.recurring === 'weekly' ? 7 : 1),
+          createdAt: Date.now(),
+        });
+      }
+      return {
+        ...prev,
+        xp: markingDone ? prev.xp + 10 : prev.xp,
+        tasks: nextTasks,
+      };
+    });
+  }, []);
+
+  const todayKey = getDateKey();
+  const todayMinutes = state.days[todayKey]?.focusMinutes ?? 0;
+  const streak = useMemo(() => calculateStreak(state.days), [state.days]);
+  const isBn = state.settings.language === 'bn';
+  const brandTitle = state.settings.customAppName?.trim() || 'ZIHNORA';
+
+  if (authVisible) {
+    return (
+      <>
+        <CustomCursor enabled={state.settings.customCursorEnabled} />
+        <AuthGateway
+          language={state.settings.language}
+          accounts={accounts}
+          onAuthenticated={handleAuthenticated}
+          onContinueGuest={handleContinueGuest}
+          onToggleLanguage={() => updateSettings({ language: isBn ? 'en' : 'bn' })}
+        />
+      </>
+    );
+  }
+
+  return (
+    <div className="min-h-screen flex flex-col md:flex-row">
+      <CustomCursor enabled={state.settings.customCursorEnabled} />
+      <OfflineIndicator language={state.settings.language} />
+
+      <AnimatePresence>
+        {welcomeBanner && (
+          <motion.div
+            initial={{ opacity: 0, y: -40, scale: 0.95 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -20, scale: 0.95 }}
+            className="no-print fixed top-6 left-1/2 -translate-x-1/2 z-[250] fm-card p-4 sm:p-5 flex items-center gap-3.5 shadow-2xl max-w-md w-full mx-4 border-2"
+            style={{ borderColor: 'var(--fm-accent)', background: 'var(--fm-surface)' }}
+          >
+            <ZihnoraLogo size={42} />
+            <div className="flex-1 min-w-0">
+              <h4 className="font-display text-sm font-extrabold" style={{ color: 'var(--fm-accent)' }}>
+                {isBn ? 'স্বাগতম!' : 'Welcome Back!'}
+              </h4>
+              <p className="text-xs truncate" style={{ color: 'var(--fm-text)' }}>
+                {welcomeBanner}
+              </p>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {locked && (
+        <LockScreen
+          ownerName={state.studentProfile.fullName || state.settings.ownerName}
+          language={state.settings.language}
+          onVerify={handleVerifyLock}
+        />
+      )}
+
+      {state.activeSession && (
+        <FocusOverlay
+          session={state.activeSession}
+          remainingSeconds={remainingSeconds}
+          settings={state.settings}
+          onSkipBreak={() => {
+            if (state.activeSession) {
+              recordCompletedBreak(state.activeSession);
+            }
+            if (document.fullscreenElement) {
+              document.exitFullscreen?.().catch(() => {});
+            }
+            setState((prev) => ({ ...prev, activeSession: null }));
+          }}
+          onExitConfirmed={() => {
+            if (document.fullscreenElement) {
+              document.exitFullscreen?.().catch(() => {});
+            }
+            setState((prev) => ({ ...prev, activeSession: null }));
+          }}
+          onResumeSession={handleResumeSession}
+          onSaveQuickNote={(text, subject) => {
+            setState((prev) => ({
+              ...prev,
+              notes: [
+                {
+                  id: `note-${Date.now()}`,
+                  text,
+                  subject,
+                  createdAt: Date.now(),
+                },
+                ...prev.notes,
+              ],
+            }));
+          }}
+          onSetAmbient={(type: AmbientSoundType) => updateSettings({ ambientSound: type })}
+          onTabLeave={handleTabLeave}
+          onTabReturn={handleTabReturn}
+          onLogDistraction={(reason: DistractionReason, awaySeconds: number) =>
+            setState((prev) => ({
+              ...prev,
+              distractionLogs: [
+                {
+                  id: `dist-${Date.now()}`,
+                  timestamp: Date.now(),
+                  date: getDateKey(),
+                  subject: prev.activeSession?.subject ?? 'General',
+                  reason,
+                  awaySeconds,
+                },
+                ...prev.distractionLogs.slice(0, 199),
+              ],
+            }))
+          }
+          onUpdateGateState={handleUpdateGateState}
+          onRecordWrongChallenge={(kind, challengeId) =>
+            handleRecordSpacedRepetitionResult(kind, challengeId, false)
+          }
+        />
+      )}
+
+      <CommandPalette
+        open={commandOpen}
+        onClose={() => setCommandOpen(false)}
+        language={state.settings.language}
+        tasks={state.tasks}
+        exams={state.exams}
+        chapters={state.chapters}
+        digitalNotes={state.digitalNotes}
+        flashcards={state.flashcards}
+        goals={state.goals}
+        habits={state.habits}
+        onNavigate={setActiveNav}
+        onSelectTheme={(theme: ThemeId) => updateSettings({ theme })}
+        onQuickStartFocus={handleQuickStartFocus}
+        onPlaySurah={(surahNum) => {
+          const track = ALAFASY_SURAHS.find((s) => s.surahNum === surahNum);
+          updateSettings({ selectedSurahNumber: surahNum });
+          recitationPlayer.playUrl(
+            getAlafasyBanglaDualSurahUrl(surahNum),
+            `Alafasy + Bangla · ${track?.nameEn ?? `Surah ${surahNum}`}`,
+            state.settings.soundVolume,
+            () => playChime('focusStart', state.settings, true)
+          );
+        }}
+        onOpenCalculator={() => setCalcOpen(true)}
+        onOpenScholarCard={() => setScholarCardOpen(true)}
+        onToggleSidebar={toggleDesktopSidebar}
+        sidebarOpen={desktopSidebarOpen}
+      />
+
+      <Sidebar
+        activeNav={activeNav}
+        onSelectNav={setActiveNav}
+        appName={brandTitle}
+        ownerName={state.studentProfile.fullName || state.settings.ownerName}
+        avatarDataUrl={state.studentProfile.avatarDataUrl}
+        streak={streak}
+        todayMinutes={todayMinutes}
+        onlyMeEnabled={Boolean(state.settings.onlyMeLockEnabled && state.settings.passcodeHash)}
+        soundEnabled={state.settings.soundEnabled}
+        language={state.settings.language}
+        onToggleLanguage={() => updateSettings({ language: isBn ? 'en' : 'bn' })}
+        onToggleSound={() => updateSettings({ soundEnabled: !state.settings.soundEnabled })}
+        onLockNow={() => {
+          if (state.settings.onlyMeLockEnabled && state.settings.passcodeHash) {
+            setLocked(true);
+          } else {
+            setQuickPassInput('');
+            setQuickLockErr(null);
+            setQuickLockModalOpen(true);
+          }
+        }}
+        onOpenAuthGateway={() => {
+          setActiveAuthUserId(null);
+          setAuthVisible(true);
+        }}
+        onOpenCommandPalette={() => setCommandOpen(true)}
+        onOpenThemeSettings={() => setActiveNav('settings')}
+        onExportAppBackup={handleExportBackup}
+        onOpenCalculator={() => setCalcOpen(true)}
+        onOpenScholarCard={() => setScholarCardOpen(true)}
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
+        desktopOpen={desktopSidebarOpen}
+        onCloseDesktop={() => setDesktopSidebarOpen(false)}
+      />
+
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Desktop Sidebar Toggle Bar when Closed */}
+        {!desktopSidebarOpen && (
+          <div
+            className="no-print hidden md:flex items-center px-4 py-2.5 border-b"
+            style={{
+              background: 'var(--fm-sidebar)',
+              borderColor: 'var(--fm-line)',
+            }}
+          >
+            <button
+              type="button"
+              onClick={toggleDesktopSidebar}
+              className="flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer transition-colors hover:opacity-90"
+              style={{
+                background: 'var(--fm-surface-2)',
+                borderColor: 'var(--fm-line)',
+                color: 'var(--fm-text)',
+              }}
+              title={isBn ? 'সাইডবার খুলুন' : 'Open sidebar'}
+            >
+              <PanelLeftOpen className="w-4 h-4" style={{ color: 'var(--fm-accent)' }} />
+              <span>{isBn ? 'সাইডবার খুলুন' : 'Open Sidebar'}</span>
+            </button>
+          </div>
+        )}
+
+        {/* Mobile Header */}
+        <header
+          className="no-print md:hidden sticky top-0 z-30 flex items-center justify-between gap-2 px-4 py-3 border-b"
+          style={{
+            background: 'var(--fm-sidebar)',
+            borderColor: 'var(--fm-line)',
+            backdropFilter: 'blur(16px)',
+          }}
+        >
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              className="p-2 rounded-lg border"
+              style={{ borderColor: 'var(--fm-line)' }}
+              aria-label="Open menu"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+            <ZihnoraLogo size={28} />
+            <span className="font-display font-extrabold text-sm">{brandTitle}</span>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <PWAInstallButton language={state.settings.language} compact />
+            <button
+              type="button"
+              onClick={() => setCommandOpen(true)}
+              className="fm-btn-secondary p-2"
+              aria-label="Command palette"
+            >
+              <Command className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => handleQuickStartFocus()}
+              className="fm-btn-primary px-3 py-1.5 text-xs flex items-center gap-1"
+            >
+              <Play className="w-3.5 h-3.5" />
+              <span>{state.settings.defaultFocusMinutes}m</span>
+            </button>
+          </div>
+        </header>
+
+        {/* Adhan Reminder Banner */}
+        {adhanBanner && (
+          <div
+            className="no-print mx-4 sm:mx-8 mt-4 p-3.5 rounded-xl border flex items-center justify-between gap-3"
+            style={{ background: 'var(--fm-accent-soft)', borderColor: 'var(--fm-gold)' }}
+          >
+            <div className="flex items-center gap-2.5 text-xs font-bold">
+              <Bell className="w-4 h-4 shrink-0" style={{ color: 'var(--fm-gold)' }} />
+              <span>{adhanBanner}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveNav('salah');
+                  setAdhanBanner(null);
+                }}
+                className="fm-btn-secondary px-2.5 py-1 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <MoonStar className="w-3 h-3" />
+                <span>{isBn ? 'সালাত হাব' : 'Salah Hub'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  recitationPlayer.stop();
+                  setAdhanBanner(null);
+                }}
+                className="text-xs font-bold px-2 cursor-pointer"
+                style={{ color: 'var(--fm-muted)' }}
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+        )}
+
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1360px] w-full mx-auto">
+          {activeNav === 'dashboard' && (
+            <Dashboard
+              state={state}
+              onNavigate={setActiveNav}
+              onOpenSurah={(surahNum) => {
+                setSalahDeepTarget({ tab: 'audio', surahNum });
+                setActiveNav('salah');
+              }}
+              onQuickStartFocus={handleQuickStartFocus}
+              onToggleTask={handleToggleTask}
+              onExportBackup={handleExportBackup}
+              onToggleWidget={(key: keyof DashboardWidgetPrefs) =>
+                updateSettings({
+                  dashboardWidgets: {
+                    ...state.settings.dashboardWidgets,
+                    [key]: !state.settings.dashboardWidgets[key],
+                  },
+                })
+              }
+              onToggleBookmarkReflection={(reflectionId: string) =>
+                setState((prev) => {
+                  const cur = prev.bookmarkedReflections ?? [];
+                  const exists = cur.includes(reflectionId);
+                  return {
+                    ...prev,
+                    bookmarkedReflections: exists
+                      ? cur.filter((id) => id !== reflectionId)
+                      : [reflectionId, ...cur],
+                  };
+                })
+              }
+            />
+          )}
+
+          {activeNav === 'focus' && (
+            <FocusRoom
+              state={state}
+              onStartSession={startFocusSession}
+              onAddCustomSubject={(name) =>
+                setState((prev) =>
+                  prev.customSubjects.includes(name)
+                    ? prev
+                    : { ...prev, customSubjects: [...prev.customSubjects, name] }
+                )
+              }
+              onSetAmbient={(type) => updateSettings({ ambientSound: type })}
+              onUpdateSettings={updateSettings}
+              onAddSchedule={(slot: Omit<StrictScheduleSlot, 'id'>) =>
+                setState((prev) => ({
+                  ...prev,
+                  schedules: [
+                    ...prev.schedules,
+                    { ...slot, id: `sched-${Date.now()}` },
+                  ],
+                }))
+              }
+              onToggleSchedule={(id) =>
+                setState((prev) => ({
+                  ...prev,
+                  schedules: prev.schedules.map((s) =>
+                    s.id === id ? { ...s, enabled: !s.enabled } : s
+                  ),
+                }))
+              }
+              onDeleteSchedule={(id) =>
+                setState((prev) => ({
+                  ...prev,
+                  schedules: prev.schedules.filter((s) => s.id !== id),
+                }))
+              }
+              onSelectSurah={(surahNum) => updateSettings({ selectedSurahNumber: surahNum })}
+            />
+          )}
+
+          {activeNav === 'salah' && (
+            <SalahHub
+              state={state}
+              initialTab={salahDeepTarget?.tab}
+              initialSurahNum={salahDeepTarget?.surahNum}
+              onConsumeInitialTarget={() => setSalahDeepTarget(null)}
+              onUpdateSalahSettings={updateSalahSettings}
+              onToggleSalahDone={(dateKey, salah) =>
+                setState((prev) => {
+                  const existing = prev.salahLogs[dateKey] ?? createEmptySalahLog();
+                  const nextDone = !existing[salah];
+                  return withUnlockedAchievements({
+                    ...prev,
+                    xp: nextDone ? prev.xp + 5 : prev.xp,
+                    salahLogs: {
+                      ...prev.salahLogs,
+                      [dateKey]: { ...existing, [salah]: nextDone },
+                    },
+                  });
+                })
+              }
+              onUpdateJamaahCount={(dateKey, delta) =>
+                setState((prev) => {
+                  const existing = prev.salahLogs[dateKey] ?? createEmptySalahLog();
+                  const nextVal = Math.max(0, Math.min(5, (existing.jamaahCount ?? 0) + delta));
+                  return {
+                    ...prev,
+                    salahLogs: {
+                      ...prev.salahLogs,
+                      [dateKey]: { ...existing, jamaahCount: nextVal },
+                    },
+                  };
+                })
+              }
+              onSelectSurah={(surahNum) => updateSettings({ selectedSurahNumber: surahNum })}
+              onToggleAdhkarDone={(dateKey, adhkarId) =>
+                setState((prev) => {
+                  const existing = prev.adhkarLogs[dateKey] ?? [];
+                  const exists = existing.includes(adhkarId);
+                  return {
+                    ...prev,
+                    adhkarLogs: {
+                      ...prev.adhkarLogs,
+                      [dateKey]: exists
+                        ? existing.filter((id) => id !== adhkarId)
+                        : [...existing, adhkarId],
+                    },
+                  };
+                })
+              }
+              onUpdateQuranHifz={(updater: (prev: QuranHifzState) => QuranHifzState) =>
+                setState((prev) => ({
+                  ...prev,
+                  quranHifz: updater(prev.quranHifz),
+                }))
+              }
+            />
+          )}
+
+          {activeNav === 'planner' && (
+            <StudyPlanner
+              state={state}
+              onAddTask={(title, subject, priority: PriorityLevel, date, recurring = 'none') =>
+                setState((prev) => ({
+                  ...prev,
+                  tasks: [
+                    {
+                      id: `task-${Date.now()}`,
+                      title,
+                      subject,
+                      priority,
+                      date,
+                      done: false,
+                      recurring,
+                      createdAt: Date.now(),
+                    },
+                    ...prev.tasks,
+                  ],
+                }))
+              }
+              onEditTask={(id, patch) =>
+                setState((prev) => ({
+                  ...prev,
+                  tasks: prev.tasks.map((t) => (t.id === id ? { ...t, ...patch } : t)),
+                }))
+              }
+              onToggleTask={handleToggleTask}
+              onDeleteTask={(id) =>
+                setState((prev) => ({
+                  ...prev,
+                  tasks: prev.tasks.filter((t) => t.id !== id),
+                }))
+              }
+              onReorderTask={(id, direction) =>
+                setState((prev) => {
+                  const idx = prev.tasks.findIndex((t) => t.id === id);
+                  if (idx < 0) return prev;
+                  const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+                  if (targetIdx < 0 || targetIdx >= prev.tasks.length) return prev;
+                  const next = [...prev.tasks];
+                  [next[idx], next[targetIdx]] = [next[targetIdx], next[idx]];
+                  return { ...prev, tasks: next };
+                })
+              }
+              onAddExam={(title, subject, examDate) =>
+                setState((prev) => ({
+                  ...prev,
+                  exams: [
+                    ...prev.exams,
+                    {
+                      id: `exam-${Date.now()}`,
+                      title,
+                      subject,
+                      examDate,
+                      createdAt: Date.now(),
+                    },
+                  ],
+                }))
+              }
+              onDeleteExam={(id) =>
+                setState((prev) => ({
+                  ...prev,
+                  exams: prev.exams.filter((e) => e.id !== id),
+                }))
+              }
+              onAutoGeneratePlan={handleAutoGeneratePlan}
+              onAddChapter={(subject, chapterName, lecturesTotal = 10, lectureAvgMinutes = 45) =>
+                setState((prev) =>
+                  withUnlockedAchievements({
+                    ...prev,
+                    chapters: [
+                      {
+                        id: `chap-${Date.now()}`,
+                        subject,
+                        chapterName,
+                        progressPercent: 0,
+                        status: 'not-started',
+                        lecturesTotal,
+                        lecturesCompleted: 0,
+                        lectureAvgMinutes,
+                        updatedAt: Date.now(),
+                      },
+                      ...prev.chapters,
+                    ],
+                  })
+                )
+              }
+              onUpdateChapter={(id, patch: Partial<Omit<ChapterTopic, 'id'>>) =>
+                setState((prev) =>
+                  withUnlockedAchievements({
+                    ...prev,
+                    chapters: prev.chapters.map((c) => (c.id === id ? { ...c, ...patch } : c)),
+                  })
+                )
+              }
+              onDeleteChapter={(id) =>
+                setState((prev) => ({
+                  ...prev,
+                  chapters: prev.chapters.filter((c) => c.id !== id),
+                }))
+              }
+              onSetAcademicMode={(mode: AcademicMode) => updateSettings({ academicMode: mode })}
+              onLoadPresetChapters={(mode: AcademicMode) => {
+                const presets = getPresetChaptersForMode(mode);
+                let addedCount = 0;
+                setState((prev) => {
+                  const existingKeys = new Set(
+                    prev.chapters.map((c) => `${c.subject}::${c.chapterName}`.toLowerCase())
+                  );
+                  const fresh: ChapterTopic[] = [];
+                  presets.forEach((p, idx) => {
+                    const key = `${p.subject}::${p.chapterName}`.toLowerCase();
+                    if (!existingKeys.has(key)) {
+                      fresh.push({
+                        id: `chap-preset-${Date.now()}-${idx}`,
+                        subject: p.subject,
+                        chapterName: p.chapterName,
+                        progressPercent: 0,
+                        status: 'not-started',
+                        lecturesTotal: p.lecturesTotal,
+                        lecturesCompleted: 0,
+                        lectureAvgMinutes: p.lectureAvgMinutes,
+                        updatedAt: Date.now() + idx,
+                      });
+                    }
+                  });
+                  addedCount = fresh.length;
+                  return {
+                    ...prev,
+                    settings: { ...prev.settings, academicMode: mode },
+                    chapters: [...fresh, ...prev.chapters],
+                  };
+                });
+                return addedCount;
+              }}
+              onConvertNoteToTask={(noteId) =>
+                setState((prev) => {
+                  const note = prev.notes.find((n) => n.id === noteId);
+                  if (!note) return prev;
+                  return {
+                    ...prev,
+                    notes: prev.notes.map((n) =>
+                      n.id === noteId ? { ...n, convertedToTask: true } : n
+                    ),
+                    tasks: [
+                      {
+                        id: `task-${Date.now()}`,
+                        title: note.text,
+                        subject: note.subject,
+                        priority: 'Medium',
+                        date: getDateKey(),
+                        done: false,
+                        createdAt: Date.now(),
+                      },
+                      ...prev.tasks,
+                    ],
+                  };
+                })
+              }
+              onDeleteNote={(noteId) =>
+                setState((prev) => ({
+                  ...prev,
+                  notes: prev.notes.filter((n) => n.id !== noteId),
+                }))
+              }
+              onAddFlashcard={(item: Omit<FlashcardItem, 'id' | 'createdAt' | 'reviewCount'>) =>
+                setState((prev) => ({
+                  ...prev,
+                  flashcards: [
+                    {
+                      ...item,
+                      id: `fc-${Date.now()}`,
+                      reviewCount: 0,
+                      createdAt: Date.now(),
+                    },
+                    ...prev.flashcards,
+                  ],
+                }))
+              }
+              onUpdateFlashcard={(id, patch) =>
+                setState((prev) => ({
+                  ...prev,
+                  flashcards: prev.flashcards.map((f) => (f.id === id ? { ...f, ...patch } : f)),
+                }))
+              }
+              onDeleteFlashcard={(id) =>
+                setState((prev) => ({
+                  ...prev,
+                  flashcards: prev.flashcards.filter((f) => f.id !== id),
+                }))
+              }
+              onSaveDigitalNote={(note: Omit<DigitalNote, 'id' | 'updatedAt'>, existingId?: string) =>
+                setState((prev) => {
+                  if (existingId) {
+                    return {
+                      ...prev,
+                      digitalNotes: prev.digitalNotes.map((n) =>
+                        n.id === existingId ? { ...n, ...note, updatedAt: Date.now() } : n
+                      ),
+                    };
+                  }
+                  return {
+                    ...prev,
+                    digitalNotes: [
+                      { ...note, id: `dnote-${Date.now()}`, updatedAt: Date.now() },
+                      ...prev.digitalNotes,
+                    ],
+                  };
+                })
+              }
+              onDeleteDigitalNote={(id) =>
+                setState((prev) => ({
+                  ...prev,
+                  digitalNotes: prev.digitalNotes.filter((n) => n.id !== id),
+                }))
+              }
+              onAddMistake={(entry: Omit<MistakeEntry, 'id' | 'createdAt'>) =>
+                setState((prev) => ({
+                  ...prev,
+                  mistakes: [
+                    { ...entry, id: `mistake-${Date.now()}`, createdAt: Date.now() },
+                    ...prev.mistakes,
+                  ],
+                }))
+              }
+              onToggleMistakeResolved={(id) =>
+                setState((prev) => ({
+                  ...prev,
+                  mistakes: prev.mistakes.map((m) =>
+                    m.id === id ? { ...m, resolved: !m.resolved } : m
+                  ),
+                }))
+              }
+              onDeleteMistake={(id) =>
+                setState((prev) => ({
+                  ...prev,
+                  mistakes: prev.mistakes.filter((m) => m.id !== id),
+                }))
+              }
+              onRecordMockTest={(res: Omit<MockTestResult, 'id'>) =>
+                setState((prev) =>
+                  withUnlockedAchievements({
+                    ...prev,
+                    xp: prev.xp + 20,
+                    mockTests: [{ ...res, id: `mock-${Date.now()}` }, ...prev.mockTests],
+                  })
+                )
+              }
+              onAddResource={(res: Omit<StudyResource, 'id' | 'addedAt'>) =>
+                setState((prev) => ({
+                  ...prev,
+                  resources: [
+                    { ...res, id: `res-${Date.now()}`, addedAt: Date.now() },
+                    ...prev.resources,
+                  ],
+                }))
+              }
+              onDeleteResource={(id) =>
+                setState((prev) => ({
+                  ...prev,
+                  resources: prev.resources.filter((r) => r.id !== id),
+                }))
+              }
+            />
+          )}
+
+          {activeNav === 'ai' && (
+            <AIAssistant
+              state={state}
+              onSaveToNotebook={(note) =>
+                setState((prev) => ({
+                  ...prev,
+                  digitalNotes: [
+                    { ...note, id: `dnote-${Date.now()}`, updatedAt: Date.now() },
+                    ...prev.digitalNotes,
+                  ],
+                }))
+              }
+            />
+          )}
+
+          {activeNav === 'life' && (
+            <LifeManager
+              state={state}
+              onToggleHabitToday={(habitId) =>
+                setState((prev) => {
+                  const key = getDateKey();
+                  const cur = prev.habitLogs[key] ?? [];
+                  const exists = cur.includes(habitId);
+                  return {
+                    ...prev,
+                    xp: exists ? prev.xp : prev.xp + 5,
+                    habitLogs: {
+                      ...prev.habitLogs,
+                      [key]: exists ? cur.filter((id) => id !== habitId) : [...cur, habitId],
+                    },
+                  };
+                })
+              }
+              onAddHabit={(habit: Omit<HabitDefinition, 'id' | 'createdAt'>) =>
+                setState((prev) => ({
+                  ...prev,
+                  habits: [
+                    ...prev.habits,
+                    { ...habit, id: `hab-${Date.now()}`, createdAt: Date.now() },
+                  ],
+                }))
+              }
+              onDeleteHabit={(id) =>
+                setState((prev) => ({
+                  ...prev,
+                  habits: prev.habits.filter((h) => h.id !== id),
+                }))
+              }
+              onUpdateWellnessToday={(patch: Partial<WellnessDayLog>) =>
+                setState((prev) => {
+                  const key = getDateKey();
+                  const existing = prev.wellnessLogs[key] ?? createEmptyWellnessLog();
+                  return {
+                    ...prev,
+                    wellnessLogs: {
+                      ...prev.wellnessLogs,
+                      [key]: { ...existing, ...patch },
+                    },
+                  };
+                })
+              }
+              onAddGoal={(goal: Omit<PersonalGoal, 'id' | 'createdAt'>) =>
+                setState((prev) =>
+                  withUnlockedAchievements({
+                    ...prev,
+                    goals: [
+                      { ...goal, id: `goal-${Date.now()}`, createdAt: Date.now() },
+                      ...prev.goals,
+                    ],
+                  })
+                )
+              }
+              onUpdateGoal={(id, patch) =>
+                setState((prev) =>
+                  withUnlockedAchievements({
+                    ...prev,
+                    goals: prev.goals.map((g) => (g.id === id ? { ...g, ...patch } : g)),
+                  })
+                )
+              }
+              onDeleteGoal={(id) =>
+                setState((prev) => ({
+                  ...prev,
+                  goals: prev.goals.filter((g) => g.id !== id),
+                }))
+              }
+              onSaveJournal={(entry: Omit<JournalEntry, 'id' | 'updatedAt'>) =>
+                setState((prev) =>
+                  withUnlockedAchievements({
+                    ...prev,
+                    journals: [
+                      { ...entry, id: `jnl-${Date.now()}`, updatedAt: Date.now() },
+                      ...prev.journals.filter((j) => j.date !== entry.date),
+                    ],
+                  })
+                )
+              }
+              onAddBook={(book: Omit<BookItem, 'id' | 'updatedAt'>) =>
+                setState((prev) => ({
+                  ...prev,
+                  books: [
+                    { ...book, id: `book-${Date.now()}`, updatedAt: Date.now() },
+                    ...prev.books,
+                  ],
+                }))
+              }
+              onUpdateBook={(id, patch) =>
+                setState((prev) => ({
+                  ...prev,
+                  books: prev.books.map((b) =>
+                    b.id === id ? { ...b, ...patch, updatedAt: Date.now() } : b
+                  ),
+                }))
+              }
+              onDeleteBook={(id) =>
+                setState((prev) => ({
+                  ...prev,
+                  books: prev.books.filter((b) => b.id !== id),
+                }))
+              }
+              onAddExpense={(entry: Omit<ExpenseEntry, 'id'>) =>
+                setState((prev) => ({
+                  ...prev,
+                  expenses: [{ ...entry, id: `exp-${Date.now()}` }, ...prev.expenses],
+                }))
+              }
+              onDeleteExpense={(id) =>
+                setState((prev) => ({
+                  ...prev,
+                  expenses: prev.expenses.filter((e) => e.id !== id),
+                }))
+              }
+            />
+          )}
+
+          {activeNav === 'insights' && (
+            <Insights
+              state={state}
+              onSaveReview={(patch: Partial<ReviewEntry>) =>
+                setState((prev) => ({
+                  ...prev,
+                  review: { ...prev.review, ...patch },
+                }))
+              }
+            />
+          )}
+
+          {activeNav === 'challenges' && (
+            <ChallengeArena
+              state={state}
+              onRecordChallengeResult={handleRecordSpacedRepetitionResult}
+              onRecordTimedMock={(res: Omit<MockTestResult, 'id'>) =>
+                setState((prev) =>
+                  withUnlockedAchievements({
+                    ...prev,
+                    xp: prev.xp + 20,
+                    mockTests: [{ ...res, id: `mock-${Date.now()}` }, ...prev.mockTests],
+                  })
+                )
+              }
+            />
+          )}
+
+          {activeNav === 'entertain' && (
+            <EntertainmentHub
+              state={state}
+              onUpdateStats={(patch: Partial<EntertainStats>) =>
+                setState((prev) => ({
+                  ...prev,
+                  entertainStats: { ...prev.entertainStats, ...patch },
+                }))
+              }
+              onSetAmbient={(type) => updateSettings({ ambientSound: type })}
+              onSetAmbientVolume={(vol) => updateSettings({ ambientVolume: vol })}
+            />
+          )}
+
+          {activeNav === 'profile' && (
+            <StudentProfileView
+              state={state}
+              onUpdateProfile={(patch: Partial<StudentProfile>) =>
+                setState((prev) => ({
+                  ...prev,
+                  studentProfile: { ...prev.studentProfile, ...patch },
+                }))
+              }
+            />
+          )}
+
+          {activeNav === 'engine' && (
+            <EngineRoadmap state={state} onNavigate={setActiveNav} />
+          )}
+
+          {activeNav === 'settings' && (
+            <SettingsView
+              state={state}
+              onUpdateSettings={updateSettings}
+              onExportBackup={handleExportBackup}
+              onImportBackup={handleImportBackup}
+              onResetAllData={() => setState(createInitialState())}
+              onOpenAuthGateway={() => {
+                setActiveAuthUserId(null);
+                setAuthVisible(true);
+              }}
+            />
+          )}
+        </main>
+
+        <footer
+          className="no-print px-4 sm:px-6 lg:px-8 py-4 border-t text-center text-[11px] tracking-wide space-y-1"
+          style={{ borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}
+        >
+          <p className="font-semibold" style={{ color: 'var(--fm-text)' }}>
+            © 2026 ZIHNORA | Created by Ertisham Mottaki Mansibe (EM Mansibe)
+          </p>
+          <p>
+            Main Concept Builder: Ertisham Mottaki Mansibe · AI-Assisted Development: Google AI Studio
+          </p>
+        </footer>
+        <FloatingScroller language={state.settings.language} />
+      </div>
+
+      <ScientificCalculator
+        language={state.settings.language}
+        isOpen={calcOpen}
+        onClose={() => setCalcOpen(false)}
+      />
+
+      <DigitalScholarIdCard
+        state={state}
+        language={state.settings.language}
+        isOpen={scholarCardOpen}
+        onClose={() => setScholarCardOpen(false)}
+      />
+
+      {quickLockModalOpen && (
+        <div className="no-print fixed inset-0 z-[260] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="fm-card w-full max-w-sm p-6 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-display text-base font-extrabold" style={{ color: 'var(--fm-gold)' }}>
+                <Lock className="w-4 h-4" />
+                <span>{isBn ? 'পার্সোনাল স্ক্রিন লক সেট করুন' : 'Set Personal Screen Lock'}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQuickLockModalOpen(false)}
+                className="p-1 rounded-lg cursor-pointer"
+                style={{ color: 'var(--fm-muted)' }}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs leading-relaxed" style={{ color: 'var(--fm-muted)' }}>
+              {isBn
+                ? 'আপনার ZIHNORA ওয়ার্কস্পেস লক করতে কমপক্ষে ৪ অক্ষরের একটি ব্যক্তিগত পাসকোড দিন।'
+                : 'Enter a 4+ character personal passcode to enable and immediately lock your ZIHNORA workspace.'}
+            </p>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (quickPassInput.trim().length < 4) {
+                  setQuickLockErr(
+                    isBn ? 'কমপক্ষে ৪ অক্ষরের পাসকোড দিন।' : 'Passcode must be at least 4 characters.'
+                  );
+                  return;
+                }
+                const hash = await hashPasscode(quickPassInput);
+                updateSettings({ onlyMeLockEnabled: true, passcodeHash: hash });
+                setQuickPassInput('');
+                setQuickLockModalOpen(false);
+                setLocked(true);
+              }}
+              className="space-y-3"
+            >
+              <input
+                type="password"
+                value={quickPassInput}
+                onChange={(e) => setQuickPassInput(e.target.value)}
+                placeholder={isBn ? 'পাসকোড লিখুন (কমপক্ষে ৪ অক্ষর)...' : 'Enter passcode (min 4 chars)...'}
+                className="fm-input w-full px-3.5 py-2.5 text-xs"
+                autoFocus
+              />
+              {quickLockErr && (
+                <div className="text-xs font-semibold" style={{ color: 'var(--fm-red)' }}>
+                  {quickLockErr}
+                </div>
+              )}
+              <button
+                type="submit"
+                className="fm-btn-primary w-full py-2.5 text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                <span>{isBn ? 'সেভ করে এখনই লক করুন' : 'Save & Lock Now'}</span>
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,722 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  CalendarClock,
+  Flame,
+  Lock,
+  MoonStar,
+  Play,
+  Plus,
+  ShieldAlert,
+  Trash2,
+  Volume2,
+} from 'lucide-react';
+import type {
+  AmbientSoundType,
+  FocusModeType,
+  FocusmateState,
+  Settings,
+  StrictScheduleSlot,
+} from '../types';
+import {
+  DEFAULT_SUBJECTS,
+  FOCUS_PRESETS,
+  resolveBreakMinutes,
+} from '../utils/storage';
+import { ALAFASY_SURAHS } from '../data/iqChallenges';
+import { getActivePrayerWindow } from '../utils/salah';
+
+interface FocusRoomProps {
+  state: FocusmateState;
+  onStartSession: (opts: {
+    subject: string;
+    task: string;
+    focusMinutes: number;
+    mode: FocusModeType;
+    strictScheduleMode: boolean;
+  }) => void;
+  onAddCustomSubject: (name: string) => void;
+  onSetAmbient: (type: AmbientSoundType) => void;
+  onUpdateSettings: (patch: Partial<Settings>) => void;
+  onAddSchedule: (slot: Omit<StrictScheduleSlot, 'id'>) => void;
+  onToggleSchedule: (id: string) => void;
+  onDeleteSchedule: (id: string) => void;
+  onSelectSurah: (surahNum: number) => void;
+}
+
+export const FocusRoom: React.FC<FocusRoomProps> = ({
+  state,
+  onStartSession,
+  onAddCustomSubject,
+  onSetAmbient,
+  onUpdateSettings,
+  onAddSchedule,
+  onToggleSchedule,
+  onDeleteSchedule,
+  onSelectSurah,
+}) => {
+  const isBn = state.settings.language === 'bn';
+  const allSubjects = useMemo(
+    () => [...DEFAULT_SUBJECTS, ...state.customSubjects],
+    [state.customSubjects]
+  );
+
+  const [subject, setSubject] = useState(allSubjects[0] ?? 'Physics');
+  const [task, setTask] = useState('');
+  const [focusMinutesInput, setFocusMinutesInput] = useState<string>(
+    String(state.settings.defaultFocusMinutes || 35)
+  );
+  const [focusMode, setFocusMode] = useState<FocusModeType>(state.settings.defaultFocusMode || 'pomodoro');
+  const [strictMode, setStrictMode] = useState(true);
+  const [newSubject, setNewSubject] = useState('');
+  const [now, setNow] = useState(() => new Date());
+
+  // Schedule form state
+  const [schedTitle, setSchedTitle] = useState('');
+  const [schedSubject, setSchedSubject] = useState(allSubjects[0] ?? 'Physics');
+  const [schedStart, setSchedStart] = useState('20:00');
+  const [schedEnd, setSchedEnd] = useState('21:30');
+  const [schedDurationInput, setSchedDurationInput] = useState('45');
+
+  const parsedSchedDuration = useMemo(() => {
+    const num = Number(schedDurationInput);
+    if (!Number.isFinite(num) || num <= 0) return 45;
+    return Math.max(5, Math.min(720, Math.round(num)));
+  }, [schedDurationInput]);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(new Date()), 15000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const parsedMinutes = useMemo(() => {
+    const num = Number(focusMinutesInput);
+    if (!Number.isFinite(num)) return 35;
+    return Math.max(5, Math.min(720, Math.round(num)));
+  }, [focusMinutesInput]);
+
+  const breakMinutes = resolveBreakMinutes(parsedMinutes, state.settings, focusMode);
+
+  const nowHHMM = useMemo(() => {
+    return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  }, [now]);
+
+  const activeWindowSchedule = useMemo(() => {
+    return state.schedules.find(
+      (s) => s.enabled && s.startTime <= nowHHMM && nowHHMM <= s.endTime
+    );
+  }, [nowHHMM, state.schedules]);
+
+  const activePrayer = useMemo(
+    () => getActivePrayerWindow(now, state.salahSettings),
+    [now, state.salahSettings]
+  );
+
+  const handleAddSubj = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = newSubject.trim();
+    if (!cleaned) return;
+    onAddCustomSubject(cleaned);
+    setSubject(cleaned);
+    setNewSubject('');
+  };
+
+  const handleCreateSchedule = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!schedTitle.trim()) return;
+    onAddSchedule({
+      title: schedTitle.trim(),
+      subject: schedSubject,
+      startTime: schedStart,
+      endTime: schedEnd,
+      durationMinutes: parsedSchedDuration,
+      strictAntiSwitch: true,
+      autoFullscreen: true,
+      enabled: true,
+      daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
+    });
+    setSchedTitle('');
+  };
+
+  const focusConsistency = useMemo(() => {
+    const recent = state.history.slice(0, 20);
+    if (recent.length === 0) return { score: 100, cleanCount: 0, totalLeaves: 0 };
+    const totalLeaves = recent.reduce((acc, h) => acc + (h.tabLeaveCount ?? 0), 0);
+    const cleanCount = recent.filter((h) => (h.tabLeaveCount ?? 0) === 0).length;
+    const penalty = Math.min(80, totalLeaves * 4);
+    return { score: Math.max(20, 100 - penalty), cleanCount, totalLeaves };
+  }, [state.history]);
+
+  return (
+    <div className="space-y-6">
+      {/* Active Prayer Window Guard Banner */}
+      {activePrayer && (
+        <div
+          className="p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-4"
+          style={{
+            background: 'rgba(126, 219, 176, 0.1)',
+            borderColor: 'var(--fm-green)',
+          }}
+        >
+          <div className="flex items-center gap-3">
+            <MoonStar className="w-5 h-5 shrink-0" style={{ color: 'var(--fm-green)' }} />
+            <div>
+              <div className="text-sm font-extrabold">
+                {isBn
+                  ? `এখন ${activePrayer.nameBn} ওয়াক্ত চলছে (${activePrayer.startsFormatted})`
+                  : `${activePrayer.name} Salah Window Active (${activePrayer.startsFormatted})`}
+              </div>
+              <div className="text-xs" style={{ color: 'var(--fm-muted)' }}>
+                {isBn
+                  ? 'অটো প্রেয়ার পজ চালু আছে — আগে সালাত আদায় করে নিয়ে পড়া শুরু করার পরামর্শ দেওয়া হচ্ছে।'
+                  : 'Auto Prayer Pause is active — consider praying first before locking into a focus session.'}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Active Schedule Window Alert */}
+      {activeWindowSchedule && (
+        <div
+          className="p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-4"
+          style={{
+            background: 'var(--fm-accent-soft)',
+            borderColor: 'var(--fm-accent)',
+          }}
+        >
+          <div className="flex items-center gap-3">
+            <ShieldAlert className="w-5 h-5 shrink-0" style={{ color: 'var(--fm-gold)' }} />
+            <div>
+              <div className="text-sm font-extrabold">
+                {isBn
+                  ? `নির্ধারিত স্ট্রিক্ট শিডিউল চলছে: ${activeWindowSchedule.title}`
+                  : `Scheduled Strict Block Active: ${activeWindowSchedule.title}`}
+              </div>
+              <div className="text-xs" style={{ color: 'var(--fm-muted)' }}>
+                {activeWindowSchedule.startTime} – {activeWindowSchedule.endTime} · {activeWindowSchedule.subject} ({activeWindowSchedule.durationMinutes}m)
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              onStartSession({
+                subject: activeWindowSchedule.subject,
+                task: activeWindowSchedule.title,
+                focusMinutes: activeWindowSchedule.durationMinutes,
+                mode: focusMode,
+                strictScheduleMode: true,
+              })
+            }
+            className="fm-btn-primary px-4 py-2 text-xs flex items-center gap-1.5 cursor-pointer"
+          >
+            <Lock className="w-3.5 h-3.5" />
+            <span>{isBn ? 'এখনই লক-ইন করুন' : 'Lock Into Schedule Now'}</span>
+          </button>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
+        {/* Main Session Launcher */}
+        <section className="xl:col-span-7 fm-card p-6 sm:p-7 space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h1 className="font-display text-2xl font-extrabold">
+                {isBn ? 'ফোকাস সেশন ও লক সেটআপ' : 'Focus Session & Lock'}
+              </h1>
+              <p className="text-xs mt-0.5" style={{ color: 'var(--fm-muted)' }}>
+                {isBn
+                  ? `কনসিস্টেন্সি স্কোর: ${focusConsistency.score}% · ৫–৭২০ মি.`
+                  : `Consistency Score: ${focusConsistency.score}% · Duration 5–720m`}
+              </p>
+            </div>
+            <div className="text-right">
+              <div className="font-mono-num text-3xl font-extrabold" style={{ color: 'var(--fm-accent)' }}>
+                {parsedMinutes}m
+              </div>
+              <div className="text-xs" style={{ color: 'var(--fm-muted)' }}>
+                {focusMode === 'deep-work'
+                  ? isBn ? 'ডিপ ওয়ার্ক · বিরতি নেই' : 'Deep Work · Zero Break'
+                  : isBn ? `ব্রেক: ${breakMinutes} মি.` : `Break: ${breakMinutes}m`}
+              </div>
+            </div>
+          </div>
+
+          {/* Mode Selector: Pomodoro vs Deep Work */}
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => setFocusMode('pomodoro')}
+              className="p-3 rounded-xl border text-left cursor-pointer transition-all"
+              style={{
+                background: focusMode === 'pomodoro' ? 'var(--fm-accent-soft)' : 'var(--fm-input)',
+                borderColor: focusMode === 'pomodoro' ? 'var(--fm-accent)' : 'var(--fm-line)',
+              }}
+            >
+              <div className="text-xs font-extrabold">
+                {isBn ? 'পোমোডোরো (ব্রেকসহ)' : 'Pomodoro (With Break)'}
+              </div>
+              <div className="text-[11px] mt-0.5" style={{ color: 'var(--fm-muted)' }}>
+                {isBn ? 'সেশন শেষে স্বয়ংক্রিয় ব্রেক টাইমার' : 'Focus block followed by scheduled break'}
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setFocusMode('deep-work')}
+              className="p-3 rounded-xl border text-left cursor-pointer transition-all"
+              style={{
+                background: focusMode === 'deep-work' ? 'var(--fm-accent-soft)' : 'var(--fm-input)',
+                borderColor: focusMode === 'deep-work' ? 'var(--fm-accent)' : 'var(--fm-line)',
+              }}
+            >
+              <div className="text-xs font-extrabold flex items-center gap-1.5">
+                <Flame className="w-3.5 h-3.5" style={{ color: 'var(--fm-gold)' }} />
+                <span>{isBn ? 'ডিপ ওয়ার্ক মোড (টানা)' : 'Deep Work Mode (No Break)'}</span>
+              </div>
+              <div className="text-[11px] mt-0.5" style={{ color: 'var(--fm-muted)' }}>
+                {isBn ? 'বিরতি ছাড়া একটানা দীর্ঘ অধ্যয়ন' : 'Continuous uninterrupted block'}
+              </div>
+            </button>
+          </div>
+
+          {/* Presets, Direct Numeric Input (5..720) & Slider */}
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap gap-1.5">
+                {FOCUS_PRESETS.map((mins) => {
+                  const active = parsedMinutes === mins;
+                  return (
+                    <button
+                      key={mins}
+                      type="button"
+                      onClick={() => setFocusMinutesInput(String(mins))}
+                      className="px-2.5 py-1.5 rounded-lg font-mono-num text-xs font-bold border cursor-pointer transition-all"
+                      style={{
+                        background: active ? 'var(--fm-accent)' : 'var(--fm-input)',
+                        color: active ? 'var(--fm-accent-text)' : 'var(--fm-text)',
+                        borderColor: active ? 'var(--fm-accent)' : 'var(--fm-line)',
+                      }}
+                    >
+                      {mins}m
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <label className="text-xs font-semibold" style={{ color: 'var(--fm-muted)' }}>
+                  {isBn ? 'কাস্টম (৫–৭২০ মি.):' : 'Custom (5–720m):'}
+                </label>
+                <input
+                  type="number"
+                  min={5}
+                  max={720}
+                  value={focusMinutesInput}
+                  onChange={(e) => setFocusMinutesInput(e.target.value)}
+                  onBlur={() => setFocusMinutesInput(String(parsedMinutes))}
+                  className="fm-input w-20 px-2.5 py-1.5 text-sm font-mono-num text-center"
+                />
+              </div>
+            </div>
+
+            <input
+              type="range"
+              min={5}
+              max={720}
+              step={5}
+              value={parsedMinutes}
+              onChange={(e) => setFocusMinutesInput(e.target.value)}
+              className="w-full accent-[var(--fm-accent)] cursor-pointer"
+            />
+          </div>
+
+          {/* Custom Break Configuration */}
+          {focusMode === 'pomodoro' && (
+            <div
+              className="p-3.5 rounded-xl border flex flex-wrap items-center justify-between gap-3"
+              style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}
+            >
+              <div>
+                <div className="text-xs font-bold">
+                  {isBn ? 'ব্রেক দৈর্ঘ্য নিয়ন্ত্রণ' : 'Break Length Configuration'}
+                </div>
+                <div className="text-[11px]" style={{ color: 'var(--fm-muted)' }}>
+                  {state.settings.breakMode === 'auto'
+                    ? isBn
+                      ? `স্মার্ট অটো ব্রেক (${breakMinutes} মিনিট)`
+                      : `Smart Auto Break (${breakMinutes}m based on focus duration)`
+                    : isBn
+                      ? `কাস্টম ব্রেক: ${state.settings.customBreakMinutes} মিনিট`
+                      : `Custom Break: ${state.settings.customBreakMinutes}m`}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateSettings({
+                      breakMode: state.settings.breakMode === 'auto' ? 'custom' : 'auto',
+                    })
+                  }
+                  className="px-3 py-1.5 rounded-lg border text-xs font-bold cursor-pointer"
+                  style={{
+                    background:
+                      state.settings.breakMode === 'custom'
+                        ? 'var(--fm-accent-soft)'
+                        : 'var(--fm-surface)',
+                    borderColor: 'var(--fm-line)',
+                    color: 'var(--fm-cyan)',
+                  }}
+                >
+                  {state.settings.breakMode === 'auto'
+                    ? isBn ? 'অটো (Smart)' : 'Auto'
+                    : isBn ? 'কাস্টম' : 'Custom'}
+                </button>
+                {state.settings.breakMode === 'custom' && (
+                  <input
+                    type="number"
+                    min={1}
+                    max={120}
+                    value={state.settings.customBreakMinutes}
+                    onChange={(e) =>
+                      onUpdateSettings({
+                        customBreakMinutes: Math.max(1, Math.min(120, Number(e.target.value) || 5)),
+                      })
+                    }
+                    className="fm-input w-16 px-2 py-1 text-xs font-mono-num text-center"
+                  />
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Subject & Task */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--fm-muted)' }}>
+                {isBn ? 'বিষয় নির্বাচন' : 'Subject'}
+              </label>
+              <select
+                value={subject}
+                onChange={(e) => setSubject(e.target.value)}
+                className="fm-input w-full px-3.5 py-2.5 text-sm"
+              >
+                {allSubjects.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--fm-muted)' }}>
+                {isBn ? 'কাজের বিবরণ (ঐচ্ছিক)' : 'Specific Chapter / Target'}
+              </label>
+              <input
+                type="text"
+                value={task}
+                onChange={(e) => setTask(e.target.value)}
+                placeholder={isBn ? 'যেমন: ভেক্টর অধ্যায় অনুশীলন' : 'e.g., Calculus integration set'}
+                className="fm-input w-full px-3.5 py-2.5 text-sm"
+              />
+            </div>
+          </div>
+
+          <form onSubmit={handleAddSubj} className="flex gap-2">
+            <input
+              type="text"
+              value={newSubject}
+              onChange={(e) => setNewSubject(e.target.value)}
+              placeholder={isBn ? 'নতুন বিষয় যোগ করুন...' : 'Add custom subject...'}
+              className="fm-input flex-1 px-3 py-2 text-xs"
+            />
+            <button
+              type="submit"
+              className="fm-btn-secondary px-3 py-2 text-xs font-bold flex items-center gap-1 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>{isBn ? 'যোগ' : 'Add'}</span>
+            </button>
+          </form>
+
+          {/* Strict Anti-Tab-Switch Lock Toggle */}
+          <div
+            className="p-4 rounded-xl border space-y-2"
+            style={{
+              background: strictMode ? 'rgba(232, 201, 138, 0.07)' : 'var(--fm-input)',
+              borderColor: strictMode ? 'var(--fm-gold)' : 'var(--fm-line)',
+            }}
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <Lock className="w-4 h-4 shrink-0" style={{ color: 'var(--fm-gold)' }} />
+                <div>
+                  <div className="text-sm font-bold">
+                    {isBn
+                      ? 'স্ট্রিক্ট ফোকাস ও অ্যান্টি-ট্যাব-সুইচ লক'
+                      : 'Strict Anti-Tab-Switch & Challenge Exit Lock'}
+                  </div>
+                  <div className="text-xs" style={{ color: 'var(--fm-muted)' }}>
+                    {isBn
+                      ? 'ট্যাব বদলালে বা ফুলস্ক্রিন ছাড়লে সময় ও সংখ্যা গণনা হবে এবং অ্যালার্ম বাজবে; সময়ের আগে বের হতে Math/English/IQ গেট সমাধান করতে হবে।'
+                      : 'Tracks tab-leaves and away seconds, alerts on violation, and requires solving the Exit Gate (3-strike lockout) to leave early.'}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStrictMode((v) => !v)}
+                className="px-3.5 py-1.5 rounded-lg text-xs font-bold border cursor-pointer shrink-0"
+                style={{
+                  background: strictMode ? 'var(--fm-accent)' : 'var(--fm-surface-3)',
+                  color: strictMode ? 'var(--fm-accent-text)' : 'var(--fm-text)',
+                  borderColor: 'var(--fm-line)',
+                }}
+              >
+                {strictMode ? (isBn ? 'সক্রিয় (ON)' : 'STRICT ON') : isBn ? 'সাধারণ' : 'NORMAL'}
+              </button>
+            </div>
+          </div>
+
+          {/* Ambient & Recitation Quick Selector */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--fm-muted)' }}>
+                {isBn ? 'ফোকাস অ্যাম্বিয়েন্ট সাউন্ড' : 'Ambient Soundscape'}
+              </label>
+              <div className="grid grid-cols-4 gap-1.5">
+                {(['off', 'rain', 'brown', 'drone'] as const).map((sound) => (
+                  <button
+                    key={sound}
+                    type="button"
+                    onClick={() => onSetAmbient(sound)}
+                    className="py-2 rounded-lg text-[11px] font-bold border capitalize cursor-pointer"
+                    style={{
+                      background:
+                        state.settings.ambientSound === sound
+                          ? 'var(--fm-accent-soft)'
+                          : 'var(--fm-input)',
+                      borderColor:
+                        state.settings.ambientSound === sound
+                          ? 'var(--fm-accent)'
+                          : 'var(--fm-line)',
+                      color:
+                        state.settings.ambientSound === sound
+                          ? 'var(--fm-accent)'
+                          : 'var(--fm-muted)',
+                    }}
+                  >
+                    {sound}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--fm-muted)' }}>
+                <span className="flex items-center gap-1.5">
+                  <Volume2 className="w-3.5 h-3.5" style={{ color: 'var(--fm-gold)' }} />
+                  {isBn ? 'মিশারি আল-আফাসি সূরা (সেশনে)' : 'Mishary Alafasy Surah (In-Session)'}
+                </span>
+              </label>
+              <select
+                value={state.settings.selectedSurahNumber}
+                onChange={(e) => onSelectSurah(Number(e.target.value))}
+                className="fm-input w-full px-3 py-2 text-xs"
+              >
+                {ALAFASY_SURAHS.map((s) => (
+                  <option key={s.surahNum} value={s.surahNum}>
+                    {s.surahNum}. {s.nameEn} ({s.nameBn})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() =>
+              onStartSession({
+                subject,
+                task,
+                focusMinutes: parsedMinutes,
+                mode: focusMode,
+                strictScheduleMode: strictMode,
+              })
+            }
+            className="fm-btn-primary w-full py-3.5 px-5 text-sm flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <Play className="w-4 h-4" />
+            <span>
+              {strictMode
+                ? isBn
+                  ? `স্ট্রিক্ট লক ফোকাস শুরু (${parsedMinutes} মিনিট)`
+                  : `Launch Strict Lock Focus (${parsedMinutes}m)`
+                : isBn
+                  ? `ফোকাস সেশন শুরু (${parsedMinutes} মিনিট)`
+                  : `Start Focus Session (${parsedMinutes}m)`}
+            </span>
+          </button>
+        </section>
+
+        {/* Strict Schedule Builder & Guards */}
+        <section className="xl:col-span-5 fm-card p-6 space-y-5">
+          <div>
+            <h2 className="font-display text-lg font-extrabold flex items-center gap-2">
+              <CalendarClock className="w-4 h-4" style={{ color: 'var(--fm-accent)' }} />
+              <span>{isBn ? 'দৈনিক স্ট্রিক্ট টাইম-ব্লক' : 'Daily Strict Time-Blocks'}</span>
+            </h2>
+            <p className="text-xs mt-1" style={{ color: 'var(--fm-muted)' }}>
+              {isBn
+                ? 'ফজর-পরবর্তী স্টাডি ব্লক অটো-সিঙ্ক থাকে।'
+                : 'Includes automatic Post-Fajr study block synced to local Fajr time.'}
+            </p>
+          </div>
+
+          <form onSubmit={handleCreateSchedule} className="space-y-3 p-4 rounded-xl border" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
+            <input
+              type="text"
+              value={schedTitle}
+              onChange={(e) => setSchedTitle(e.target.value)}
+              placeholder={isBn ? 'শিডিউলের নাম (যেমন: ফজরের পর বায়োলজি)' : 'Block title (e.g., Fajr Biology Lock)'}
+              className="fm-input w-full px-3 py-2 text-xs"
+            />
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label className="block text-[10px] mb-1" style={{ color: 'var(--fm-muted)' }}>
+                  {isBn ? 'শুরু' : 'Start'}
+                </label>
+                <input
+                  type="time"
+                  value={schedStart}
+                  onChange={(e) => setSchedStart(e.target.value)}
+                  className="fm-input w-full px-2 py-1.5 text-xs font-mono-num"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] mb-1" style={{ color: 'var(--fm-muted)' }}>
+                  {isBn ? 'শেষ' : 'End'}
+                </label>
+                <input
+                  type="time"
+                  value={schedEnd}
+                  onChange={(e) => setSchedEnd(e.target.value)}
+                  className="fm-input w-full px-2 py-1.5 text-xs font-mono-num"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] mb-1" style={{ color: 'var(--fm-muted)' }}>
+                  {isBn ? 'মিনিট' : 'Duration'}
+                </label>
+                <input
+                  type="number"
+                  min={5}
+                  max={720}
+                  value={schedDurationInput}
+                  onChange={(e) => setSchedDurationInput(e.target.value)}
+                  onBlur={() => setSchedDurationInput(String(parsedSchedDuration))}
+                  className="fm-input w-full px-2 py-1.5 text-xs font-mono-num"
+                />
+              </div>
+            </div>
+            <div className="flex gap-2">
+              <select
+                value={schedSubject}
+                onChange={(e) => setSchedSubject(e.target.value)}
+                className="fm-input flex-1 px-2.5 py-2 text-xs"
+              >
+                {allSubjects.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+              <button type="submit" className="fm-btn-primary px-3.5 py-2 text-xs cursor-pointer">
+                {isBn ? 'শিডিউল যোগ' : 'Save Slot'}
+              </button>
+            </div>
+          </form>
+
+          <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
+            {state.schedules.map((slot) => (
+              <div
+                key={slot.id}
+                className="p-3.5 rounded-xl border flex items-center justify-between gap-3"
+                style={{
+                  background: 'var(--fm-input)',
+                  borderColor: slot.isAutoFajr ? 'var(--fm-green)' : 'var(--fm-line)',
+                }}
+              >
+                <div className="min-w-0">
+                  <div className="text-xs font-bold truncate flex items-center gap-1.5">
+                    {slot.isAutoFajr && <MoonStar className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--fm-green)' }} />}
+                    <span className="truncate">{slot.title}</span>
+                  </div>
+                  <div className="text-[11px] font-mono-num mt-0.5" style={{ color: 'var(--fm-muted)' }}>
+                    {slot.startTime}–{slot.endTime} · {slot.subject} · {slot.durationMinutes}m
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onStartSession({
+                        subject: slot.subject,
+                        task: slot.title,
+                        focusMinutes: slot.durationMinutes,
+                        mode: focusMode,
+                        strictScheduleMode: true,
+                      })
+                    }
+                    className="fm-btn-secondary px-2.5 py-1.5 text-[11px] font-bold cursor-pointer"
+                    style={{ color: 'var(--fm-cyan)' }}
+                  >
+                    {isBn ? 'চালু' : 'Launch'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onToggleSchedule(slot.id)}
+                    className="px-2 py-1.5 rounded-lg border text-[10px] font-bold cursor-pointer"
+                    style={{
+                      borderColor: 'var(--fm-line)',
+                      color: slot.enabled ? 'var(--fm-green)' : 'var(--fm-muted)',
+                    }}
+                  >
+                    {slot.enabled ? 'ON' : 'OFF'}
+                  </button>
+                  {!slot.isAutoFajr && (
+                    <button
+                      type="button"
+                      onClick={() => onDeleteSchedule(slot.id)}
+                      className="p-1.5 rounded-lg hover:opacity-80 cursor-pointer"
+                      style={{ color: 'var(--fm-red)' }}
+                      aria-label="Delete schedule"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div
+            className="p-3 rounded-xl border text-[11px] flex items-start gap-2"
+            style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}
+          >
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" style={{ color: 'var(--fm-gold)' }} />
+            <span>
+              {isBn
+                ? 'এক্সিট গেটে ৩ বার ভুল উত্তর দিলে এক্সিট কিছুক্ষণ লক থাকবে এবং পেজ রিলোড করলেও প্রশ্ন পরিবর্তন হবে না।'
+                : '3 consecutive wrong Exit Gate answers lock early exit temporarily, and reloading the page restores the exact same question.'}
+            </span>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+};
