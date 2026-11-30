@@ -115,6 +115,29 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
       .join('\n');
   };
 
+  const formatApiError = (rawError: unknown, status?: number): string => {
+    const raw = typeof rawError === 'string' ? rawError : '';
+    if (
+      status === 503 ||
+      raw.includes('503') ||
+      raw.includes('UNAVAILABLE') ||
+      raw.toLowerCase().includes('high demand')
+    ) {
+      return isBn
+        ? 'Gemini সার্ভারে এই মুহূর্তে সাময়িকভাবে চাপ বেশি (503 High Demand) — কয়েক সেকেন্ড পর আবার "AI উত্তর পান" চাপুন।'
+        : 'Gemini servers are temporarily busy (high demand). Please wait a few seconds and try again.';
+    }
+    if (status === 429 || raw.includes('429') || raw.includes('RESOURCE_EXHAUSTED')) {
+      return isBn
+        ? 'ফ্রি API লিমিট সাময়িকভাবে পূর্ণ হয়েছে — ৩০-৬০ সেকেন্ড অপেক্ষা করে আবার চেষ্টা করুন।'
+        : 'Free Gemini quota rate limit reached temporarily. Please wait 30–60 seconds and try again.';
+    }
+    return (
+      raw ||
+      (isBn ? 'AI সার্ভার থেকে উত্তর পাওয়া যায়নি।' : 'AI server could not process this request.')
+    );
+  };
+
   const staticHostWarning = isBn
     ? 'Netlify-এ স্থায়ীভাবে AI চালু রাখতে শুধু dist ফোল্ডার আপলোড না করে পুরো প্রজেক্ট (netlify.toml + netlify/functions সহ) GitHub/CLI দিয়ে ডিপ্লয় করুন এবং Netlify Dashboard > Environment variables-এ GEMINI_API_KEY যোগ করুন। অথবা সরাসরি AI Studio লাইভ সার্ভার লিংক থেকে ওপেন করুন।'
     : 'To run Gemini AI permanently on Netlify, deploy the full repo (with netlify.toml + netlify/functions) instead of static dist-only upload, add GEMINI_API_KEY in Netlify Environment variables, and redeploy—or open ZIHNORA via the live AI Studio server URL.';
@@ -149,10 +172,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
       }
       const data = await res.json();
       if (!res.ok) {
-        setErrorMsg(
-          data?.error ||
-            (isBn ? 'AI টিউটর সার্ভার থেকে উত্তর পাওয়া যায়নি।' : 'AI Tutor server could not reply.')
-        );
+        setErrorMsg(formatApiError(data?.error, res.status));
         return;
       }
 
@@ -205,12 +225,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
       }
       const data = await res.json();
       if (!res.ok) {
-        setErrorMsg(
-          data?.error ||
-            (isBn
-              ? 'AI সার্ভার থেকে উত্তর পাওয়া যায়নি।'
-              : 'AI server could not process this request.')
-        );
+        setErrorMsg(formatApiError(data?.error, res.status));
         return;
       }
 

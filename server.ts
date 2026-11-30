@@ -36,6 +36,66 @@ function getGeminiClient(): GoogleGenAI | null {
   });
 }
 
+function extractReadableError(err: unknown): { status: number; message: string } {
+  const raw = err instanceof Error ? err.message : 'Gemini request failed.';
+  let cleanMessage = raw;
+
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed?.error?.message) {
+      cleanMessage = String(parsed.error.message);
+    }
+  } catch {
+    const jsonStart = raw.indexOf('{');
+    if (jsonStart !== -1) {
+      try {
+        const parsed = JSON.parse(raw.slice(jsonStart));
+        if (parsed?.error?.message) {
+          cleanMessage = String(parsed.error.message);
+        }
+      } catch {
+        // Keep raw message
+      }
+    }
+  }
+
+  let status = 502;
+  if (raw.includes('403') || raw.includes('PERMISSION_DENIED')) status = 403;
+  else if (raw.includes('429') || raw.includes('RESOURCE_EXHAUSTED')) status = 429;
+  else if (raw.includes('503') || raw.includes('UNAVAILABLE')) status = 503;
+  else if (raw.includes('400') || raw.includes('API_KEY_INVALID')) status = 400;
+
+  return { status, message: cleanMessage };
+}
+
+function isTransientDemandError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return (
+    msg.includes('503') ||
+    msg.includes('UNAVAILABLE') ||
+    msg.includes('high demand') ||
+    msg.includes('overloaded') ||
+    msg.includes('500')
+  );
+}
+
+async function runWithModelRetry<T>(
+  runner: (model: string, useThinkingLow: boolean) => Promise<T>
+): Promise<T> {
+  try {
+    return await runner('gemini-4-hydrogen', true);
+  } catch (err) {
+    if (!isTransientDemandError(err)) throw err;
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    try {
+      return await runner('gemini-4-hydrogen', true);
+    } catch (retryErr) {
+      if (!isTransientDemandError(retryErr)) throw retryErr;
+      return await runner('gemini-3.1-flash-lite', false);
+    }
+  }
+}
+
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '512kb' }));
@@ -94,37 +154,39 @@ async function startServer() {
 
     try {
       if (mode === 'mcq') {
-        const response = await ai.models.generateContent({
-          model: 'gemini-4-hydrogen',
-          contents: `Subject: ${subject}\nTopic or Syllabus Focus: ${userPrompt}\nGenerate 5 high-yield HSC / Medical Admission standard multiple-choice questions with 4 options each and concise step-by-step explanations.`,
-          config: {
-            systemInstruction: `You are an expert HSC & Medical Admission tutor. ${langDirective} Output strictly valid JSON matching the schema.`,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-            responseMimeType: 'application/json',
-            responseSchema: {
-              type: Type.OBJECT,
-              properties: {
-                questions: {
-                  type: Type.ARRAY,
-                  items: {
-                    type: Type.OBJECT,
-                    properties: {
-                      question: { type: Type.STRING },
-                      options: {
-                        type: Type.ARRAY,
-                        items: { type: Type.STRING },
+        const response = await runWithModelRetry((model, useThinkingLow) =>
+          ai.models.generateContent({
+            model,
+            contents: `Subject: ${subject}\nTopic or Syllabus Focus: ${userPrompt}\nGenerate 5 high-yield HSC / Medical Admission standard multiple-choice questions with 4 options each and concise step-by-step explanations.`,
+            config: {
+              systemInstruction: `You are an expert HSC & Medical Admission tutor. ${langDirective} Output strictly valid JSON matching the schema.`,
+              ...(useThinkingLow ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  questions: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        question: { type: Type.STRING },
+                        options: {
+                          type: Type.ARRAY,
+                          items: { type: Type.STRING },
+                        },
+                        correctIndex: { type: Type.INTEGER },
+                        explanation: { type: Type.STRING },
                       },
-                      correctIndex: { type: Type.INTEGER },
-                      explanation: { type: Type.STRING },
+                      required: ['question', 'options', 'correctIndex', 'explanation'],
                     },
-                    required: ['question', 'options', 'correctIndex', 'explanation'],
                   },
                 },
+                required: ['questions'],
               },
-              required: ['questions'],
             },
-          },
-        });
+          })
+        );
 
         const parsed = JSON.parse((response.text ?? '{"questions":[]}').trim());
         res.json({ mode: 'mcq', questions: Array.isArray(parsed.questions) ? parsed.questions : [] });
@@ -142,30 +204,24 @@ async function startServer() {
         contents = `Student Academic Telemetry:\n${contextSummary || 'No logged sessions yet.'}\n\nStudent Question/Goal: ${userPrompt || 'Build my prioritized weekly recovery and revision plan.'}`;
       }
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents,
-        config: {
-          systemInstruction,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        },
-      });
+      const response = await runWithModelRetry((model, useThinkingLow) =>
+        ai.models.generateContent({
+          model,
+          contents,
+          config: {
+            systemInstruction,
+            ...(useThinkingLow ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
+          },
+        })
+      );
 
       res.json({
         mode,
         text: response.text ?? '',
       });
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Gemini request failed.';
-      const statusCode =
-        message.includes('403') || message.includes('PERMISSION_DENIED')
-          ? 403
-          : message.includes('429') || message.includes('RESOURCE_EXHAUSTED')
-            ? 429
-            : message.includes('400') || message.includes('API_KEY_INVALID')
-              ? 400
-              : 502;
-      res.status(statusCode).json({ error: message });
+      const { status, message } = extractReadableError(err);
+      res.status(status).json({ error: message });
     }
   });
 
@@ -217,27 +273,21 @@ async function startServer() {
       }));
 
     try {
-      const chat = ai.chats.create({
-        model: 'gemini-4-hydrogen',
-        history: formattedHistory,
-        config: {
-          systemInstruction,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        },
+      const response = await runWithModelRetry(async (model, useThinkingLow) => {
+        const chat = ai.chats.create({
+          model,
+          history: formattedHistory,
+          config: {
+            systemInstruction,
+            ...(useThinkingLow ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
+          },
+        });
+        return chat.sendMessage({ message });
       });
-      const response = await chat.sendMessage({ message });
       res.json({ reply: response.text ?? '' });
     } catch (err: unknown) {
-      const errMessage = err instanceof Error ? err.message : 'Gemini chat request failed.';
-      const statusCode =
-        errMessage.includes('403') || errMessage.includes('PERMISSION_DENIED')
-          ? 403
-          : errMessage.includes('429') || errMessage.includes('RESOURCE_EXHAUSTED')
-            ? 429
-            : errMessage.includes('400') || errMessage.includes('API_KEY_INVALID')
-              ? 400
-              : 502;
-      res.status(statusCode).json({ error: errMessage });
+      const { status, message: errMessage } = extractReadableError(err);
+      res.status(status).json({ error: errMessage });
     }
   });
 
