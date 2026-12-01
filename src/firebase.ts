@@ -382,3 +382,49 @@ export function subscribeCreatorPacks(
     }
   );
 }
+
+export interface AppVersionManifest {
+  version: string;
+  notesBn: string;
+  notesEn: string;
+  updatedAt: number;
+}
+
+export async function publishAppManifestToFirestore(
+  manifest: { version: string; notesBn: string; notesEn: string },
+  user: User
+): Promise<void> {
+  if (!isVerifiedCreatorUser(user)) return;
+  const manifestRef = doc(db, 'system', 'appManifest');
+  try {
+    await setDoc(manifestRef, {
+      version: manifest.version.trim().slice(0, 32),
+      notesBn: manifest.notesBn.trim().slice(0, 1000),
+      notesEn: manifest.notesEn.trim().slice(0, 1000),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'system/appManifest');
+  }
+}
+
+export function subscribeAppManifest(
+  onManifest: (manifest: AppVersionManifest) => void
+): () => void {
+  const manifestRef = doc(db, 'system', 'appManifest');
+  return onSnapshot(
+    manifestRef,
+    (docSnap) => {
+      if (docSnap.exists()) {
+        const d = docSnap.data();
+        onManifest({
+          version: String(d.version || '5.0.2'),
+          notesBn: String(d.notesBn || ''),
+          notesEn: String(d.notesEn || ''),
+          updatedAt: tsToMillis(d.updatedAt),
+        });
+      }
+    },
+    () => {}
+  );
+}

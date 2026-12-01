@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { RefreshCw, Sparkles, X } from 'lucide-react';
 import type { Language } from '../types';
 import { ZIHNORA_VERSION } from '../data/version';
+import { subscribeAppManifest } from '../firebase';
 
 interface AppUpdatePopupProps {
   language: Language;
@@ -56,6 +57,17 @@ export const AppUpdatePopup: React.FC<AppUpdatePopupProps> = ({ language }) => {
     window.addEventListener('zihnora:sw-update', swHandler);
     void checkVersionJson();
 
+    const unsubManifest = subscribeAppManifest((manifest) => {
+      const incoming = typeof manifest.version === 'string' ? manifest.version.trim() : '';
+      const installed = localStorage.getItem('zihnora_installed_version') || ZIHNORA_VERSION;
+      if (incoming && incoming !== installed) {
+        setRemoteVersion(incoming);
+        setReleaseNotes(isBn ? manifest.notesBn || null : manifest.notesEn || null);
+        setUpdateAvailable(true);
+        setDismissed(false);
+      }
+    });
+
     const intervalId = window.setInterval(() => {
       void checkVersionJson();
     }, 60 * 1000);
@@ -69,10 +81,11 @@ export const AppUpdatePopup: React.FC<AppUpdatePopupProps> = ({ language }) => {
 
     return () => {
       window.removeEventListener('zihnora:sw-update', swHandler);
+      unsubManifest();
       window.clearInterval(intervalId);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [checkVersionJson]);
+  }, [checkVersionJson, isBn]);
 
   const handleApplyUpdate = async () => {
     setUpdatingNow(true);
