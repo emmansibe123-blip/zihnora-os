@@ -145,3 +145,74 @@ export async function fetchLiveWeather(
     return getCachedWeather(cityName);
   }
 }
+
+export async function reverseGeocodeCity(latitude: number, longitude: number): Promise<string | null> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return null;
+  try {
+    const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(
+      latitude
+    )}&lon=${encodeURIComponent(longitude)}&zoom=10`;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 5000);
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: { Accept: 'application/json' },
+    });
+    window.clearTimeout(timer);
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      address?: {
+        city?: string;
+        town?: string;
+        village?: string;
+        state_district?: string;
+        county?: string;
+        state?: string;
+        country_code?: string;
+      };
+    };
+    const addr = data.address;
+    if (!addr) return null;
+    const place =
+      addr.city || addr.town || addr.state_district || addr.county || addr.village || addr.state;
+    const cc = addr.country_code ? addr.country_code.toUpperCase() : '';
+    if (!place) return null;
+    return cc ? `${place}, ${cc}` : place;
+  } catch {
+    return null;
+  }
+}
+
+export async function detectLocationByIP(): Promise<{
+  cityName: string;
+  latitude: number;
+  longitude: number;
+} | null> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return null;
+  try {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 4000);
+    const res = await fetch('https://get.geojs.io/v1/ip/geo.json', {
+      signal: controller.signal,
+    });
+    window.clearTimeout(timer);
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      city?: string;
+      region?: string;
+      country_code?: string;
+      latitude?: string | number;
+      longitude?: string | number;
+    };
+    const lat = Number(data.latitude);
+    const lon = Number(data.longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+    const city = (data.city || data.region || '').trim();
+    const cc = (data.country_code || '').trim().toUpperCase();
+    const cityName = city ? (cc ? `${city}, ${cc}` : city) : `Local (${lat.toFixed(2)}, ${lon.toFixed(2)})`;
+    return { cityName, latitude: lat, longitude: lon };
+  } catch {
+    return null;
+  }
+}
+

@@ -20,6 +20,8 @@ import {
   Droplets,
   Flame,
   HeartPulse,
+  Layers,
+  MapPin,
   MoonStar,
   Pause,
   Play,
@@ -34,7 +36,7 @@ import {
   Volume2,
   Wind,
 } from 'lucide-react';
-import type { DashboardWidgetPrefs, FocusmateState, NavSection } from '../types';
+import type { DashboardWidgetPrefs, FocusmateState, NavSection, SalahSettings } from '../types';
 import {
   calculateStreak,
   createEmptyDay,
@@ -55,14 +57,20 @@ import {
 } from '../data/iqChallenges';
 import { resolveSalahSkyPhase } from '../data/themes';
 import { computeSmartProductivityScore } from '../data/academicData';
-import { getNextSalah } from '../utils/salah';
+import { CITY_PRESETS, getNextSalah } from '../utils/salah';
 import {
   ADHAN_STREAM_URL,
   playChime,
   quranSequencePlayer,
   recitationPlayer,
 } from '../utils/audio';
-import { fetchLiveWeather, getCachedWeather, type LiveWeatherData } from '../utils/weather';
+import {
+  detectLocationByIP,
+  fetchLiveWeather,
+  getCachedWeather,
+  reverseGeocodeCity,
+  type LiveWeatherData,
+} from '../utils/weather';
 import { StudyHeatmap } from './StudyHeatmap';
 
 interface DashboardProps {
@@ -74,6 +82,8 @@ interface DashboardProps {
   onExportBackup: () => void;
   onToggleWidget?: (key: keyof DashboardWidgetPrefs) => void;
   onToggleBookmarkReflection?: (reflectionId: string) => void;
+  onUpdateSalahSettings?: (patch: Partial<SalahSettings>) => void;
+  onOpenCreatorStudio?: () => void;
 }
 
 const NextSalahCard: React.FC<{
@@ -151,6 +161,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onExportBackup,
   onToggleWidget,
   onToggleBookmarkReflection,
+  onUpdateSalahSettings,
+  onOpenCreatorStudio,
 }) => {
   const isBn = state.settings.language === 'bn';
   const isAdmin = state.settings.userRole === 'admin';
@@ -195,6 +207,36 @@ export const Dashboard: React.FC<DashboardProps> = ({
     return () => window.clearInterval(id);
   }, []);
 
+  // Auto-detect city via IP once when user is still on default Dhaka so Weather reflects real region
+  useEffect(() => {
+    if (!onUpdateSalahSettings) return;
+    if (state.salahSettings.cityId !== 'dhaka') return;
+    try {
+      if (localStorage.getItem('zihnora_loc_autodetected_v1')) return;
+    } catch {
+      // ignore
+    }
+    let active = true;
+    detectLocationByIP().then((loc) => {
+      if (!active || !loc) return;
+      try {
+        localStorage.setItem('zihnora_loc_autodetected_v1', '1');
+      } catch {
+        // ignore
+      }
+      onUpdateSalahSettings({
+        cityId: 'auto-ip',
+        cityName: loc.cityName,
+        latitude: loc.latitude,
+        longitude: loc.longitude,
+        timezoneOffset: -new Date().getTimezoneOffset() / 60,
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, [onUpdateSalahSettings, state.salahSettings.cityId]);
+
   useEffect(() => {
     let active = true;
     setWeatherLoading(true);
@@ -223,6 +265,51 @@ export const Dashboard: React.FC<DashboardProps> = ({
     );
     if (w) setWeather(w);
     setWeatherLoading(false);
+  };
+
+  const handleDetectGPSWeather = () => {
+    if (!onUpdateSalahSettings) return;
+    if (typeof navigator === 'undefined' || !navigator.geolocation) return;
+    setWeatherLoading(true);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const lat = pos.coords.latitude;
+        const lon = pos.coords.longitude;
+        const tzOffset = -new Date().getTimezoneOffset() / 60;
+        const resolvedName =
+          (await reverseGeocodeCity(lat, lon)) ||
+          `GPS (${lat.toFixed(2)}, ${lon.toFixed(2)})`;
+        try {
+          localStorage.setItem('zihnora_loc_autodetected_v1', '1');
+        } catch {
+          // ignore
+        }
+        onUpdateSalahSettings({
+          cityId: 'gps',
+          cityName: resolvedName,
+          latitude: lat,
+          longitude: lon,
+          timezoneOffset: tzOffset,
+        });
+        const w = await fetchLiveWeather(lat, lon, resolvedName, true);
+        if (w) setWeather(w);
+        setWeatherLoading(false);
+      },
+      async () => {
+        const ipLoc = await detectLocationByIP();
+        if (ipLoc) {
+          onUpdateSalahSettings({
+            cityId: 'auto-ip',
+            cityName: ipLoc.cityName,
+            latitude: ipLoc.latitude,
+            longitude: ipLoc.longitude,
+            timezoneOffset: -new Date().getTimezoneOffset() / 60,
+          });
+        }
+        setWeatherLoading(false);
+      },
+      { timeout: 7000 }
+    );
   };
 
   useEffect(() => {
@@ -601,8 +688,46 @@ export const Dashboard: React.FC<DashboardProps> = ({
                         : isBn ? 'আবহাওয়া লোড হচ্ছে...' : 'Loading weather...'}
                     </span>
                   </div>
-                  <div className="text-[11px] flex items-center gap-2 font-mono-num" style={{ color: 'var(--fm-muted)' }}>
-                    <span className="truncate">{state.salahSettings.cityName}</span>
+                  <div className="text-[11px] flex flex-wrap items-center gap-1.5 font-mono-num" style={{ color: 'var(--fm-muted)' }}>
+                    {onUpdateSalahSettings ? (
+                      <select
+                        value={
+                          CITY_PRESETS.some((c) => c.id === state.salahSettings.cityId)
+                            ? state.salahSettings.cityId
+                            : '__custom'
+                        }
+                        onChange={(e) => {
+                          const preset = CITY_PRESETS.find((c) => c.id === e.target.value);
+                          if (!preset) return;
+                          try {
+                            localStorage.setItem('zihnora_loc_autodetected_v1', '1');
+                          } catch {
+                            // ignore
+                          }
+                          onUpdateSalahSettings({
+                            cityId: preset.id,
+                            cityName: isBn ? preset.nameBn : preset.name,
+                            latitude: preset.latitude,
+                            longitude: preset.longitude,
+                            timezoneOffset: preset.timezoneOffset,
+                          });
+                        }}
+                        aria-label={isBn ? 'শহর নির্বাচন করুন' : 'Select weather city'}
+                        className="bg-transparent border-b border-dashed text-[11px] font-semibold outline-none cursor-pointer max-w-[140px] truncate"
+                        style={{ color: 'var(--fm-text)', borderColor: 'var(--fm-line)' }}
+                      >
+                        {!CITY_PRESETS.some((c) => c.id === state.salahSettings.cityId) && (
+                          <option value="__custom">{state.salahSettings.cityName}</option>
+                        )}
+                        {CITY_PRESETS.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {isBn ? c.nameBn : c.name}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <span className="truncate">{state.salahSettings.cityName}</span>
+                    )}
                     {weather && (
                       <>
                         <span>• {weather.humidity}%</span>
@@ -614,15 +739,28 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   </div>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={handleRefreshWeather}
-                className="p-1.5 rounded-lg hover:opacity-80 cursor-pointer shrink-0"
-                style={{ color: 'var(--fm-muted)' }}
-                title={isBn ? 'আবহাওয়া রিফ্রেশ' : 'Refresh Weather'}
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${weatherLoading ? 'animate-spin' : ''}`} />
-              </button>
+              <div className="flex items-center gap-1 shrink-0">
+                {onUpdateSalahSettings && (
+                  <button
+                    type="button"
+                    onClick={handleDetectGPSWeather}
+                    className="p-1.5 rounded-lg hover:opacity-80 cursor-pointer"
+                    style={{ color: 'var(--fm-cyan)' }}
+                    title={isBn ? 'আমার বর্তমান লোকেশন (GPS) ধরুন' : 'Detect my live GPS location'}
+                  >
+                    <MapPin className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleRefreshWeather}
+                  className="p-1.5 rounded-lg hover:opacity-80 cursor-pointer"
+                  style={{ color: 'var(--fm-muted)' }}
+                  title={isBn ? 'আবহাওয়া রিফ্রেশ' : 'Refresh Weather'}
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${weatherLoading ? 'animate-spin' : ''}`} />
+                </button>
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -654,6 +792,17 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 <User className="w-4 h-4" style={{ color: 'var(--fm-cyan)' }} />
                 <span>{isBn ? 'প্রোফাইল' : 'Profile'}</span>
               </button>
+              {isAdmin && onOpenCreatorStudio && (
+                <button
+                  type="button"
+                  onClick={onOpenCreatorStudio}
+                  className="fm-btn-secondary px-3 py-2.5 text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  style={{ color: 'var(--fm-gold)', borderColor: 'rgba(232, 201, 138, 0.35)' }}
+                >
+                  <Layers className="w-4 h-4" />
+                  <span>{isBn ? 'ফাইল আপলোড (Creator)' : 'Creator Studio'}</span>
+                </button>
+              )}
               {onToggleWidget && (
                 <button
                   type="button"

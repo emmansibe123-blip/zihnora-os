@@ -781,7 +781,7 @@ export default function App() {
       settings: {
         ...prev.settings,
         ownerName: account.fullName,
-        userRole: account.role === 'admin' ? 'admin' : prev.settings.userRole,
+        userRole: account.role === 'admin' ? 'admin' : 'user',
       },
       studentProfile: {
         ...prev.studentProfile,
@@ -1300,6 +1300,13 @@ export default function App() {
                   };
                 })
               }
+              onUpdateSalahSettings={(patch) =>
+                setState((prev) => ({
+                  ...prev,
+                  salahSettings: { ...prev.salahSettings, ...patch },
+                }))
+              }
+              onOpenCreatorStudio={() => setCreatorStudioOpen(true)}
             />
           )}
 

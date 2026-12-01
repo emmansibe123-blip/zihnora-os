@@ -35,6 +35,7 @@ import {
   getNextSalah,
 } from '../utils/salah';
 import { createEmptySalahLog, formatSecondsClock, getDateKey, getRecentDateKeys } from '../utils/storage';
+import { reverseGeocodeCity } from '../utils/weather';
 import {
   ADHAN_STREAM_URL,
   playChime,
@@ -305,16 +306,24 @@ export const SalahHub: React.FC<SalahHubProps> = ({
     }
     setGpsStatus(isBn ? 'লোকেশন খোঁজা হচ্ছে...' : 'Detecting coordinates...');
     navigator.geolocation.getCurrentPosition(
-      (pos) => {
+      async (pos) => {
         const tzOffset = -new Date().getTimezoneOffset() / 60;
+        const resolvedName =
+          (await reverseGeocodeCity(pos.coords.latitude, pos.coords.longitude)) ||
+          `GPS (${pos.coords.latitude.toFixed(2)}, ${pos.coords.longitude.toFixed(2)})`;
+        try {
+          localStorage.setItem('zihnora_loc_autodetected_v1', '1');
+        } catch {
+          // ignore
+        }
         onUpdateSalahSettings({
           cityId: 'gps',
-          cityName: `GPS (${pos.coords.latitude.toFixed(2)}, ${pos.coords.longitude.toFixed(2)})`,
+          cityName: resolvedName,
           latitude: pos.coords.latitude,
           longitude: pos.coords.longitude,
           timezoneOffset: tzOffset,
         });
-        setGpsStatus(isBn ? 'সঠিক অবস্থান সেট হয়েছে।' : 'Live GPS coordinates applied.');
+        setGpsStatus(isBn ? `অবস্থান সেট হয়েছে: ${resolvedName}` : `Live GPS applied: ${resolvedName}`);
       },
       () => {
         setGpsStatus(isBn ? 'লোকেশন অনুমতি মেলেনি; শহর নির্বাচন করুন।' : 'Permission denied; select a city preset.');

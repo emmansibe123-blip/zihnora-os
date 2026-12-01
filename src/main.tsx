@@ -25,6 +25,15 @@ const updateSW = registerSW({
   },
 });
 
+if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && !import.meta.env?.DEV) {
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (hadController) {
+      window.dispatchEvent(new CustomEvent('zihnora:sw-update', { detail: {} }));
+    }
+  });
+}
+
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>
     <App />

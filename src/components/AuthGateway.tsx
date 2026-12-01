@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   ArrowRight,
@@ -75,6 +75,50 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
   const [avatarDataUrl, setAvatarDataUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  // Hidden Developer/Creator mode unlock (5x logo tap, Ctrl+Shift+D, or ?dev=1 / #creator)
+  const [devUnlocked, setDevUnlocked] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const params = new URLSearchParams(window.location.search);
+    return (
+      params.get('dev') === '1' ||
+      params.get('creator') === '1' ||
+      window.location.hash.toLowerCase() === '#creator'
+    );
+  });
+  const logoTapsRef = useRef<{ count: number; lastTap: number }>({ count: 0, lastTap: 0 });
+
+  useEffect(() => {
+    if (devUnlocked) {
+      setMode('creator');
+    }
+  }, [devUnlocked]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'd') {
+        e.preventDefault();
+        setDevUnlocked(true);
+        setMode('creator');
+        setError(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const handleSecretLogoTap = () => {
+    const now = Date.now();
+    const prev = logoTapsRef.current;
+    const nextCount = now - prev.lastTap < 1600 ? prev.count + 1 : 1;
+    logoTapsRef.current = { count: nextCount, lastTap: now };
+    if (nextCount >= 5) {
+      logoTapsRef.current = { count: 0, lastTap: 0 };
+      setDevUnlocked(true);
+      setMode('creator');
+      setError(null);
+    }
+  };
 
   // Social quick sign-in modal state (Google / Apple)
   const [socialProvider, setSocialProvider] = useState<'google' | 'apple' | null>(null);
@@ -326,7 +370,10 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
           }}
         >
           <div>
-            <div className="flex items-center gap-3">
+            <div
+              className="flex items-center gap-3 select-none"
+              onClick={handleSecretLogoTap}
+            >
               <ZihnoraLogo size={46} />
               <div>
                 <div className="font-display font-extrabold text-2xl tracking-tight">
@@ -396,15 +443,17 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
             <div className="h-px flex-1" style={{ background: 'var(--fm-line)' }} />
           </div>
 
-          {/* Mode Tabs: Log In | Sign Up | Creator */}
+          {/* Mode Tabs: Sign In | Create Account (Creator tab hidden unless developer unlocked) */}
           <div
-            className="grid grid-cols-3 p-1 rounded-xl border my-4 gap-1"
+            className={`grid p-1 rounded-xl border my-4 gap-1 ${devUnlocked ? 'grid-cols-3' : 'grid-cols-2'}`}
             style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}
           >
             {[
               { id: 'login' as const, label: isBn ? 'সাইন ইন' : 'Sign In', icon: <Lock className="w-3.5 h-3.5" /> },
               { id: 'signup' as const, label: isBn ? 'সাইন আপ' : 'Create Account', icon: <UserPlus className="w-3.5 h-3.5" /> },
-              { id: 'creator' as const, label: isBn ? 'ক্রিয়েটর' : 'Creator', icon: <ShieldCheck className="w-3.5 h-3.5" /> },
+              ...(devUnlocked
+                ? [{ id: 'creator' as const, label: isBn ? 'ক্রিয়েটর' : 'Creator', icon: <ShieldCheck className="w-3.5 h-3.5" /> }]
+                : []),
             ].map((tab) => {
               const active = mode === tab.id;
               return (
