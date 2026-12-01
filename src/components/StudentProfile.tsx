@@ -3,7 +3,6 @@ import {
   BookOpen,
   Camera,
   Check,
-  Download,
   ExternalLink,
   GraduationCap,
   Printer,
@@ -12,8 +11,8 @@ import {
   User,
   Users,
 } from 'lucide-react';
-import type { FocusmateState, StudentProfile } from '../types';
-import { calculateStreak, compressAvatarImage, downloadTextFile } from '../utils/storage';
+import type { AcademicLevel, FocusmateState, StudentProfile } from '../types';
+import { calculateStreak, compressAvatarImage } from '../utils/storage';
 import { ZihnoraLogo } from './ZihnoraLogo';
 
 interface StudentProfileProps {
@@ -90,90 +89,6 @@ export const StudentProfileView: React.FC<StudentProfileProps> = ({
     window.setTimeout(() => window.print(), 60);
   };
 
-  const handleDownloadProfileHtml = () => {
-    onUpdateProfile(draft);
-    const esc = (v: string) =>
-      (v || '—')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;');
-    const safeName = esc(draft.fullName || 'Student Scholar');
-    const brandName = esc(state.settings.customAppName?.trim() || 'ZIHNORA');
-    const html = `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>${brandName} Student Profile — ${safeName}</title>
-<style>
-  body { font-family: "Inter", "Hind Siliguri", system-ui, sans-serif; background: #f8fafc; color: #0f172a; margin: 0; padding: 32px 16px; }
-  .sheet { max-width: 820px; margin: 0 auto; background: #ffffff; border: 1.5px solid #cbd5e1; border-radius: 16px; padding: 28px 32px; }
-  .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #0f172a; padding-bottom: 16px; margin-bottom: 20px; gap: 16px; }
-  .avatar { width: 96px; height: 96px; border-radius: 14px; object-fit: cover; border: 2px solid #1e293b; background: #e2e8f0; display: flex; align-items: center; justify-content: center; font-size: 32px; font-weight: 800; color: #1e293b; }
-  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.1em; color: #1d4ed8; border-bottom: 1px solid #e2e8f0; padding-bottom: 6px; margin: 20px 0 12px; }
-  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 20px; font-size: 13px; }
-  .label { font-size: 11px; color: #64748b; font-weight: 700; text-transform: uppercase; }
-  .val { font-weight: 600; margin-top: 2px; }
-  .actions { text-align: center; margin-top: 20px; }
-  .btn { padding: 10px 20px; border-radius: 8px; border: none; background: #1d4ed8; color: #fff; font-weight: 700; cursor: pointer; }
-  @media print { .actions { display: none; } body { background: #fff; padding: 0; } .sheet { border: none; } }
-</style>
-</head>
-<body>
-  <div class="sheet">
-    <div class="header">
-      <div>
-        <div style="font-size:11px;font-weight:800;letter-spacing:0.16em;color:#1d4ed8">${brandName} ACADEMIC RECORD</div>
-        <h1 style="margin:4px 0;font-size:24px">${safeName}</h1>
-        <div style="font-size:13px;color:#475569">${esc(draft.targetExam)} · ${totalHours}h Focus · ${streak}d Streak</div>
-      </div>
-      ${draft.avatarDataUrl ? `<img class="avatar" src="${draft.avatarDataUrl}" alt="${safeName}" />` : `<div class="avatar">${safeName.charAt(0).toUpperCase()}</div>`}
-    </div>
-
-    <h2>Personal Information</h2>
-    <div class="grid">
-      <div><div class="label">Full Name</div><div class="val">${safeName}</div></div>
-      <div><div class="label">Date of Birth</div><div class="val">${esc(draft.dateOfBirth)}</div></div>
-      <div><div class="label">Email</div><div class="val">${esc(draft.email)}</div></div>
-      <div><div class="label">Phone</div><div class="val">${esc(draft.phone)}</div></div>
-      <div><div class="label">Gender / Blood Group</div><div class="val">${esc(draft.gender)} / ${esc(draft.bloodGroup)}</div></div>
-      <div><div class="label">Nationality / Religion</div><div class="val">${esc(draft.nationality)} / ${esc(draft.religion)}</div></div>
-      <div><div class="label">Present Address</div><div class="val">${esc(draft.presentAddress)}</div></div>
-      <div><div class="label">Permanent Address</div><div class="val">${esc(draft.permanentAddress)}</div></div>
-    </div>
-
-    <h2>SSC Information</h2>
-    <div class="grid">
-      <div><div class="label">School / Institution</div><div class="val">${esc(draft.sscSchool)}</div></div>
-      <div><div class="label">Board & Group</div><div class="val">${esc(draft.sscBoard)} · ${esc(draft.sscGroup)}</div></div>
-      <div><div class="label">Passing Year & GPA</div><div class="val">${esc(draft.sscYear)} · GPA ${esc(draft.sscGpa)}</div></div>
-      <div><div class="label">Roll / Registration</div><div class="val">${esc(draft.sscRoll)} / ${esc(draft.sscReg)}</div></div>
-    </div>
-
-    <h2>HSC Information</h2>
-    <div class="grid">
-      <div><div class="label">College / Institution</div><div class="val">${esc(draft.hscCollege)}</div></div>
-      <div><div class="label">Board & Group</div><div class="val">${esc(draft.hscBoard)} · ${esc(draft.hscGroup)}</div></div>
-      <div><div class="label">Passing Year & GPA</div><div class="val">${esc(draft.hscYear)} · GPA ${esc(draft.hscGpa)}</div></div>
-      <div><div class="label">Roll / Registration</div><div class="val">${esc(draft.hscRoll)} / ${esc(draft.hscReg)}</div></div>
-    </div>
-
-    <h2>Family Information</h2>
-    <div class="grid">
-      <div><div class="label">Father's Name & Occupation</div><div class="val">${esc(draft.fatherName)} (${esc(draft.fatherOccupation)})</div></div>
-      <div><div class="label">Father's Phone</div><div class="val">${esc(draft.fatherPhone)}</div></div>
-      <div><div class="label">Mother's Name & Occupation</div><div class="val">${esc(draft.motherName)} (${esc(draft.motherOccupation)})</div></div>
-      <div><div class="label">Mother's Phone</div><div class="val">${esc(draft.motherPhone)}</div></div>
-      <div><div class="label">Guardian & Home District</div><div class="val">${esc(draft.guardianName)} · ${esc(draft.homeDistrict)}</div></div>
-      <div><div class="label">Emergency Contact</div><div class="val">${esc(draft.emergencyContact)}</div></div>
-    </div>
-  </div>
-  <div class="actions"><button class="btn" onclick="window.print()">Print / Save as PDF</button></div>
-</body>
-</html>`;
-    downloadTextFile('zihnora-student-profile.html', html, 'text/html;charset=utf-8');
-  };
-
   const inIframe = typeof window !== 'undefined' && window.self !== window.top;
 
   return (
@@ -187,8 +102,8 @@ export const StudentProfileView: React.FC<StudentProfileProps> = ({
           </h1>
           <p className="text-xs mt-1" style={{ color: 'var(--fm-muted)' }}>
             {isBn
-              ? 'ব্যক্তিগত, SSC, HSC ও পারিবারিক তথ্য সংরক্ষণ ও প্রিন্ট / PDF'
-              : 'Personal, SSC, HSC & Family records with Print / PDF export'}
+              ? 'ব্যক্তিগত, একাডেমিক, SSC, HSC ও পারিবারিক তথ্য সংরক্ষণ ও প্রিন্ট / PDF'
+              : 'Personal, Academic, SSC, HSC & Family records with Print / PDF export'}
           </p>
         </div>
 
@@ -201,14 +116,6 @@ export const StudentProfileView: React.FC<StudentProfileProps> = ({
             {viewMode === 'form'
               ? isBn ? 'প্রিন্ট প্রিভিউ শিট' : 'Preview Print Sheet'
               : isBn ? 'ফর্ম এডিট করুন' : 'Edit Profile Form'}
-          </button>
-          <button
-            type="button"
-            onClick={handleDownloadProfileHtml}
-            className="fm-btn-secondary px-4 py-2.5 text-xs font-bold flex items-center gap-2 cursor-pointer"
-          >
-            <Download className="w-4 h-4" style={{ color: 'var(--fm-cyan)' }} />
-            <span>{isBn ? 'সেভ ফাইল (.html)' : 'Save HTML'}</span>
           </button>
           <button
             type="button"
@@ -422,6 +329,22 @@ export const StudentProfileView: React.FC<StudentProfileProps> = ({
                   onChange={(e) => updateDraft('religion', e.target.value)}
                   className="fm-input w-full px-3.5 py-2.5 text-sm"
                 />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold mb-1" style={{ color: 'var(--fm-muted)' }}>
+                  {isBn ? 'একাডেমিক স্তর' : 'Academic Level'}
+                </label>
+                <select
+                  value={draft.academicLevel || state.settings.academicLevel || 'hsc'}
+                  onChange={(e) => updateDraft('academicLevel', e.target.value as AcademicLevel)}
+                  className="fm-input w-full px-3.5 py-2.5 text-sm"
+                >
+                  <option value="junior">{isBn ? 'নিম্ন মাধ্যমিক (৬ষ্ঠ–৮ম)' : 'Junior (Class 6–8)'}</option>
+                  <option value="ssc">{isBn ? 'মাধ্যমিক (SSC ৯ম–১০ম)' : 'SSC (Class 9–10)'}</option>
+                  <option value="hsc">{isBn ? 'উচ্চ মাধ্যমিক (HSC ১১–১২)' : 'HSC (Class 11–12)'}</option>
+                  <option value="admission">{isBn ? 'অ্যাডমিশন (বিশ্ববিদ্যালয়/মেডিকেল/বুয়েট)' : 'Admission (Varsity/Medical/BUET)'}</option>
+                </select>
               </div>
 
               <div>

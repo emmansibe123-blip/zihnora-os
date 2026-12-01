@@ -1517,7 +1517,7 @@ export const OFFLINE_SURAH_TRANSLATIONS: Record<number, SurahAyahTranslation[]> 
     {
       "num": 4,
       "arabic": "مِن شَرِّ ٱلْوَسْوَاسِ ٱلْخَنَّاسِ",
-      "bangla": "তার অনিষ্ট থেকে, যে কুমন্ত্রণা দেয় ও আত্নগোপন করে,"
+      "bangla": "তার অনিষ্ট থেকে, যে কুমন্ত্রণা দেয় ও আত্মগোপন করে,"
     },
     {
       "num": 5,

@@ -229,55 +229,27 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
 
 export const OfflineIndicator: React.FC<{ language: Language }> = ({ language }) => {
   const { isOnline } = usePWAInstall();
-  const [swReload, setSwReload] = useState<(() => void) | null>(null);
   const isBn = language === 'bn';
 
-  React.useEffect(() => {
-    const handler = (event: Event) => {
-      const detail = (event as CustomEvent<{ reload?: () => void }>).detail;
-      if (detail?.reload) {
-        setSwReload(() => detail.reload!);
-      }
-    };
-    window.addEventListener('zihnora:sw-update', handler);
-    return () => window.removeEventListener('zihnora:sw-update', handler);
-  }, []);
-
-  if (isOnline && !swReload) return null;
+  if (isOnline) return null;
 
   return (
     <div className="no-print fixed bottom-4 left-4 z-[140] flex flex-col gap-2">
-      {swReload && (
-        <button
-          type="button"
-          onClick={() => swReload()}
-          className="fm-btn-primary px-3.5 py-2 text-xs font-bold shadow-lg flex items-center gap-2 cursor-pointer"
-        >
-          <Download className="w-3.5 h-3.5" />
-          <span>
-            {isBn
-              ? 'নতুন আপডেট প্রস্তুত — রিলোড করুন'
-              : 'Update Ready — Reload App'}
-          </span>
-        </button>
-      )}
-      {!isOnline && (
-        <div
-          className="flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-bold shadow-lg"
-          style={{
-            background: 'var(--fm-surface)',
-            borderColor: 'var(--fm-gold)',
-            color: 'var(--fm-gold)',
-          }}
-        >
-          <WifiOff className="w-3.5 h-3.5" />
-          <span>
-            {isBn
-              ? 'অফলাইন মোড সক্রিয় — লোকাল ডেটা ব্যবহৃত হচ্ছে'
-              : 'Offline Mode — Cached app & local storage active'}
-          </span>
-        </div>
-      )}
+      <div
+        className="flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-bold shadow-lg"
+        style={{
+          background: 'var(--fm-surface)',
+          borderColor: 'var(--fm-gold)',
+          color: 'var(--fm-gold)',
+        }}
+      >
+        <WifiOff className="w-3.5 h-3.5" />
+        <span>
+          {isBn
+            ? 'অফলাইন মোড সক্রিয় — লোকাল ডেটা ব্যবহৃত হচ্ছে'
+            : 'Offline Mode — Cached app & local storage active'}
+        </span>
+      </div>
     </div>
   );
 };

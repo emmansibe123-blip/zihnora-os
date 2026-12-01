@@ -8,6 +8,7 @@ import {
   Eye,
   KeyRound,
   Lock,
+  LogOut,
   MousePointer2,
   Palette,
   RotateCcw,
@@ -20,6 +21,8 @@ import {
   Volume2,
 } from 'lucide-react';
 import type {
+  AcademicLevel,
+  AcademicMode,
   ChallengeCategory,
   ChallengeDifficulty,
   FocusModeType,
@@ -29,9 +32,9 @@ import type {
   ThemeId,
 } from '../types';
 import { THEMES, resolveSalahSkyPhase } from '../data/themes';
-import { hashPasscode, setActiveAuthUserId } from '../utils/storage';
+import { BATCH_CATALOG, hashPasscode, matchBatchCode, setActiveAuthUserId } from '../utils/storage';
+import { ZIHNORA_VERSION } from '../data/version';
 import { playChime, requestNotificationPermission, showBrowserNotification } from '../utils/audio';
-import { PWAInstallButton } from './PWAInstallButton';
 import { AboutZihnoraModal } from './AboutZihnoraModal';
 import { decryptBackupWithPassword, encryptBackupWithPassword } from '../utils/cryptoVault';
 import {
@@ -78,10 +81,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 }) => {
   const s = state.settings;
   const isBn = s.language === 'bn';
+  const isAdmin = s.userRole === 'admin';
 
   const [passInput, setPassInput] = useState('');
   const [lockMsg, setLockMsg] = useState<string | null>(null);
   const [backupMsg, setBackupMsg] = useState<string | null>(null);
+  const [batchCodeInput, setBatchCodeInput] = useState('');
+  const [batchMsg, setBatchMsg] = useState<string | null>(null);
   const [syncInput, setSyncInput] = useState('');
   const [syncCopied, setSyncCopied] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
@@ -212,27 +218,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div>
           <h1 className="font-display text-2xl font-extrabold flex items-center gap-2">
             <SettingsIcon className="w-6 h-6" style={{ color: 'var(--fm-accent)' }} />
-            <span>{isBn ? 'ZIHNORA সেটিংস ও ব্যাকআপ' : 'Preferences & Transfer'}</span>
+            <span>{isBn ? 'ZIHNORA সেটিংস' : 'Preferences & Account'}</span>
           </h1>
           <p className="text-xs mt-1" style={{ color: 'var(--fm-muted)' }}>
-            {isBn ? 'থিম, সাউন্ড, নোটিফিকেশন, পাসকোড ও ডেটা সিঙ্ক' : 'Themes, audio, alerts, lock, and JSON / Sync transfer'}
+            {isBn
+              ? `থিম, সাউন্ড, একাডেমিক স্তর, পাসকোড ও ব্যাচ অ্যাক্সেস · v${ZIHNORA_VERSION}`
+              : `Themes, audio, academic level, passcode & batch access · v${ZIHNORA_VERSION}`}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="w-auto">
-            <PWAInstallButton language={s.language} compact />
-          </div>
           <button
             type="button"
             onClick={() => {
               setActiveAuthUserId(null);
+              onUpdateSettings({ userRole: 'user' });
               onOpenAuthGateway();
             }}
-            className="fm-btn-primary px-4 py-2.5 text-xs flex items-center gap-2 cursor-pointer"
+            className="fm-btn-primary px-4 py-2.5 text-xs flex items-center gap-2 cursor-pointer whitespace-nowrap"
           >
-            <Sparkles className="w-4 h-4" />
-            <span>{isBn ? 'লগআউট / সাইন ইন' : 'Log Out / Auth'}</span>
+            <LogOut className="w-4 h-4" />
+            <span>{isBn ? 'লগআউট / সাইন ইন' : 'Sign Out / Switch Account'}</span>
           </button>
         </div>
       </section>
@@ -244,7 +250,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <span>{isBn ? 'প্রজেক্ট পরিচিতি ও ক্রিয়েটর তথ্য' : 'About ZIHNORA & Creators'}</span>
         </h2>
         <div className="p-4 rounded-xl border space-y-2 text-xs leading-relaxed" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>
-          <p className="font-extrabold text-sm" style={{ color: 'var(--fm-text)' }}>ZIHNORA</p>
+          <p className="font-extrabold text-sm" style={{ color: 'var(--fm-text)' }}>ZIHNORA · v{ZIHNORA_VERSION}</p>
           <p>© 2026 ZIHNORA. All Rights Reserved.</p>
           <p className="font-semibold" style={{ color: 'var(--fm-cyan)' }}>
             Main Concept Builder & Project Creator: Ertisham Mottaki Mansibe (EM Mansibe)
@@ -541,6 +547,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               >
                 <option value="pomodoro">{isBn ? 'পোমোডোরো (ব্রেকসহ)' : 'Pomodoro (With Break)'}</option>
                 <option value="deep-work">{isBn ? 'ডিপ ওয়ার্ক (ব্রেক নেই)' : 'Deep Work (No Break)'}</option>
+                <option value="online-class">{isBn ? 'অনলাইন ক্লাস (অ্যালার্ম ও পেনাল্টিমুক্ত)' : 'Online Class (Zero Penalties)'}</option>
               </select>
             </div>
 
@@ -774,8 +781,103 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <section className="fm-card p-6 space-y-5">
           <h2 className="font-display text-base font-extrabold flex items-center gap-2">
             <Lock className="w-4 h-4" style={{ color: 'var(--fm-gold)' }} />
-            <span>{isBn ? 'পার্সোনাল লক ও ফোন ↔ ল্যাপটপ ডেটা ট্রান্সফার' : 'Passcode Lock & Cross-Device Transfer'}</span>
+            <span>
+              {isAdmin
+                ? isBn ? 'পাসকোড, একাডেমিক ব্যাচ ও ডেভেলপার ডেটা ভল্ট' : 'Passcode, Batches & Developer Vault'
+                : isBn ? 'পার্সোনাল লক, একাডেমিক স্তর ও ব্যাচ অ্যাক্সেস' : 'Passcode Lock, Academic Level & Batch Access'}
+            </span>
           </h2>
+
+          {/* Academic Level + Batch Access Code */}
+          <div className="p-3.5 rounded-xl border space-y-3" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
+            <div>
+              <label className="block text-xs font-bold mb-1.5" style={{ color: 'var(--fm-text)' }}>
+                {isBn ? 'ডিফল্ট একাডেমিক স্তর (৪টি লেভেল)' : 'Default Academic Level (4 Levels)'}
+              </label>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                {(
+                  [
+                    { id: 'junior' as AcademicLevel, mode: 'ssc' as AcademicMode, labelBn: '৬ষ্ঠ–৮ম শ্রেণি', labelEn: 'Class 6–8' },
+                    { id: 'ssc' as AcademicLevel, mode: 'ssc' as AcademicMode, labelBn: 'SSC (৯ম–১০ম)', labelEn: 'SSC (9–10)' },
+                    { id: 'hsc' as AcademicLevel, mode: 'hsc' as AcademicMode, labelBn: 'HSC (১১–১২)', labelEn: 'HSC (11–12)' },
+                    { id: 'admission' as AcademicLevel, mode: 'admission' as AcademicMode, labelBn: 'অ্যাডমিশন', labelEn: 'Admission' },
+                  ]
+                ).map((lvl) => {
+                  const active = (s.academicLevel ?? 'hsc') === lvl.id;
+                  return (
+                    <button
+                      key={lvl.id}
+                      type="button"
+                      onClick={() => onUpdateSettings({ academicLevel: lvl.id, academicMode: lvl.mode })}
+                      className="px-2.5 py-2 rounded-lg border text-[11px] font-bold cursor-pointer whitespace-nowrap"
+                      style={{
+                        background: active ? 'var(--fm-accent)' : 'var(--fm-surface)',
+                        borderColor: active ? 'var(--fm-accent)' : 'var(--fm-line)',
+                        color: active ? 'var(--fm-accent-text)' : 'var(--fm-text)',
+                      }}
+                    >
+                      {isBn ? lvl.labelBn : lvl.labelEn}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="pt-2 border-t space-y-2" style={{ borderColor: 'var(--fm-line)' }}>
+              <label className="block text-xs font-semibold" style={{ color: 'var(--fm-muted)' }}>
+                {isBn ? 'ব্যাচ অ্যাক্সেস কোড আনলক করুন (যেমন: ZIHNORA-HSC26)' : 'Redeem Batch Access Code (e.g. ZIHNORA-HSC26)'}
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={batchCodeInput}
+                  onChange={(e) => setBatchCodeInput(e.target.value)}
+                  placeholder="ZIHNORA-..."
+                  className="fm-input flex-1 px-3 py-1.5 text-xs font-mono-num uppercase"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const matched = matchBatchCode(batchCodeInput);
+                    if (!matched) {
+                      setBatchMsg(isBn ? 'ব্যাচ কোড সঠিক নয়।' : 'Invalid Batch Access code.');
+                      return;
+                    }
+                    const current = s.unlockedBatches ?? [];
+                    if (!current.includes(matched.code)) {
+                      onUpdateSettings({ unlockedBatches: [...current, matched.code] });
+                    }
+                    setBatchCodeInput('');
+                    setBatchMsg(isBn ? `${matched.titleBn} আনলক হয়েছে!` : `${matched.titleEn} unlocked!`);
+                  }}
+                  className="fm-btn-primary px-3 py-1.5 text-xs cursor-pointer whitespace-nowrap"
+                >
+                  {isBn ? 'আনলক' : 'Unlock'}
+                </button>
+              </div>
+              {batchMsg && (
+                <div className="text-[11px] font-semibold" style={{ color: 'var(--fm-green)' }}>
+                  {batchMsg}
+                </div>
+              )}
+              {(s.unlockedBatches ?? []).length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {(s.unlockedBatches ?? []).map((bid) => {
+                    const meta = BATCH_CATALOG.find((b) => b.code === bid || b.tag === bid);
+                    return (
+                      <span
+                        key={bid}
+                        className="px-2 py-0.5 rounded-md border text-[10px] font-bold"
+                        style={{ background: 'var(--fm-accent-soft)', borderColor: 'var(--fm-accent)', color: 'var(--fm-cyan)' }}
+                      >
+                        {meta ? (isBn ? meta.titleBn : meta.titleEn) : bid}
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
 
           <form onSubmit={handleSetPasscode} className="space-y-2.5">
             <label className="block text-xs font-semibold" style={{ color: 'var(--fm-muted)' }}>
@@ -814,168 +916,171 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             )}
           </form>
 
-          {/* Phone <-> Laptop Data Transfer */}
+          {/* Developer/Creator-only Raw JSON, Vault, Sync Code & IndexedDB Transfer */}
           <div className="pt-3 border-t space-y-3" style={{ borderColor: 'var(--fm-line)' }}>
-            <div className="flex items-center gap-2 text-xs font-bold" style={{ color: 'var(--fm-cyan)' }}>
-              <Smartphone className="w-4 h-4" />
-              <span>{isBn ? 'ফোন ↔ ল্যাপটপ সহজ ডেটা ট্রান্সফার' : 'Easy Phone ↔ Laptop Data Transfer'}</span>
-            </div>
-
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={onExportBackup}
-                className="fm-btn-secondary flex-1 py-2.5 px-3 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>{isBn ? 'JSON ব্যাকআপ সেভ' : 'Export JSON'}</span>
-              </button>
-              <label className="fm-btn-secondary flex-1 py-2.5 px-3 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer">
-                <Upload className="w-3.5 h-3.5" />
-                <span>{isBn ? 'JSON ইমপোর্ট' : 'Import JSON'}</span>
-                <input type="file" accept=".json" onChange={handleImportFile} className="hidden" />
-              </label>
-            </div>
-
-            <div className="p-3.5 rounded-xl border space-y-2.5" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold" style={{ color: 'var(--fm-muted)' }}>
-                  {isBn ? 'অথবা ১-ক্লিক সিঙ্ক কোড কপি/পেস্ট করুন:' : 'Or transfer via 1-click Sync Code:'}
-                </span>
-                <button
-                  type="button"
-                  onClick={handleCopySyncCode}
-                  className="fm-btn-secondary px-2.5 py-1 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-                >
-                  <Copy className="w-3 h-3" />
-                  <span>{syncCopied ? (isBn ? 'কপি হয়েছে!' : 'Copied!') : isBn ? 'সিঙ্ক কোড কপি' : 'Copy Sync Code'}</span>
-                </button>
-              </div>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={syncInput}
-                  onChange={(e) => setSyncInput(e.target.value)}
-                  placeholder={isBn ? 'অন্য ডিভাইসের সিঙ্ক কোড এখানে পেস্ট করুন...' : 'Paste Sync Code from another device...'}
-                  className="fm-input flex-1 px-3 py-1.5 text-xs font-mono-num"
-                />
-                <button
-                  type="button"
-                  onClick={handleApplySyncCode}
-                  className="fm-btn-primary px-3 py-1.5 text-xs cursor-pointer"
-                >
-                  {isBn ? 'রিস্টোর' : 'Restore'}
-                </button>
-              </div>
-            </div>
-
-            {/* AES-GCM Encrypted Vault (.zihnora) */}
-            <div className="p-3.5 rounded-xl border space-y-2.5" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
-              <div className="flex items-center gap-1.5 text-xs font-bold" style={{ color: 'var(--fm-gold)' }}>
-                <KeyRound className="w-3.5 h-3.5" />
-                <span>{isBn ? 'পাসওয়ার্ড-সুরক্ষিত এনক্রিপ্টেড ভল্ট (.zihnora)' : 'AES-256 Encrypted Backup (.zihnora)'}</span>
-              </div>
-              <input
-                type="password"
-                value={vaultPassword}
-                onChange={(e) => setVaultPassword(e.target.value)}
-                placeholder={isBn ? 'ভল্ট পাসওয়ার্ড (কমপক্ষে ৪ অক্ষর)...' : 'Vault password (min 4 chars)...'}
-                className="fm-input w-full px-3 py-1.5 text-xs"
-              />
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={handleExportEncryptedVault}
-                  className="fm-btn-secondary flex-1 py-2 px-3 text-xs font-bold cursor-pointer"
-                >
-                  {isBn ? 'এনক্রিপ্টেড ভল্ট এক্সপোর্ট' : 'Export Encrypted .zihnora'}
-                </button>
-                <label className="fm-btn-secondary flex-1 py-2 px-3 text-xs font-bold text-center cursor-pointer">
-                  <span>{isBn ? '.zihnora ফাইল লোড' : 'Load .zihnora'}</span>
-                  <input type="file" accept=".zihnora,.json" onChange={handlePickEncryptedVault} className="hidden" />
-                </label>
-              </div>
-              {pendingVaultFileText && (
-                <button
-                  type="button"
-                  onClick={handleDecryptVault}
-                  className="fm-btn-primary w-full py-2 text-xs font-bold cursor-pointer"
-                >
-                  {isBn ? 'পাসওয়ার্ড দিয়ে ডিক্রিপ্ট ও রিস্টোর' : 'Decrypt & Restore Vault'}
-                </button>
-              )}
-            </div>
-
-            {/* IndexedDB Snapshots */}
-            <div className="p-3.5 rounded-xl border space-y-2.5" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold flex items-center gap-1.5" style={{ color: 'var(--fm-green)' }}>
-                  <Database className="w-3.5 h-3.5" />
-                  <span>{isBn ? 'IndexedDB লোকাল স্ন্যাপশট' : 'IndexedDB Snapshot History'}</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={handleCreateSnapshot}
-                  className="fm-btn-secondary px-2.5 py-1 text-[11px] font-bold cursor-pointer"
-                >
-                  {isBn ? '+ স্ন্যাপশট সেভ' : '+ Save Snapshot'}
-                </button>
-              </div>
-              {snapshots.length === 0 ? (
-                <div className="text-[11px]" style={{ color: 'var(--fm-muted)' }}>
-                  {isBn ? 'কোনো লোকাল স্ন্যাপশট নেই।' : 'No saved IndexedDB snapshots yet.'}
+            {isAdmin && (
+              <>
+                <div className="flex items-center gap-2 text-xs font-bold" style={{ color: 'var(--fm-cyan)' }}>
+                  <Smartphone className="w-4 h-4" />
+                  <span>{isBn ? 'ডেভেলপার ডেটা ট্রান্সফার ও ভল্ট (Creator Only)' : 'Developer Data Transfer & Vault (Creator Only)'}</span>
                 </div>
-              ) : (
-                <div className="space-y-1.5 max-h-36 overflow-y-auto">
-                  {snapshots.map((snap) => (
-                    <div
-                      key={snap.id}
-                      className="flex items-center justify-between gap-2 text-[11px] px-2.5 py-1.5 rounded-lg border"
-                      style={{ borderColor: 'var(--fm-line)' }}
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={onExportBackup}
+                    className="fm-btn-secondary flex-1 py-2.5 px-3 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{isBn ? 'JSON ব্যাকআপ সেভ' : 'Export JSON'}</span>
+                  </button>
+                  <label className="fm-btn-secondary flex-1 py-2.5 px-3 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>{isBn ? 'JSON ইমপোর্ট' : 'Import JSON'}</span>
+                    <input type="file" accept=".json" onChange={handleImportFile} className="hidden" />
+                  </label>
+                </div>
+
+                <div className="p-3.5 rounded-xl border space-y-2.5" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold" style={{ color: 'var(--fm-muted)' }}>
+                      {isBn ? 'অথবা ১-ক্লিক সিঙ্ক কোড কপি/পেস্ট করুন:' : 'Or transfer via 1-click Sync Code:'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleCopySyncCode}
+                      className="fm-btn-secondary px-2.5 py-1 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
                     >
-                      <span className="truncate">
-                        {new Date(snap.createdAt).toLocaleString()} · {snap.sizeKb}KB
-                      </span>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const ok = onImportBackup(JSON.stringify(snap.payload));
-                            if (ok) setBackupMsg(isBn ? 'স্ন্যাপশট রিস্টোর হয়েছে!' : 'Snapshot restored!');
-                          }}
-                          className="font-bold cursor-pointer"
-                          style={{ color: 'var(--fm-cyan)' }}
-                        >
-                          {isBn ? 'রিস্টোর' : 'Restore'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            await deleteSnapshotFromIDB(snap.id);
-                            setSnapshots(await listSnapshotsFromIDB());
-                          }}
-                          className="cursor-pointer"
-                          style={{ color: 'var(--fm-red)' }}
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                      <Copy className="w-3 h-3" />
+                      <span>{syncCopied ? (isBn ? 'কপি হয়েছে!' : 'Copied!') : isBn ? 'সিঙ্ক কোড কপি' : 'Copy Sync Code'}</span>
+                    </button>
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={syncInput}
+                      onChange={(e) => setSyncInput(e.target.value)}
+                      placeholder={isBn ? 'অন্য ডিভাইসের সিঙ্ক কোড এখানে পেস্ট করুন...' : 'Paste Sync Code from another device...'}
+                      className="fm-input flex-1 px-3 py-1.5 text-xs font-mono-num"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleApplySyncCode}
+                      className="fm-btn-primary px-3 py-1.5 text-xs cursor-pointer"
+                    >
+                      {isBn ? 'রিস্টোর' : 'Restore'}
+                    </button>
+                  </div>
                 </div>
-              )}
-              <div className="text-[11px]" style={{ color: 'var(--fm-muted)' }}>
-                {isBn
-                  ? 'সব ডেটা ডিফল্টভাবে অফলাইনে ব্রাউজারে সংরক্ষিত থাকে; ক্লাউড অ্যাকাউন্ট চাইলে পরে Firebase/Cloud SQL যোগ করা যাবে।'
-                  : 'All data persists locally offline via LocalStorage & IndexedDB; multi-device Cloud sync can be added later with Firebase or Cloud SQL.'}
-              </div>
-            </div>
 
-            {backupMsg && (
-              <div className="text-xs font-semibold" style={{ color: 'var(--fm-cyan)' }}>
-                {backupMsg}
-              </div>
+                <div className="p-3.5 rounded-xl border space-y-2.5" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
+                  <div className="flex items-center gap-1.5 text-xs font-bold" style={{ color: 'var(--fm-gold)' }}>
+                    <KeyRound className="w-3.5 h-3.5" />
+                    <span>{isBn ? 'পাসওয়ার্ড-সুরক্ষিত এনক্রিপ্টেড ভল্ট (.zihnora)' : 'AES-256 Encrypted Backup (.zihnora)'}</span>
+                  </div>
+                  <input
+                    type="password"
+                    value={vaultPassword}
+                    onChange={(e) => setVaultPassword(e.target.value)}
+                    placeholder={isBn ? 'ভল্ট পাসওয়ার্ড (কমপক্ষে ৪ অক্ষর)...' : 'Vault password (min 4 chars)...'}
+                    className="fm-input w-full px-3 py-1.5 text-xs"
+                  />
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={handleExportEncryptedVault}
+                      className="fm-btn-secondary flex-1 py-2 px-3 text-xs font-bold cursor-pointer"
+                    >
+                      {isBn ? 'এনক্রিপ্টেড ভল্ট এক্সপোর্ট' : 'Export Encrypted .zihnora'}
+                    </button>
+                    <label className="fm-btn-secondary flex-1 py-2 px-3 text-xs font-bold text-center cursor-pointer">
+                      <span>{isBn ? '.zihnora ফাইল লোড' : 'Load .zihnora'}</span>
+                      <input type="file" accept=".zihnora,.json" onChange={handlePickEncryptedVault} className="hidden" />
+                    </label>
+                  </div>
+                  {pendingVaultFileText && (
+                    <button
+                      type="button"
+                      onClick={handleDecryptVault}
+                      className="fm-btn-primary w-full py-2 text-xs font-bold cursor-pointer"
+                    >
+                      {isBn ? 'পাসওয়ার্ড দিয়ে ডিক্রিপ্ট ও রিস্টোর' : 'Decrypt & Restore Vault'}
+                    </button>
+                  )}
+                </div>
+
+                <div className="p-3.5 rounded-xl border space-y-2.5" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold flex items-center gap-1.5" style={{ color: 'var(--fm-green)' }}>
+                      <Database className="w-3.5 h-3.5" />
+                      <span>{isBn ? 'IndexedDB লোকাল স্ন্যাপশট' : 'IndexedDB Snapshot History'}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleCreateSnapshot}
+                      className="fm-btn-secondary px-2.5 py-1 text-[11px] font-bold cursor-pointer"
+                    >
+                      {isBn ? '+ স্ন্যাপশট সেভ' : '+ Save Snapshot'}
+                    </button>
+                  </div>
+                  {snapshots.length === 0 ? (
+                    <div className="text-[11px]" style={{ color: 'var(--fm-muted)' }}>
+                      {isBn ? 'কোনো লোকাল স্ন্যাপশট নেই।' : 'No saved IndexedDB snapshots yet.'}
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5 max-h-36 overflow-y-auto">
+                      {snapshots.map((snap) => (
+                        <div
+                          key={snap.id}
+                          className="flex items-center justify-between gap-2 text-[11px] px-2.5 py-1.5 rounded-lg border"
+                          style={{ borderColor: 'var(--fm-line)' }}
+                        >
+                          <span className="truncate">
+                            {new Date(snap.createdAt).toLocaleString()} · {snap.sizeKb}KB
+                          </span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const ok = onImportBackup(JSON.stringify(snap.payload));
+                                if (ok) setBackupMsg(isBn ? 'স্ন্যাপশট রিস্টোর হয়েছে!' : 'Snapshot restored!');
+                              }}
+                              className="font-bold cursor-pointer"
+                              style={{ color: 'var(--fm-cyan)' }}
+                            >
+                              {isBn ? 'রিস্টোর' : 'Restore'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await deleteSnapshotFromIDB(snap.id);
+                                setSnapshots(await listSnapshotsFromIDB());
+                              }}
+                              className="cursor-pointer"
+                              style={{ color: 'var(--fm-red)' }}
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {backupMsg && (
+                  <div className="text-xs font-semibold" style={{ color: 'var(--fm-cyan)' }}>
+                    {backupMsg}
+                  </div>
+                )}
+              </>
             )}
+
+            <div className="text-[11px]" style={{ color: 'var(--fm-muted)' }}>
+              {isBn
+                ? 'আপনার সকল তথ্য ডিফল্টভাবে ডিভাইসের LocalStorage ও IndexedDB-তে সুরক্ষিতভাবে সংরক্ষিত থাকে (অফলাইনেও হারাবে না)।'
+                : 'Your study, Salah & profile records stay automatically protected in localStorage & IndexedDB.'}
+            </div>
 
             <div className="pt-2">
               {!confirmReset ? (

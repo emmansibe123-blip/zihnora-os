@@ -14,9 +14,11 @@ import {
   Edit3,
   FileText,
   FolderOpen,
+  KeyRound,
   Layers,
   Link2,
   ListTodo,
+  Lock,
   NotebookPen,
   PenLine,
   Plus,
@@ -29,9 +31,11 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  AcademicLevel,
   AcademicMode,
   ChapterStatus,
   ChapterTopic,
+  CreatorContentPack,
   DigitalNote,
   FlashcardItem,
   FocusmateState,
@@ -42,10 +46,12 @@ import type {
   StudyTask,
 } from '../types';
 import {
+  BATCH_CATALOG,
   DEFAULT_SUBJECTS,
   addDaysToDateKey,
   daysUntilDate,
   getDateKey,
+  matchBatchCode,
 } from '../utils/storage';
 import {
   PRACTICE_CQ_BANK,
@@ -83,6 +89,8 @@ interface StudyPlannerProps {
   onUpdateChapter: (id: string, patch: Partial<Omit<ChapterTopic, 'id'>>) => void;
   onDeleteChapter: (id: string) => void;
   onSetAcademicMode: (mode: AcademicMode) => void;
+  onSetAcademicLevel?: (level: AcademicLevel) => void;
+  onRedeemBatchCode?: (batchTag: string, level: AcademicLevel) => boolean;
   onLoadPresetChapters: (mode: AcademicMode) => number;
   onConvertNoteToTask: (noteId: string) => void;
   onDeleteNote: (noteId: string) => void;
@@ -115,6 +123,8 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
   onUpdateChapter,
   onDeleteChapter,
   onSetAcademicMode,
+  onSetAcademicLevel,
+  onRedeemBatchCode,
   onLoadPresetChapters,
   onConvertNoteToTask,
   onDeleteNote,
@@ -196,7 +206,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
   const [mkCorrection, setMkCorrection] = useState('');
 
   // Practice MCQ / CQ & Resource Library state
-  const [mcqModeFilter, setMcqModeFilter] = useState<'all' | 'hsc' | 'medical'>('all');
+  const [mcqModeFilter, setMcqModeFilter] = useState<'all' | 'junior' | 'ssc' | 'hsc' | 'medical'>('all');
   const [mcqAnswers, setMcqAnswers] = useState<Record<string, number>>({});
   const [mcqSubmitted, setMcqSubmitted] = useState(false);
   const [openCQId, setOpenCQId] = useState<string | null>(null);
@@ -204,6 +214,13 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
   const [resSubject, setResSubject] = useState(allSubjects[0] ?? 'Physics');
   const [resUrl, setResUrl] = useState('');
   const [resNotice, setResNotice] = useState<string | null>(null);
+
+  // Batch & Creator Packs interactive viewer
+  const [batchCode, setBatchCode] = useState('');
+  const [batchNotice, setBatchNotice] = useState<string | null>(null);
+  const [activePackId, setActivePackId] = useState<string | null>(null);
+  const [packMcqAnswers, setPackMcqAnswers] = useState<Record<string, number>>({});
+  const [openPackAnswerIds, setOpenPackAnswerIds] = useState<Record<string, boolean>>({});
 
   const notify = (msg: string) => {
     setPlanNotice(msg);
@@ -561,13 +578,21 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
             </span>
           </h1>
           <p className="text-xs mt-1" style={{ color: 'var(--fm-muted)' }}>
-            {state.settings.academicMode === 'medical'
+            {state.settings.academicMode === 'medical' || state.settings.academicLevel === 'admission'
               ? isBn
-                ? 'মেডিকেল অ্যাডমিশন মোড সক্রিয় · টাস্ক, সিলেবাস, ফ্ল্যাশকার্ড ও MCQ/CQ'
-                : 'Medical Admission Mode · Tasks, syllabus, flashcards, notes & MCQ/CQ'
-              : isBn
-                ? 'HSC একাডেমিক মোড সক্রিয় · টাস্ক, সিলেবাস, ফ্ল্যাশকার্ড ও MCQ/CQ'
-                : 'HSC Academic Mode · Tasks, syllabus, flashcards, notes & MCQ/CQ'}
+                ? 'মেডিকেল ও বিশ্ববিদ্যালয় এডমিশন · টাস্ক, সিলেবাস, ফ্ল্যাশকার্ড ও MCQ/CQ'
+                : 'Admission Mode · Tasks, syllabus, flashcards, notes & MCQ/CQ'
+              : state.settings.academicLevel === 'junior'
+                ? isBn
+                  ? '৬ষ্ঠ–৮ম শ্রেণি (জুনিয়র) · টাস্ক, সিলেবাস ও প্র্যাকটিস'
+                  : 'Junior (Class 6–8) · Tasks, syllabus & practice'
+                : state.settings.academicLevel === 'ssc'
+                  ? isBn
+                    ? 'SSC (৯ম–১০ম শ্রেণি) · টাস্ক, সিলেবাস, ফ্ল্যাশকার্ড ও MCQ/CQ'
+                    : 'SSC (Class 9–10) · Tasks, syllabus, flashcards & MCQ/CQ'
+                  : isBn
+                    ? 'HSC একাডেমিক মোড · টাস্ক, সিলেবাস, ফ্ল্যাশকার্ড ও MCQ/CQ'
+                    : 'HSC Academic Mode · Tasks, syllabus, flashcards & MCQ/CQ'}
           </p>
         </div>
 
@@ -575,7 +600,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
           {(
             [
               { id: 'tasks', label: isBn ? 'টাস্ক ও পরীক্ষা' : 'Tasks & Routine' },
-              { id: 'syllabus', label: isBn ? 'HSC / মেডিকেল' : 'HSC / Medical' },
+              { id: 'syllabus', label: isBn ? 'সিলেবাস ও ব্যাচ' : 'Syllabus & Batch' },
               { id: 'flashcards', label: isBn ? `ফ্ল্যাশকার্ড (${state.flashcards.length})` : `Flashcards (${state.flashcards.length})` },
               { id: 'notebook', label: isBn ? 'নোটস ও ভুল' : 'Notes & Mistakes' },
               { id: 'practice', label: isBn ? 'MCQ/CQ ও ফাইল' : 'MCQ/CQ & Files' },
@@ -976,64 +1001,117 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
         </div>
       )}
 
-      {/* TAB 2: HSC & MEDICAL ADMISSION SYLLABUS + LECTURE CALCULATOR */}
+      {/* TAB 2: 4-LEVEL ACADEMIC SYLLABUS + BATCH ACCESS + LECTURE CALCULATOR */}
       {activeTab === 'syllabus' && (
         <section className="space-y-5">
-          <div className="fm-card p-5 flex flex-wrap items-center justify-between gap-4">
-            <div className="flex flex-wrap items-center gap-2">
+          <div className="fm-card p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                {(
+                  [
+                    { mode: 'junior' as AcademicMode, level: 'junior' as AcademicLevel, label: isBn ? '৬ষ্ঠ–৮ম শ্রেণি' : 'Class 6–8' },
+                    { mode: 'ssc' as AcademicMode, level: 'ssc' as AcademicLevel, label: isBn ? 'SSC (৯ম–১০ম)' : 'SSC (9–10)' },
+                    { mode: 'hsc' as AcademicMode, level: 'hsc' as AcademicLevel, label: isBn ? 'HSC (১১–১২)' : 'HSC (11–12)' },
+                    { mode: 'medical' as AcademicMode, level: 'admission' as AcademicLevel, label: isBn ? 'মেডিকেল / ভর্তি' : 'Medical / Adm.' },
+                  ] as const
+                ).map((item) => {
+                  const active = state.settings.academicMode === item.mode;
+                  return (
+                    <button
+                      key={item.mode}
+                      type="button"
+                      onClick={() => {
+                        onSetAcademicMode(item.mode);
+                        onSetAcademicLevel?.(item.level);
+                      }}
+                      className="px-3.5 py-2 rounded-xl border text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                      style={{
+                        background: active ? 'var(--fm-accent)' : 'var(--fm-input)',
+                        color: active ? 'var(--fm-accent-text)' : 'var(--fm-text)',
+                        borderColor: 'var(--fm-line)',
+                      }}
+                    >
+                      {item.mode === 'medical' ? <Stethoscope className="w-3.5 h-3.5" /> : <BookOpen className="w-3.5 h-3.5" />}
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
               <button
                 type="button"
-                onClick={() => onSetAcademicMode('hsc')}
-                className="px-4 py-2 rounded-xl border text-xs font-extrabold flex items-center gap-2 cursor-pointer"
-                style={{
-                  background: state.settings.academicMode === 'hsc' ? 'var(--fm-accent)' : 'var(--fm-input)',
-                  color: state.settings.academicMode === 'hsc' ? 'var(--fm-accent-text)' : 'var(--fm-text)',
-                  borderColor: 'var(--fm-line)',
+                onClick={() => {
+                  const mode = state.settings.academicMode;
+                  const added = onLoadPresetChapters(mode);
+                  notify(
+                    added > 0
+                      ? isBn
+                        ? `${mode.toUpperCase()} প্যাক থেকে ${added}টি অধ্যায় যোগ হয়েছে!`
+                        : `Added ${added} preset ${mode.toUpperCase()} chapters!`
+                      : isBn
+                        ? 'এই প্যাকের সব অধ্যায় আগেই যুক্ত আছে।'
+                        : 'All preset chapters for this mode are already loaded.'
+                  );
                 }}
+                className="fm-btn-secondary px-4 py-2 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                style={{ color: 'var(--fm-cyan)' }}
               >
-                <BookOpen className="w-4 h-4" />
-                <span>{isBn ? 'HSC একাডেমিক মোড' : 'HSC Academic Mode'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onSetAcademicMode('medical')}
-                className="px-4 py-2 rounded-xl border text-xs font-extrabold flex items-center gap-2 cursor-pointer"
-                style={{
-                  background: state.settings.academicMode === 'medical' ? 'var(--fm-accent)' : 'var(--fm-input)',
-                  color: state.settings.academicMode === 'medical' ? 'var(--fm-accent-text)' : 'var(--fm-text)',
-                  borderColor: 'var(--fm-line)',
-                }}
-              >
-                <Stethoscope className="w-4 h-4" />
-                <span>{isBn ? 'মেডিকেল অ্যাডমিশন মোড' : 'Medical Admission Mode'}</span>
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>
+                  {isBn
+                    ? `${state.settings.academicMode.toUpperCase()} সিলেবাস লোড (${getPresetChaptersForMode(state.settings.academicMode).length})`
+                    : `Load ${state.settings.academicMode.toUpperCase()} Syllabus (${getPresetChaptersForMode(state.settings.academicMode).length})`}
+                </span>
               </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                const mode = state.settings.academicMode;
-                const added = onLoadPresetChapters(mode);
-                notify(
-                  added > 0
-                    ? isBn
-                      ? `${mode.toUpperCase()} প্যাক থেকে ${added}টি অধ্যায় যোগ হয়েছে!`
-                      : `Added ${added} preset ${mode.toUpperCase()} chapters!`
-                    : isBn
-                      ? 'এই প্যাকের সব অধ্যায় আগেই যুক্ত আছে।'
-                      : 'All preset chapters for this mode are already loaded.'
-                );
-              }}
-              className="fm-btn-secondary px-4 py-2 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-              style={{ color: 'var(--fm-cyan)' }}
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>
-                {isBn
-                  ? `${state.settings.academicMode === 'medical' ? 'মেডিকেল' : 'HSC'} সিলেবাস প্যাক লোড (${getPresetChaptersForMode(state.settings.academicMode).length})`
-                  : `Load ${state.settings.academicMode.toUpperCase()} Syllabus Pack (${getPresetChaptersForMode(state.settings.academicMode).length})`}
-              </span>
-            </button>
+            {/* Batch Code Access */}
+            <div className="pt-3 border-t flex flex-wrap items-center justify-between gap-3" style={{ borderColor: 'var(--fm-line)' }}>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <KeyRound className="w-4 h-4" style={{ color: 'var(--fm-gold)' }} />
+                <span className="font-bold">{isBn ? 'ব্যাচ কোড অ্যাক্সেস:' : 'Batch Access:'}</span>
+                {state.settings.unlockedBatches.length === 0 ? (
+                  <span style={{ color: 'var(--fm-muted)' }}>
+                    {isBn ? 'কোনো ব্যাচ আনলক করা হয়নি' : 'No private batch unlocked'}
+                  </span>
+                ) : (
+                  state.settings.unlockedBatches.map((tag) => (
+                    <span key={tag} className="px-2 py-0.5 rounded-md border text-[11px] font-bold" style={{ borderColor: 'var(--fm-green)', color: 'var(--fm-green)' }}>
+                      {tag}
+                    </span>
+                  ))
+                )}
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const matched = matchBatchCode(batchCode);
+                  if (!matched) {
+                    setBatchNotice(isBn ? 'ভুল ব্যাচ কোড! (উদাহরণ: ZHN-HSC26)' : 'Invalid batch code (e.g. ZHN-HSC26).');
+                    return;
+                  }
+                  onRedeemBatchCode?.(matched.code, matched.level);
+                  setBatchCode('');
+                  setBatchNotice(isBn ? `${matched.titleBn} আনলক হয়েছে!` : `Unlocked ${matched.code}!`);
+                  window.setTimeout(() => setBatchNotice(null), 3500);
+                }}
+                className="flex items-center gap-2"
+              >
+                <input
+                  type="text"
+                  value={batchCode}
+                  onChange={(e) => setBatchCode(e.target.value)}
+                  placeholder={BATCH_CATALOG[2].code}
+                  className="fm-input px-2.5 py-1.5 text-xs font-mono-num w-32"
+                />
+                <button type="submit" className="fm-btn-secondary px-3 py-1.5 text-xs font-bold cursor-pointer">
+                  {isBn ? 'আনলক' : 'Unlock'}
+                </button>
+              </form>
+            </div>
+            {batchNotice && (
+              <div className="text-xs font-bold" style={{ color: 'var(--fm-cyan)' }}>{batchNotice}</div>
+            )}
           </div>
 
           {/* Lecture Duration & Mastery Summary */}
@@ -1801,37 +1879,38 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
         </div>
       )}
 
-      {/* TAB 5: MCQ/CQ MOCK TESTS & INDEXEDDB STUDY RESOURCE LIBRARY */}
+      {/* TAB 5: MCQ/CQ MOCK TESTS, CREATOR PACKS & INDEXEDDB STUDY RESOURCE LIBRARY */}
       {activeTab === 'practice' && (
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
-          <section className="xl:col-span-7 fm-card p-6 space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-display text-lg font-extrabold flex items-center gap-2">
-                <ClipboardCheck className="w-5 h-5" style={{ color: 'var(--fm-accent)' }} />
-                <span>{isBn ? 'HSC ও মেডিকেল MCQ মডেল টেস্ট' : 'HSC & Medical MCQ Practice'}</span>
-              </h2>
-              <div className="flex items-center gap-1.5">
-                {(['all', 'hsc', 'medical'] as const).map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => {
-                      setMcqModeFilter(m);
-                      setMcqAnswers({});
-                      setMcqSubmitted(false);
-                    }}
-                    className="px-2.5 py-1 rounded-lg border text-xs font-bold uppercase cursor-pointer"
-                    style={{
-                      background: mcqModeFilter === m ? 'var(--fm-accent)' : 'var(--fm-input)',
-                      color: mcqModeFilter === m ? 'var(--fm-accent-text)' : 'var(--fm-muted)',
-                      borderColor: 'var(--fm-line)',
-                    }}
-                  >
-                    {m}
-                  </button>
-                ))}
+          <section className="xl:col-span-7 space-y-6">
+            <div className="fm-card p-6 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="font-display text-lg font-extrabold flex items-center gap-2">
+                  <ClipboardCheck className="w-5 h-5" style={{ color: 'var(--fm-accent)' }} />
+                  <span>{isBn ? 'অল-লেভেল MCQ মডেল টেস্ট' : 'Multi-Level MCQ Practice'}</span>
+                </h2>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(['all', 'junior', 'ssc', 'hsc', 'medical'] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => {
+                        setMcqModeFilter(m);
+                        setMcqAnswers({});
+                        setMcqSubmitted(false);
+                      }}
+                      className="px-2.5 py-1 rounded-lg border text-xs font-bold uppercase cursor-pointer"
+                      style={{
+                        background: mcqModeFilter === m ? 'var(--fm-accent)' : 'var(--fm-input)',
+                        color: mcqModeFilter === m ? 'var(--fm-accent-text)' : 'var(--fm-muted)',
+                        borderColor: 'var(--fm-line)',
+                      }}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
 
             <div className="space-y-4 max-h-[460px] overflow-y-auto pr-1">
               {visibleMCQs.map((q, idx) => {
@@ -1908,6 +1987,135 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                 </button>
               )}
             </div>
+            </div>
+
+            {/* Creator Published Packs & Batch Interactive Viewer */}
+            {state.creatorPacks.length > 0 && (
+              <div className="fm-card p-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="font-display text-base font-extrabold flex items-center gap-2">
+                    <Sparkles className="w-4 h-4" style={{ color: 'var(--fm-gold)' }} />
+                    <span>{isBn ? 'ক্রিয়েটর ও ব্যাচ কন্টেন্ট প্যাক' : 'Creator & Batch Study Packs'}</span>
+                  </h2>
+                  <span className="text-[11px] font-mono-num" style={{ color: 'var(--fm-muted)' }}>
+                    {state.creatorPacks.length} {isBn ? 'প্যাক' : 'packs'}
+                  </span>
+                </div>
+
+                <div className="space-y-3">
+                  {state.creatorPacks.map((pack: CreatorContentPack) => {
+                    const matchedBatchMeta = BATCH_CATALOG.find(
+                      (b) => b.code === pack.batchTag || b.tag === pack.batchTag
+                    );
+                    const batchLocked =
+                      Boolean(pack.batchTag) &&
+                      pack.batchTag !== 'Public' &&
+                      pack.batchTag !== 'Public / All' &&
+                      state.settings.userRole !== 'admin' &&
+                      !state.settings.unlockedBatches.includes(pack.batchTag) &&
+                      !(matchedBatchMeta && (
+                        state.settings.unlockedBatches.includes(matchedBatchMeta.code) ||
+                        state.settings.unlockedBatches.includes(matchedBatchMeta.tag)
+                      ));
+                    const isOpen = activePackId === pack.id;
+
+                    return (
+                      <div
+                        key={pack.id}
+                        className="p-4 rounded-xl border space-y-3"
+                        style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <div className="text-xs font-extrabold">{pack.title}</div>
+                            <div className="text-[11px]" style={{ color: 'var(--fm-cyan)' }}>
+                              {pack.subject} · {pack.level.toUpperCase()} · {pack.contentType.toUpperCase()} ({pack.items.length})
+                              {pack.batchTag ? ` · ${pack.batchTag}` : ''}
+                            </div>
+                          </div>
+                          {batchLocked ? (
+                            <span className="text-[11px] font-bold flex items-center gap-1" style={{ color: 'var(--fm-gold)' }}>
+                              <Lock className="w-3.5 h-3.5" />
+                              {isBn ? 'ব্যাচ কোড প্রয়োজন' : 'Batch Locked'}
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setActivePackId(isOpen ? null : pack.id)}
+                              className="fm-btn-secondary px-3 py-1.5 text-xs font-bold cursor-pointer"
+                            >
+                              {isOpen ? (isBn ? 'বন্ধ করুন' : 'Close') : (isBn ? 'অনুশীলন শুরু' : 'Open Pack')}
+                            </button>
+                          )}
+                        </div>
+
+                        {isOpen && !batchLocked && (
+                          <div className="space-y-3 pt-2 border-t" style={{ borderColor: 'var(--fm-line)' }}>
+                            {pack.items.map((item, qIdx) => {
+                              const ansPicked = packMcqAnswers[item.id];
+                              const showSol = Boolean(openPackAnswerIds[item.id]);
+                              return (
+                                <div key={item.id} className="p-3 rounded-lg border space-y-2" style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}>
+                                  <div className="text-xs font-bold">
+                                    {qIdx + 1}. {item.question}
+                                  </div>
+                                  {item.options && item.options.length > 0 ? (
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                                      {item.options.map((opt, oi) => {
+                                        const picked = ansPicked === oi;
+                                        const isCorrect = oi === (item.correctIndex ?? 0);
+                                        let bc = 'var(--fm-line)';
+                                        if (ansPicked !== undefined) {
+                                          if (isCorrect) bc = 'var(--fm-green)';
+                                          else if (picked) bc = 'var(--fm-red)';
+                                        }
+                                        return (
+                                          <button
+                                            key={`${item.id}-${oi}`}
+                                            type="button"
+                                            disabled={ansPicked !== undefined}
+                                            onClick={() => setPackMcqAnswers((p) => ({ ...p, [item.id]: oi }))}
+                                            className="px-2.5 py-1.5 rounded border text-left text-xs cursor-pointer"
+                                            style={{ background: 'var(--fm-input)', borderColor: bc }}
+                                          >
+                                            {opt}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  ) : (
+                                    <>
+                                      {item.subQuestions && item.subQuestions.length > 0 && (
+                                        <ul className="text-[11px] space-y-0.5" style={{ color: 'var(--fm-muted)' }}>
+                                          {item.subQuestions.map((sq) => <li key={sq}>{sq}</li>)}
+                                        </ul>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() => setOpenPackAnswerIds((p) => ({ ...p, [item.id]: !p[item.id] }))}
+                                        className="text-[11px] font-bold cursor-pointer"
+                                        style={{ color: 'var(--fm-gold)' }}
+                                      >
+                                        {showSol ? (isBn ? 'উত্তর লুকান' : 'Hide Answer') : (isBn ? 'উত্তর দেখুন' : 'Show Answer')}
+                                      </button>
+                                    </>
+                                  )}
+                                  {(ansPicked !== undefined || showSol) && (item.answer || item.explanation) && (
+                                    <div className="text-[11px] pt-1" style={{ color: 'var(--fm-green)' }}>
+                                      {item.answer} {item.explanation ? `— ${item.explanation}` : ''}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </section>
 
           <section className="xl:col-span-5 space-y-6">

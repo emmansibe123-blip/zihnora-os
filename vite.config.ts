@@ -61,6 +61,10 @@ export default defineConfig(() => {
           navigateFallbackDenylist: [/zihnora-offline\.html$/, /^\/api\//, /^\/\.netlify\//],
           runtimeCaching: [
             {
+              urlPattern: /\/version\.json/i,
+              handler: 'NetworkOnly',
+            },
+            {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',
               options: {

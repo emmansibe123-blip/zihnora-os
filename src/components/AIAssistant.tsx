@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   ClipboardList,
   Copy,
+  ImagePlus,
   Loader2,
   MessageSquareText,
   NotebookPen,
@@ -18,8 +19,10 @@ import {
   Target,
   Trash2,
   User,
+  X,
 } from 'lucide-react';
-import type { DigitalNote, FocusmateState } from '../types';
+import type { AcademicLevel, DigitalNote, FocusmateState } from '../types';
+import { compressStudyImageForAI } from '../utils/storage';
 
 interface AIAssistantProps {
   state: FocusmateState;
@@ -39,10 +42,11 @@ interface ChatMessage {
   id: string;
   role: 'user' | 'model';
   text: string;
+  hasImage?: boolean;
   saved?: boolean;
 }
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+const API_BASE = (import.meta.env?.VITE_API_BASE_URL || '').replace(/\/+$/, '');
 const CHAT_STORAGE_KEY = 'zihnora-ai-chat-v1';
 
 const SUBSCRIPT_DIGITS: Record<string, string> = {
@@ -205,7 +209,15 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
   const isBn = state.settings.language === 'bn';
   const [mode, setMode] = useState<AssistantMode>('chat');
   const [subject, setSubject] = useState(state.customSubjects[0] ?? 'Biology');
+  const [academicLevel, setAcademicLevel] = useState<AcademicLevel>(state.settings.academicLevel || 'hsc');
+  const [mcqCount, setMcqCount] = useState<5 | 10 | 20>(10);
   const [prompt, setPrompt] = useState('');
+  const [imageAttachment, setImageAttachment] = useState<{
+    mimeType: string;
+    data: string;
+    previewUrl: string;
+  } | null>(null);
+  const [imageBusy, setImageBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [answerText, setAnswerText] = useState<string | null>(null);
@@ -215,6 +227,35 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
 
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [savedMcqSet, setSavedMcqSet] = useState(false);
+
+  const handleAttachImageFile = async (file: Blob | null | undefined) => {
+    if (!file) return;
+    setImageBusy(true);
+    setErrorMsg(null);
+    try {
+      const compressed = await compressStudyImageForAI(file);
+      setImageAttachment(compressed);
+    } catch {
+      setErrorMsg(isBn ? 'ছবিটি প্রসেস করা যায়নি।' : 'Could not process the selected image.');
+    } finally {
+      setImageBusy(false);
+    }
+  };
+
+  const handlePasteImage = (e: React.ClipboardEvent) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].type.startsWith('image/')) {
+        const blob = items[i].getAsFile();
+        if (blob) {
+          e.preventDefault();
+          void handleAttachImageFile(blob);
+          break;
+        }
+      }
+    }
+  };
 
   // Interactive Multi-Turn Chat State (persisted across tab switches)
   const [chatInput, setChatInput] = useState('');
@@ -368,13 +409,26 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
   };
 
   const handleSendChat = async (textOverride?: string) => {
-    const msg = (textOverride ?? chatInput).trim();
-    if (!msg || loading) return;
+    const rawText = (textOverride ?? chatInput).trim();
+    if ((!rawText && !imageAttachment) || loading) return;
 
-    const userMsg: ChatMessage = { id: `u-${Date.now()}`, role: 'user', text: msg };
+    const currentImage = imageAttachment;
+    const msg =
+      rawText ||
+      (isBn
+        ? 'এই ছবির প্রশ্ন/টপিকটি মনোযোগ দিয়ে পড়ে ধাপে ধাপে সমাধান করে দাও।'
+        : 'Please read this image carefully and solve every question step by step.');
+
+    const userMsg: ChatMessage = {
+      id: `u-${Date.now()}`,
+      role: 'user',
+      text: rawText || (isBn ? '[বই/প্রশ্নের ছবি সংযুক্ত]' : '[Attached Study Photo]'),
+      hasImage: Boolean(currentImage),
+    };
     const nextHistory = [...chatMessages, userMsg];
     setChatMessages(nextHistory);
     if (!textOverride) setChatInput('');
+    if (currentImage) setImageAttachment(null);
     setLoading(true);
     setErrorMsg(null);
 
@@ -385,7 +439,9 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
         body: JSON.stringify({
           language: state.settings.language,
           subject,
+          academicLevel,
           message: msg,
+          image: currentImage ? { mimeType: currentImage.mimeType, data: currentImage.data } : undefined,
           history: chatMessages.map((m) => ({ role: m.role, text: m.text })),
           contextSummary: buildStudyContext(),
         }),
@@ -434,6 +490,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
         body: JSON.stringify({
           language: state.settings.language,
           subject,
+          academicLevel,
           message: lastUserMsg.text,
           history: priorHistory.map((m) => ({ role: m.role, text: m.text })),
           contextSummary: buildStudyContext(),
@@ -467,10 +524,14 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
     e.preventDefault();
     const effectivePrompt =
       prompt.trim() ||
-      (mode === 'strategy'
-        ? 'Analyze my weak chapters and unresolved mistakes, and build a focused 7-day study recovery plan.'
-        : '');
-    if (!effectivePrompt) return;
+      (imageAttachment
+        ? isBn
+          ? 'সংযুক্ত বই বা প্রশ্নের ছবিটি পড়ে ধাপে ধাপে সম্পূর্ণ সমাধান দাও।'
+          : 'Carefully read the attached textbook/question photo and solve it completely.'
+        : mode === 'strategy'
+          ? 'Analyze my weak chapters and unresolved mistakes, and build a focused 7-day study recovery plan.'
+          : '');
+    if (!effectivePrompt && !imageAttachment) return;
 
     setLoading(true);
     setErrorMsg(null);
@@ -488,7 +549,10 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
           mode,
           language: state.settings.language,
           subject,
+          academicLevel,
+          count: mode === 'mcq' ? mcqCount : undefined,
           prompt: effectivePrompt,
+          image: imageAttachment ? { mimeType: imageAttachment.mimeType, data: imageAttachment.data } : undefined,
           contextSummary: mode === 'strategy' ? buildStudyContext() : undefined,
         }),
       });
@@ -639,7 +703,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
         {mode === 'chat' ? (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <label className="text-xs font-bold" style={{ color: 'var(--fm-muted)' }}>
                   {isBn ? 'বিষয়:' : 'Subject:'}
                 </label>
@@ -651,6 +715,16 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
                   {['Biology', 'Physics', 'Chemistry', 'Higher Mathematics', 'English', 'ICT', 'General Knowledge', ...state.customSubjects].map((s) => (
                     <option key={s} value={s}>{s}</option>
                   ))}
+                </select>
+                <select
+                  value={academicLevel}
+                  onChange={(e) => setAcademicLevel(e.target.value as AcademicLevel)}
+                  className="fm-input px-3 py-1.5 text-xs font-semibold"
+                >
+                  <option value="junior">{isBn ? '৬ষ্ঠ–৮ম শ্রেণি' : 'Class 6–8'}</option>
+                  <option value="ssc">{isBn ? 'এসএসসি (৯ম–১০ম)' : 'SSC (9–10)'}</option>
+                  <option value="hsc">{isBn ? 'এইচএসসি (১১–১২)' : 'HSC (11–12)'}</option>
+                  <option value="admission">{isBn ? 'মেডিকেল / বিশ্ববিদ্যালয়' : 'Admission'}</option>
                 </select>
               </div>
               {chatMessages.length > 0 && (
@@ -835,27 +909,68 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
               <div ref={chatBottomRef} />
             </div>
 
+            {imageAttachment && (
+              <div className="flex items-center gap-3 p-2.5 rounded-xl border" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-cyan)' }}>
+                <img src={imageAttachment.previewUrl} alt="Study question attachment" className="w-12 h-12 rounded-lg object-cover border" style={{ borderColor: 'var(--fm-line)' }} />
+                <div className="flex-1 min-w-0 text-xs">
+                  <div className="font-bold" style={{ color: 'var(--fm-cyan)' }}>
+                    {isBn ? 'বই/প্রশ্নের ছবি সংযুক্ত হয়েছে' : 'Study photo attached'}
+                  </div>
+                  <div className="text-[11px]" style={{ color: 'var(--fm-muted)' }}>
+                    {isBn ? 'পাঠালে ZIHNORA AI ছবিটি পড়ে উত্তর দেবে।' : 'Send to let ZIHNORA AI read & solve.'}
+                  </div>
+                </div>
+                <button type="button" onClick={() => setImageAttachment(null)} className="p-1.5 cursor-pointer" style={{ color: 'var(--fm-red)' }}>
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
             <form
               onSubmit={(e) => {
                 e.preventDefault();
                 handleSendChat();
               }}
-              className="flex gap-2"
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                const file = e.dataTransfer.files?.[0];
+                if (file && file.type.startsWith('image/')) void handleAttachImageFile(file);
+              }}
+              className="flex flex-wrap sm:flex-nowrap gap-2"
             >
+              <label
+                className="fm-btn-secondary px-3 py-2.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0"
+                title={isBn ? 'বই বা প্রশ্নের ছবি আপলোড (বা Ctrl+V পেস্ট)' : 'Attach photo or paste screenshot'}
+              >
+                {imageBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <ImagePlus className="w-4 h-4" style={{ color: 'var(--fm-cyan)' }} />}
+                <span className="hidden sm:inline">{isBn ? 'ছবি' : 'Photo'}</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void handleAttachImageFile(f);
+                    e.target.value = '';
+                  }}
+                />
+              </label>
               <input
                 type="text"
                 value={chatInput}
                 onChange={(e) => setChatInput(e.target.value)}
+                onPaste={handlePasteImage}
                 placeholder={
                   isBn
-                    ? `${subject} নিয়ে যেকোনো প্রশ্ন লিখুন...`
-                    : `Ask anything about ${subject}...`
+                    ? `${subject} নিয়ে প্রশ্ন লিখুন বা ছবি পেস্ট (Ctrl+V) করুন...`
+                    : `Ask about ${subject} or paste/drop a textbook photo...`
                 }
-                className="fm-input flex-1 px-4 py-2.5 text-xs sm:text-sm"
+                className="fm-input flex-1 min-w-[180px] px-4 py-2.5 text-xs sm:text-sm"
               />
               <button
                 type="submit"
-                disabled={loading || !chatInput.trim()}
+                disabled={loading || (!chatInput.trim() && !imageAttachment)}
                 className="fm-btn-primary px-4 py-2.5 text-xs flex items-center gap-1.5 cursor-pointer shrink-0"
               >
                 {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
@@ -867,34 +982,83 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
           /* MODES 2-5: TOPIC EXPLAINER / NOTES / MCQ / WEAKNESS COACH */
           <>
             <form onSubmit={handleAskAI} className="space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
                 <select
                   value={subject}
                   onChange={(e) => setSubject(e.target.value)}
-                  className="fm-input px-3 py-2.5 text-xs"
+                  className="fm-input sm:col-span-3 px-3 py-2.5 text-xs"
                 >
                   {['Physics', 'Chemistry', 'Biology', 'Higher Mathematics', 'English', 'ICT', 'General Knowledge', ...state.customSubjects].map((s) => (
                     <option key={s} value={s}>{s}</option>
                   ))}
                 </select>
+                <select
+                  value={academicLevel}
+                  onChange={(e) => setAcademicLevel(e.target.value as AcademicLevel)}
+                  className="fm-input sm:col-span-2 px-2.5 py-2.5 text-xs"
+                >
+                  <option value="junior">{isBn ? '৬ষ্ঠ–৮ম' : 'Jr 6–8'}</option>
+                  <option value="ssc">SSC</option>
+                  <option value="hsc">HSC</option>
+                  <option value="admission">{isBn ? 'ভর্তি' : 'Adm.'}</option>
+                </select>
+                {mode === 'mcq' && (
+                  <select
+                    value={mcqCount}
+                    onChange={(e) => setMcqCount(Number(e.target.value) as 5 | 10 | 20)}
+                    className="fm-input sm:col-span-2 px-2.5 py-2.5 text-xs font-bold"
+                  >
+                    <option value={5}>{isBn ? '৫টি MCQ' : '5 MCQs'}</option>
+                    <option value={10}>{isBn ? '১০টি MCQ' : '10 MCQs'}</option>
+                    <option value={20}>{isBn ? '২০টি MCQ' : '20 MCQs'}</option>
+                  </select>
+                )}
                 <input
                   type="text"
                   value={prompt}
                   onChange={(e) => setPrompt(e.target.value)}
+                  onPaste={handlePasteImage}
                   placeholder={
                     mode === 'explain'
-                      ? isBn ? 'টপিক লিখুন (যেমন: কার্নো ইঞ্জিন / ক্রেবস চক্র)...' : 'Enter topic (e.g., Krebs Cycle, Gauss Law)...'
+                      ? isBn ? 'টপিক বা ছবির প্রশ্ন লিখুন...' : 'Enter topic or attach photo...'
                       : mode === 'notes'
-                        ? isBn ? 'লেকচারের মূল অংশ বা টপিক পেস্ট করুন...' : 'Paste raw lecture text or chapter summary...'
+                        ? isBn ? 'লেকচার বা অধ্যায়ের নাম...' : 'Paste lecture text or attach photo...'
                         : mode === 'mcq'
-                          ? isBn ? 'কোন অধ্যায়ের উপর ৫টি MCQ চান?' : 'Which topic for 5 practice MCQs?'
-                          : isBn ? 'বিশেষ লক্ষ্য লিখুন (অথবা খালি রাখুন)...' : 'Optional focus goal (or leave blank for auto-analysis)...'
+                          ? isBn ? `কোন অধ্যায়ের উপর ${mcqCount}টি MCQ চান?` : `Topic for ${mcqCount} MCQs...`
+                          : isBn ? 'বিশেষ লক্ষ্য লিখুন (ঐচ্ছিক)...' : 'Optional focus goal...'
                   }
-                  className="fm-input sm:col-span-2 px-3.5 py-2.5 text-xs"
+                  className={`fm-input ${mode === 'mcq' ? 'sm:col-span-5' : 'sm:col-span-7'} px-3.5 py-2.5 text-xs`}
                 />
               </div>
 
-              <div className="flex justify-end">
+              {imageAttachment && (
+                <div className="flex items-center gap-3 p-2.5 rounded-xl border" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-cyan)' }}>
+                  <img src={imageAttachment.previewUrl} alt="Attached study image" className="w-12 h-12 rounded-lg object-cover border" style={{ borderColor: 'var(--fm-line)' }} />
+                  <span className="text-xs font-bold flex-1" style={{ color: 'var(--fm-cyan)' }}>
+                    {isBn ? 'বই/প্রশ্নের ছবি সংযুক্ত' : 'Question/book photo attached'}
+                  </span>
+                  <button type="button" onClick={() => setImageAttachment(null)} className="p-1 cursor-pointer" style={{ color: 'var(--fm-red)' }}>
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="fm-btn-secondary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5 cursor-pointer">
+                  {imageBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ImagePlus className="w-3.5 h-3.5" style={{ color: 'var(--fm-cyan)' }} />}
+                  <span>{isBn ? 'বই/প্রশ্নের ছবি যুক্ত করুন' : 'Attach Textbook / Question Photo'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void handleAttachImageFile(f);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+
                 <button
                   type="submit"
                   disabled={loading}

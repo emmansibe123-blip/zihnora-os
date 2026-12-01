@@ -51,7 +51,7 @@ const IOM_BANGLA_SURAH_FILES: Record<number, string> = {
   41: '041 - Surah Fussilat - Bangla Translation by IOM.mp3',
   42: '042 - Surah Ash-Shura - Bangla Translation by IOM.mp3',
   43: '043 - Surah Az-Zukhruf - Bangla Translation by IOM.mp3',
-  44: '044 - Surah Ad-Dukhan - Bangla Translation by IOM.mp3.mp3',
+  44: '044 - Surah Ad-Dukhan - Bangla Translation by IOM.mp3',
   45: '045 - Surah Al-Jathiya - Bangla Translation by IOM.mp3',
   46: '046 - Surah Al-Ahqaf - Bangla Translation by IOM.mp3',
   47: '047 - Surah Muhammad - Bangla Translation by IOM.mp3',

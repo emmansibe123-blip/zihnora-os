@@ -54,20 +54,57 @@ export function getGeminiClient(): GoogleGenAI | null {
 
 export type AssistMode = 'explain' | 'notes' | 'mcq' | 'strategy';
 
+export interface ImageAttachmentPayload {
+  mimeType?: string;
+  data?: string;
+}
+
 export interface AssistRequestBody {
   mode?: AssistMode;
   subject?: string;
+  academicLevel?: string;
   language?: 'bn' | 'en';
   prompt?: string;
   contextSummary?: string;
+  count?: number;
+  image?: ImageAttachmentPayload | null;
 }
 
 export interface ChatRequestBody {
   language?: 'bn' | 'en';
   subject?: string;
+  academicLevel?: string;
   message?: string;
   history?: Array<{ role?: string; text?: string }>;
   contextSummary?: string;
+  image?: ImageAttachmentPayload | null;
+}
+
+function sanitizeImagePart(
+  img?: ImageAttachmentPayload | null
+): { inlineData: { mimeType: string; data: string } } | null {
+  if (!img || typeof img.data !== 'string' || !img.data.trim()) return null;
+  const raw = img.data.trim();
+  const base64 = raw.includes(',') ? raw.split(',').pop() || '' : raw;
+  if (!base64 || base64.length > 4_800_000) return null;
+  const mimeType =
+    typeof img.mimeType === 'string' && /^image\/(jpeg|jpg|png|webp|gif)$/i.test(img.mimeType)
+      ? img.mimeType
+      : 'image/jpeg';
+  return { inlineData: { mimeType, data: base64 } };
+}
+
+function formatAcademicLevelLabel(level?: string): string {
+  switch (level) {
+    case 'junior':
+      return 'Class 6–8 (নিম্ন মাধ্যমিক / Junior Secondary NCTB)';
+    case 'ssc':
+      return 'SSC (Class 9–10 NCTB Board Standard)';
+    case 'admission':
+      return 'Medical, DU & Engineering University Admission Standard';
+    default:
+      return 'HSC (Class 11–12 NCTB Board & Admission Standard)';
+  }
 }
 
 function extractReadableError(err: unknown): { status: number; message: string } {
@@ -88,7 +125,7 @@ function extractReadableError(err: unknown): { status: number; message: string }
           cleanMessage = String(parsed.error.message);
         }
       } catch {
-        // Keep raw message if not JSON
+        // Keep raw message
       }
     }
   }
@@ -179,7 +216,7 @@ function enrichBanglishPrompt(input: string): string {
 }
 
 function isDeepComprehensiveRequest(text: string): boolean {
-  return /ad+o\s*panto|adya\s*panto|basic\s*concept|formula|cq|mcq|all|full|detail|broad|deep|bistarito|boro|বিস্তারিত|বড়|দীর্ঘ|আদ্যোপান্ত|সব|সৃজনশীল|অধ্যায়/i.test(
+  return /ad+o\s*panto|adya\s*panto|basic\s*concept|formula|cq|mcq|all|full|detail|broad|deep|bistarito|boro|20|বিস্তারিত|বড়|দীর্ঘ|আদ্যোপান্ত|সব|সৃজনশীল|অধ্যায়/i.test(
     text
   );
 }
@@ -189,22 +226,22 @@ async function runWithModelRetry<T>(
   preferFastForDepth = false
 ): Promise<T> {
   const isVercel = Boolean(process.env.VERCEL);
+  const isNetlify = Boolean(process.env.NETLIFY);
   if (preferFastForDepth) {
-    if (isVercel) {
+    if (isVercel || !isNetlify) {
       try {
-        return await withTimeout(runner('gemini-4-hydrogen', true), 18000);
+        return await withTimeout(runner('gemini-4-hydrogen', true), 20000);
       } catch (err) {
         if (!isTransientDemandError(err) && !String(err).includes('MODEL_TIMEOUT')) {
           throw err;
         }
-        return await withTimeout(runner('gemini-3.1-flash-lite', false), 26000);
+        return await withTimeout(runner('gemini-3.1-flash-lite', false), 28000);
       }
     }
-    // Netlify 10s serverless budget: route directly to fast Flash Lite within 9.2s
     return await withTimeout(runner('gemini-3.1-flash-lite', false), 9200);
   }
-  const primaryTimeout = isVercel ? 9000 : 2500;
-  const fallbackTimeout = isVercel ? 20000 : 6800;
+  const primaryTimeout = isNetlify ? 2500 : 12000;
+  const fallbackTimeout = isNetlify ? 6800 : 22000;
   try {
     return await withTimeout(runner('gemini-4-hydrogen', true), primaryTimeout);
   } catch (err) {
@@ -216,10 +253,10 @@ async function runWithModelRetry<T>(
 }
 
 const ZIHNORA_IDENTITY_RULE =
-  'Identity & Cultural Tone: You are ZIHNORA AI, a warm, disciplined personal study mentor inside ZIHNORA (a Bangladeshi HSC/Medical/Engineering study & Salah companion). Greeting rule: ONLY say "ওয়ালাইকুমুস সালাম!" if the student explicitly said "Assalamu Alaikum" or "Salam"; for any other greeting ("hi", "hello", "kemon aso", etc.), ALWAYS begin with "আসসালামু আলাইকুম!" — NEVER say "নমস্কার". Address the student by name if shown in telemetry, keep pure casual greeting replies warm and concise (2–4 short sentences asking which chapter/topic to study today), and use authentic Bangladeshi academic Bengali (অধ্যায়, উদ্দীপক, সৃজনশীল, মেডিকেল ট্রিকস).';
+  'Identity & Cultural Tone: You are ZIHNORA AI, a warm, disciplined personal study mentor inside ZIHNORA (a Bangladeshi Junior/SSC/HSC/Admission study & Salah companion). Greeting rule: ONLY say "ওয়ালাইকুমুস সালাম!" if the student explicitly said "Assalamu Alaikum" or "Salam"; for any other greeting ("hi", "hello", "kemon aso", etc.), ALWAYS begin with "আসসালামু আলাইকুম!" — NEVER say "নমস্কার". Address the student by name if shown in telemetry, keep pure casual greeting replies warm and concise (2–4 short sentences asking which chapter/topic to study today), and use authentic Bangladeshi academic Bengali (অধ্যায়, উদ্দীপক, সৃজনশীল, মেডিকেল ট্রিকস).';
 
 const CLEAN_FORMAT_RULE =
-  `${ZIHNORA_IDENTITY_RULE} Write mathematical formulas in clean readable Unicode/plain notation (e.g., dQ = dU + dW, v = ds/dt, η = 1 - T₂/T₁, s = ut + ½at²) instead of raw LaTeX ($...$ or \\frac). Carefully interpret any Romanized Bengali (Banglish) chapter names accurately. Never give a lazy or overly short summary—deliver thorough, exam-ready HSC & Medical Admission depth.`;
+  `${ZIHNORA_IDENTITY_RULE} Write mathematical formulas in clean readable Unicode/plain notation (e.g., dQ = dU + dW, v = ds/dt, η = 1 - T₂/T₁, s = ut + ½at²) instead of raw LaTeX ($...$ or \\frac). Carefully interpret any Romanized Bengali (Banglish) chapter names accurately. Never give a lazy or overly short summary—deliver thorough, exam-ready depth calibrated to the student's academic level.`;
 
 export async function processAssistPayload(
   body: AssistRequestBody
@@ -241,14 +278,20 @@ export async function processAssistPayload(
       : 'explain';
   const language = body.language === 'bn' ? 'bn' : 'en';
   const subject = typeof body.subject === 'string' ? body.subject.trim().slice(0, 80) : 'General Study';
-  const userPrompt = typeof body.prompt === 'string' ? body.prompt.trim().slice(0, 4000) : '';
+  const levelLabel = formatAcademicLevelLabel(body.academicLevel);
+  const rawPrompt = typeof body.prompt === 'string' ? body.prompt.trim().slice(0, 4000) : '';
+  const imagePart = sanitizeImagePart(body.image);
+  const userPrompt =
+    rawPrompt || (imagePart ? 'Carefully inspect and solve every problem shown in this image step by step.' : '');
   const enrichedPrompt = enrichBanglishPrompt(userPrompt);
-  const deep = isDeepComprehensiveRequest(userPrompt);
+  const deep = isDeepComprehensiveRequest(userPrompt) || Boolean(imagePart);
   const contextSummary =
     typeof body.contextSummary === 'string' ? body.contextSummary.trim().slice(0, 1500) : '';
 
-  if (!userPrompt && mode !== 'strategy') {
-    return { status: 400, data: { error: 'Please enter a topic, lecture text, or question first.' } };
+  const mcqCount = Math.min(20, Math.max(5, Math.round(Number(body.count ?? 6) || 6)));
+
+  if (!userPrompt && !imagePart && mode !== 'strategy') {
+    return { status: 400, data: { error: 'Please enter a topic, question, or attach a textbook photo first.' } };
   }
 
   const langDirective =
@@ -258,14 +301,18 @@ export async function processAssistPayload(
 
   try {
     if (mode === 'mcq') {
+      const promptText = `Academic Level: ${levelLabel}\nSubject: ${subject}\nTopic / Syllabus Focus: ${enrichedPrompt}\nGenerate EXACTLY ${mcqCount} distinct high-yield multiple-choice questions calibrated for ${levelLabel} with 4 options each, the correct option index (0-3), and concise step-by-step explanations.`;
+      const contents = imagePart ? [imagePart, { text: promptText }] : promptText;
+
       const response = await runWithModelRetry(
         (model, useThinkingLow) =>
           ai.models.generateContent({
             model,
-            contents: `Subject: ${subject}\nTopic or Syllabus Focus: ${enrichedPrompt}\nGenerate 6 high-yield HSC / Medical Admission standard multiple-choice questions with 4 options each and clear step-by-step explanations.`,
+            contents,
             config: {
-              systemInstruction: `You are an expert HSC & Medical Admission tutor. ${langDirective} ${CLEAN_FORMAT_RULE} Output strictly valid JSON matching the schema.`,
+              systemInstruction: `You are an expert Bangladeshi academic tutor (${levelLabel}). ${langDirective} ${CLEAN_FORMAT_RULE} Output strictly valid JSON matching the schema with all ${mcqCount} questions.`,
               ...(useThinkingLow ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
+              maxOutputTokens: 8192,
               responseMimeType: 'application/json',
               responseSchema: {
                 type: Type.OBJECT,
@@ -304,17 +351,19 @@ export async function processAssistPayload(
       };
     }
 
-    const targetWords = process.env.VERCEL ? '800–1300 words' : '500–750 words';
-    let systemInstruction = `You are ZIHNORA Academic Study Tutor for serious HSC, Engineering, and Medical Admission students. ${langDirective} ${CLEAN_FORMAT_RULE} Format cleanly with clear headings and bullet points. Cover every requested concept, formula (with variables & units), worked mathematical examples, and exam traps thoroughly (around ${targetWords}).`;
-    let contents = `Subject: ${subject}\nRequest: ${enrichedPrompt}`;
+    const targetWords = process.env.NETLIFY ? '550–780 words' : '900–1450 words';
+    let systemInstruction = `You are ZIHNORA Academic Study Tutor for Bangladeshi ${levelLabel} students. ${langDirective} ${CLEAN_FORMAT_RULE} Format cleanly with clear headings and bullet points. Cover every requested concept, formula (with variables & units), worked mathematical/board examples, and exam traps thoroughly (around ${targetWords}). If an image is attached, transcribe the exact visible question/equation/diagram carefully and solve it completely step-by-step.`;
+    let promptText = `Academic Level: ${levelLabel}\nSubject: ${subject}\nRequest: ${enrichedPrompt}`;
 
     if (mode === 'notes') {
-      systemInstruction = `You transform raw lecture transcripts, textbook paragraphs, or chapter topics into thorough, exam-ready revision notes with Key Definitions, Core Laws & Formulas (with units), Common Exam Traps, and 4 Active Recall Prompts. ${langDirective} ${CLEAN_FORMAT_RULE} Aim for rich clarity (around 500–700 words).`;
-      contents = `Subject: ${subject}\nLecture / Material:\n${enrichedPrompt}`;
+      systemInstruction = `You transform raw lecture transcripts, textbook photos/paragraphs, or chapter topics into thorough, exam-ready revision notes for ${levelLabel} with Key Definitions, Core Laws & Formulas (with units), Common Exam Traps, and 5 Active Recall Prompts. ${langDirective} ${CLEAN_FORMAT_RULE} Aim for rich clarity (around 600–900 words).`;
+      promptText = `Academic Level: ${levelLabel}\nSubject: ${subject}\nLecture / Material:\n${enrichedPrompt}`;
     } else if (mode === 'strategy') {
-      systemInstruction = `You are a precision academic coach. Analyze the student's actual focus minutes, weak subjects, exam countdowns, and mistakes to provide a concrete, actionable 7-day corrective study plan with daily targets. ${langDirective} ${CLEAN_FORMAT_RULE} Aim for 450–600 words.`;
-      contents = `Student Academic Telemetry:\n${contextSummary || 'No logged sessions yet.'}\n\nStudent Question/Goal: ${enrichedPrompt || 'Build my prioritized weekly recovery and revision plan.'}`;
+      systemInstruction = `You are a precision academic coach. Analyze the student's actual focus minutes, weak subjects, exam countdowns, and mistakes to provide a concrete, actionable 7-day corrective study plan with daily targets for ${levelLabel}. ${langDirective} ${CLEAN_FORMAT_RULE} Aim for 500–700 words.`;
+      promptText = `Academic Level: ${levelLabel}\nStudent Academic Telemetry:\n${contextSummary || 'No logged sessions yet.'}\n\nStudent Question/Goal: ${enrichedPrompt || 'Build my prioritized weekly recovery and revision plan.'}`;
     }
+
+    const contents = imagePart ? [imagePart, { text: promptText }] : promptText;
 
     const response = await runWithModelRetry(
       (model, useThinkingLow) =>
@@ -323,6 +372,7 @@ export async function processAssistPayload(
           contents,
           config: {
             systemInstruction,
+            maxOutputTokens: 8192,
             ...(useThinkingLow ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
           },
         }),
@@ -362,27 +412,34 @@ export async function processChatPayload(
   }
 
   const language = body.language === 'bn' ? 'bn' : 'en';
+  const levelLabel = formatAcademicLevelLabel(body.academicLevel);
   const subject =
     typeof body.subject === 'string' && body.subject.trim()
       ? body.subject.trim().slice(0, 80)
-      : 'General HSC / Medical Study';
-  const rawMessage = typeof body.message === 'string' ? body.message.trim().slice(0, 3000) : '';
+      : 'General Study';
+  const imagePart = sanitizeImagePart(body.image);
+  const rawMessage =
+    typeof body.message === 'string' && body.message.trim()
+      ? body.message.trim().slice(0, 3500)
+      : imagePart
+        ? 'Please read this image carefully, explain all visible concepts/questions, and provide step-by-step solutions.'
+        : '';
   const message = enrichBanglishPrompt(rawMessage);
-  const deep = isDeepComprehensiveRequest(rawMessage);
+  const deep = isDeepComprehensiveRequest(rawMessage) || Boolean(imagePart);
   const contextSummary =
     typeof body.contextSummary === 'string' ? body.contextSummary.trim().slice(0, 1200) : '';
 
-  if (!rawMessage) {
-    return { status: 400, data: { error: 'Please write a question or message first.' } };
+  if (!rawMessage && !imagePart) {
+    return { status: 400, data: { error: 'Please write a question or attach an image first.' } };
   }
 
   const langDirective =
     language === 'bn'
-      ? 'Respond primarily in clear, natural standard Bengali (বাংলা), keeping essential scientific/medical terms alongside in English so Bangladeshi HSC/Medical students master both.'
+      ? 'Respond primarily in clear, natural standard Bengali (বাংলা), keeping essential scientific/medical terms alongside in English so Bangladeshi students master both.'
       : 'Respond in clear, encouraging academic English with step-by-step explanations.';
 
-  const chatDepthWords = process.env.VERCEL ? '900–1400 words' : '550–750 words';
-  const systemInstruction = `You are ZIHNORA AI Study Tutor, an expert personal tutor for Bangladeshi HSC, Engineering, and Medical Admission students. Subject focus: ${subject}. ${langDirective} ${CLEAN_FORMAT_RULE} Use clear headings and structured bullet points. When the student asks for comprehensive, broad, or A-to-Z coverage (e.g. Basic Concept, Formula, CQ, MCQ, broad/বিস্তারিত), deliver thorough, complete exam-ready content (around ${chatDepthWords}): cover all core concepts & laws clearly, list all essential formulas with symbol meanings & units, include 2 worked HSC Board-standard CQ examples (উদ্দীপক + গ ও ঘ উত্তর), and 5 exam-level MCQs with answers & short explanations.${contextSummary ? `\nStudent telemetry:\n${contextSummary}` : ''}`;
+  const chatDepthWords = process.env.NETLIFY ? '600–850 words' : '950–1600 words';
+  const systemInstruction = `You are ZIHNORA AI Study Tutor, an expert personal tutor for Bangladeshi ${levelLabel} students. Subject focus: ${subject}. ${langDirective} ${CLEAN_FORMAT_RULE} Use clear headings and structured bullet points. When an image/photo of a textbook page, question, math problem, or handwritten note is attached, accurately read all Bengali/English text and equations inside the photo and solve it completely step by step. When the student asks for comprehensive, broad, or A-to-Z coverage (e.g. Basic Concept, Formula, CQ, MCQ, broad/বিস্তারিত), deliver thorough, complete exam-ready content (around ${chatDepthWords}): cover all core concepts & laws clearly, list all essential formulas with symbol meanings & units, include 2 worked Board-standard CQ examples (উদ্দীপক + গ ও ঘ উত্তর), and 5–10 exam-level MCQs with answers & short explanations.${contextSummary ? `\nStudent telemetry:\n${contextSummary}` : ''}`;
 
   const rawHistory = Array.isArray(body.history) ? body.history.slice(-12) : [];
   const formattedHistory = rawHistory
@@ -392,18 +449,35 @@ export async function processChatPayload(
       parts: [{ text: String(h.text).slice(0, 2500) }],
     }));
 
+  const currentParts = imagePart ? [imagePart, { text: message }] : [{ text: message }];
+
   try {
     const response = await runWithModelRetry(
       async (model, useThinkingLow) => {
-        const chat = ai.chats.create({
+        if (formattedHistory.length > 0 && !imagePart) {
+          const chat = ai.chats.create({
+            model,
+            history: formattedHistory,
+            config: {
+              systemInstruction,
+              maxOutputTokens: 8192,
+              ...(useThinkingLow ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
+            },
+          });
+          return chat.sendMessage({ message });
+        }
+        return ai.models.generateContent({
           model,
-          history: formattedHistory,
+          contents: [
+            ...formattedHistory,
+            { role: 'user' as const, parts: currentParts },
+          ],
           config: {
             systemInstruction,
+            maxOutputTokens: 8192,
             ...(useThinkingLow ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
           },
         });
-        return chat.sendMessage({ message });
       },
       deep
     );

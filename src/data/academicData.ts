@@ -1,4 +1,4 @@
-import type { AcademicMode, FocusmateState } from '../types';
+import type { AcademicLevel, AcademicMode, FocusmateState } from '../types';
 import { calculateStreak, createEmptySalahLog, getDateKey } from '../utils/storage';
 
 export interface SyllabusPresetItem {
@@ -7,6 +7,31 @@ export interface SyllabusPresetItem {
   lecturesTotal: number;
   lectureAvgMinutes: number;
 }
+
+export const JUNIOR_PRESET_CHAPTERS: SyllabusPresetItem[] = [
+  { subject: 'Science', chapterName: 'Scientific Process, Cell & Living Organisms (কোষ ও জীবজগৎ)', lecturesTotal: 8, lectureAvgMinutes: 35 },
+  { subject: 'Science', chapterName: 'Force, Energy & Simple Machines (বল ও শক্তি)', lecturesTotal: 8, lectureAvgMinutes: 35 },
+  { subject: 'Science', chapterName: 'Matter, Atoms & Acids-Bases (পদার্থ ও অম্ল-ক্ষার)', lecturesTotal: 9, lectureAvgMinutes: 40 },
+  { subject: 'Mathematics', chapterName: 'Patterns, Fractions & Ratio-Proportion (প্যাটার্ন ও অনুপাত)', lecturesTotal: 10, lectureAvgMinutes: 40 },
+  { subject: 'Mathematics', chapterName: 'Algebraic Expressions & Equations (বীজগাণিতিক রাশি)', lecturesTotal: 12, lectureAvgMinutes: 40 },
+  { subject: 'Mathematics', chapterName: 'Geometry: Triangles, Quadrilaterals & Circles (জ্যামিতি)', lecturesTotal: 10, lectureAvgMinutes: 40 },
+  { subject: 'English', chapterName: 'Parts of Speech, Tense & Voice Transformation', lecturesTotal: 10, lectureAvgMinutes: 35 },
+  { subject: 'ICT', chapterName: 'Computer Basics, Internet & Safe Digital World', lecturesTotal: 6, lectureAvgMinutes: 30 },
+  { subject: 'Bangla', chapterName: 'ব্যাকরণ: সন্ধি, সমাস, উপসর্গ ও ভাবসম্প্রসারণ', lecturesTotal: 8, lectureAvgMinutes: 35 },
+];
+
+export const SSC_PRESET_CHAPTERS: SyllabusPresetItem[] = [
+  { subject: 'Physics', chapterName: 'Physical Quantities, Motion & Force (গতি ও বল)', lecturesTotal: 12, lectureAvgMinutes: 45 },
+  { subject: 'Physics', chapterName: 'Work, Power, Energy & Pressure (কাজ, শক্তি ও চাপ)', lecturesTotal: 10, lectureAvgMinutes: 45 },
+  { subject: 'Physics', chapterName: 'Reflection, Refraction & Electricity (আলোক ও তড়িৎ)', lecturesTotal: 14, lectureAvgMinutes: 45 },
+  { subject: 'Chemistry', chapterName: 'Structure of Matter & Periodic Table (পদার্থের গঠন ও পর্যায় সারণি)', lecturesTotal: 12, lectureAvgMinutes: 45 },
+  { subject: 'Chemistry', chapterName: 'Chemical Bonds, Mole Concept & Equations (রাসায়নিক বন্ধন ও মোল)', lecturesTotal: 12, lectureAvgMinutes: 50 },
+  { subject: 'Chemistry', chapterName: 'Mineral Resources & Hydrocarbons (হাইড্রোকার্বন)', lecturesTotal: 10, lectureAvgMinutes: 45 },
+  { subject: 'Biology', chapterName: 'Bioenergetics, Transport & Coordination (জীবনীশক্তি ও পরিবহন)', lecturesTotal: 12, lectureAvgMinutes: 45 },
+  { subject: 'Higher Mathematics', chapterName: 'Sets, Trigonometry & Coordinate Geometry (ত্রিকোণমিতি ও জ্যামিতি)', lecturesTotal: 14, lectureAvgMinutes: 50 },
+  { subject: 'English', chapterName: 'SSC Grammar: Narration, Tag Questions, Completing Sentences', lecturesTotal: 10, lectureAvgMinutes: 40 },
+  { subject: 'ICT', chapterName: 'ICT in Society, Multimedia, Spreadsheet & Troubleshooting', lecturesTotal: 8, lectureAvgMinutes: 35 },
+];
 
 export const HSC_PRESET_CHAPTERS: SyllabusPresetItem[] = [
   { subject: 'Physics', chapterName: 'Vector & Kinematics (ভেক্টর ও গতিবিদ্যা)', lecturesTotal: 12, lectureAvgMinutes: 50 },
@@ -40,13 +65,23 @@ export const MEDICAL_PRESET_CHAPTERS: SyllabusPresetItem[] = [
   { subject: 'General Knowledge', chapterName: 'Bangladesh Liberation War, Geography & Current Affairs', lecturesTotal: 10, lectureAvgMinutes: 35 },
 ];
 
+export function getPresetChaptersForLevel(level: AcademicLevel): SyllabusPresetItem[] {
+  if (level === 'junior') return JUNIOR_PRESET_CHAPTERS;
+  if (level === 'ssc') return SSC_PRESET_CHAPTERS;
+  if (level === 'admission') return MEDICAL_PRESET_CHAPTERS;
+  return HSC_PRESET_CHAPTERS;
+}
+
 export function getPresetChaptersForMode(mode: AcademicMode): SyllabusPresetItem[] {
-  return mode === 'medical' ? MEDICAL_PRESET_CHAPTERS : HSC_PRESET_CHAPTERS;
+  if (mode === 'junior') return JUNIOR_PRESET_CHAPTERS;
+  if (mode === 'ssc') return SSC_PRESET_CHAPTERS;
+  if (mode === 'medical' || mode === 'admission') return MEDICAL_PRESET_CHAPTERS;
+  return HSC_PRESET_CHAPTERS;
 }
 
 export interface PracticeMCQItem {
   id: string;
-  mode: 'hsc' | 'medical';
+  mode: 'junior' | 'ssc' | 'hsc' | 'medical' | 'admission';
   subject: string;
   topic: string;
   question: string;
@@ -56,6 +91,46 @@ export interface PracticeMCQItem {
 }
 
 export const PRACTICE_MCQ_BANK: PracticeMCQItem[] = [
+  {
+    id: 'mcq-jr-1',
+    mode: 'junior',
+    subject: 'Science',
+    topic: 'Cell & Organisms',
+    question: 'উদ্ভিদ কোষে সালোকসংশ্লেষণ প্রক্রিয়ায় খাদ্য তৈরির প্রধান অঙ্গাণু কোনটি?',
+    options: ['মাইটোকন্ড্রিয়া', 'ক্লোরোপ্লাস্ট', 'রাইবোজোম', 'গলগি বডি'],
+    correctIndex: 1,
+    explanation: 'ক্লোরোপ্লাস্টের ক্লোরোফিল সূর্যালোক শোষণ করে উদ্ভিদের জন্য শর্করা জাতীয় খাদ্য তৈরি করে।',
+  },
+  {
+    id: 'mcq-jr-2',
+    mode: 'junior',
+    subject: 'Mathematics',
+    topic: 'Algebra',
+    question: 'যদি a + b = 7 এবং ab = 10 হয়, তবে a² + b² এর মান কত?',
+    options: ['19', '29', '39', '49'],
+    correctIndex: 1,
+    explanation: 'a² + b² = (a + b)² - 2ab = 7² - 2(10) = 49 - 20 = 29।',
+  },
+  {
+    id: 'mcq-ssc-1',
+    mode: 'ssc',
+    subject: 'Physics',
+    topic: 'Motion',
+    question: 'স্থির অবস্থান থেকে 4 m/s² সুষম ত্বরণে চলন্ত একটি গাড়ির 5 সেকেন্ড পর বেগ কত হবে?',
+    options: ['10 m/s', '16 m/s', '20 m/s', '25 m/s'],
+    correctIndex: 2,
+    explanation: 'v = u + at = 0 + 4 × 5 = 20 m/s।',
+  },
+  {
+    id: 'mcq-ssc-2',
+    mode: 'ssc',
+    subject: 'Chemistry',
+    topic: 'Mole Concept',
+    question: 'STP-তে ১ মোল কার্বন ডাই-অক্সাইড (CO₂) গ্যাসের আয়তন কত লিটার?',
+    options: ['11.2 L', '22.4 L', '24.8 L', '44.0 L'],
+    correctIndex: 1,
+    explanation: 'প্রমাণ তাপমাত্রা ও চাপে (STP) যেকোনো ১ মোল আদর্শ গ্যাসের আয়তন 22.4 লিটার।',
+  },
   {
     id: 'mcq-med-1',
     mode: 'medical',
@@ -200,6 +275,7 @@ export const PRACTICE_MCQ_BANK: PracticeMCQItem[] = [
 
 export interface PracticeCQItem {
   id: string;
+  level?: AcademicLevel;
   subject: string;
   chapter: string;
   stem: string;
@@ -209,7 +285,25 @@ export interface PracticeCQItem {
 
 export const PRACTICE_CQ_BANK: PracticeCQItem[] = [
   {
+    id: 'cq-ssc-1',
+    level: 'ssc',
+    subject: 'Physics (SSC)',
+    chapter: 'কাজ, ক্ষমতা ও শক্তি',
+    stem: '50 kg ভরের একজন শিক্ষার্থী 20 সেকেন্ডে 25টি সিঁড়ি বেয়ে ছাদে ওঠে। প্রতিটি সিঁড়ির উচ্চতা 20 cm (g = 9.8 m/s²)।',
+    subQuestions: [
+      '(ক) ক্ষমতার সংজ্ঞা দাও। (১ নম্বর)',
+      '(খ) কোনো বস্তুর গতিশক্তি কখনো ঋণাত্মক হতে পারে না কেন? (২ নম্বর)',
+      '(গ/ঘ) শিক্ষার্থীটির কৃতকাজ ও ক্ষমতা নির্ণয় করো এবং সে কত উচ্চতায় উঠেছে তা গাণিতিকভাবে দেখাও।',
+    ],
+    keyPoints: [
+      'মোট উচ্চতা h = 25 × 0.20 m = 5 m।',
+      'কৃতকাজ W = mgh = 50 × 9.8 × 5 = 2450 J।',
+      'ক্ষমতা P = W/t = 2450 / 20 = 122.5 W।',
+    ],
+  },
+  {
     id: 'cq-phy-1',
+    level: 'hsc',
     subject: 'Physics',
     chapter: 'Newtonian Mechanics & Work-Energy',
     stem: 'A 2 kg block starts from rest at the top of a smooth 30° inclined plane of length 10 m and slides down onto a rough horizontal floor (μ = 0.25).',
@@ -226,6 +320,7 @@ export const PRACTICE_CQ_BANK: PracticeCQItem[] = [
   },
   {
     id: 'cq-bio-1',
+    level: 'hsc',
     subject: 'Biology',
     chapter: 'Human Physiology · Circulation',
     stem: 'During cardiac auscultation, a physician measures a resting heart rate of 75 beats/min and stroke volume of 70 mL in an adult athlete.',
@@ -242,6 +337,7 @@ export const PRACTICE_CQ_BANK: PracticeCQItem[] = [
   },
   {
     id: 'cq-chem-1',
+    level: 'hsc',
     subject: 'Chemistry',
     chapter: 'Acid-Base Equilibrium',
     stem: '25 mL of 0.1 M CH₃COOH (Ka = 1.8 × 10⁻⁵) is mixed with 25 mL of 0.1 M CH₃COONa solution at 25°C.',

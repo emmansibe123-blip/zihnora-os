@@ -188,7 +188,14 @@ export const ChallengeArena: React.FC<ChallengeArenaProps> = ({
       setSolvedCount((c) => c + 1);
       setShowSteps(true);
       playChime('focusStart', state.settings, true);
-      setResult({ ok: true, msg: evalRes.feedback, explanation: current.item.explanation });
+      setResult({
+        ok: true,
+        msg: evalRes.feedback,
+        explanation:
+          isBn && current.item.explanationBn
+            ? current.item.explanationBn
+            : current.item.explanation,
+      });
     } else {
       setWrongCountOnCurrent((w) => w + 1);
       setResult({
@@ -196,17 +203,31 @@ export const ChallengeArena: React.FC<ChallengeArenaProps> = ({
         msg: `${evalRes.feedback} (${
           isBn ? '১/৩/৭/১৫/৩০ দিনের রিভিউতে যুক্ত' : 'Queued for 1d/3d/7d/15d/30d review'
         })`,
+        explanation:
+          wrongCountOnCurrent >= 1
+            ? isBn && current.item.explanationBn
+              ? current.item.explanationBn
+              : current.item.explanation
+            : undefined,
       });
     }
   };
 
   const stepBreakdown = useMemo(() => {
-    const exp = current.item.explanation;
+    const explicitSteps =
+      isBn && current.item.stepsBn && current.item.stepsBn.length > 0
+        ? current.item.stepsBn
+        : current.item.steps;
+    if (explicitSteps && explicitSteps.length > 0) return explicitSteps;
+    const exp =
+      isBn && current.item.explanationBn
+        ? current.item.explanationBn
+        : current.item.explanation;
     return exp
-      .split(/[.;⇒]|(?:\s+then\s+)/i)
+      .split(/[.;⇒।]|(?:\s+then\s+)/i)
       .map((s) => s.trim())
       .filter((s) => s.length > 2);
-  }, [current.item.explanation]);
+  }, [current.item.explanation, current.item.explanationBn, current.item.steps, current.item.stepsBn, isBn]);
 
   return (
     <div className="space-y-6">
@@ -322,8 +343,13 @@ export const ChallengeArena: React.FC<ChallengeArenaProps> = ({
               </span>
             </div>
             <p className="text-base sm:text-lg font-semibold leading-relaxed">
-              {current.item.question}
+              {isBn && current.item.questionBn ? current.item.questionBn : current.item.question}
             </p>
+            {isBn && current.item.questionBn && (
+              <p className="text-xs leading-relaxed" style={{ color: 'var(--fm-muted)' }}>
+                {current.item.question}
+              </p>
+            )}
 
             {/* Quick Option Chips if IQ prompt includes MCQ options */}
             {current.kind === 'IQ' && current.item.options && (
@@ -357,7 +383,7 @@ export const ChallengeArena: React.FC<ChallengeArenaProps> = ({
 
             {wrongCountOnCurrent > 0 && showHint && (
               <div className="p-3 rounded-xl border text-xs" style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)', color: 'var(--fm-gold)' }}>
-                {current.item.hint}
+                {isBn && current.item.hintBn ? current.item.hintBn : current.item.hint}
               </div>
             )}
 

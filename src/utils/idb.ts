@@ -4,6 +4,7 @@ const DB_NAME = 'zihnora_vault_db';
 const DB_VERSION = 1;
 const STORE_SNAPSHOTS = 'snapshots';
 const STORE_RESOURCES = 'resource_files';
+const LIVE_MIRROR_ID = 'zihnora-live-state-mirror';
 
 export interface StateSnapshotMeta {
   id: string;
@@ -42,6 +43,45 @@ function openVaultDB(): Promise<IDBDatabase> {
   });
 }
 
+export async function saveLiveStateToIDB(state: FocusmateState): Promise<void> {
+  try {
+    const db = await openVaultDB();
+    const raw = JSON.stringify(state);
+    const meta: StateSnapshotMeta = {
+      id: LIVE_MIRROR_ID,
+      label: 'Auto-Mirror Live State',
+      createdAt: Date.now(),
+      sizeKb: Math.round((new Blob([raw]).size / 1024) * 10) / 10,
+      payload: state,
+    };
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_SNAPSHOTS, 'readwrite');
+      tx.objectStore(STORE_SNAPSHOTS).put(meta);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // Ignore IDB errors silently
+  }
+}
+
+export async function loadLiveStateFromIDB(): Promise<FocusmateState | null> {
+  try {
+    const db = await openVaultDB();
+    const entry = await new Promise<StateSnapshotMeta | null>((resolve, reject) => {
+      const tx = db.transaction(STORE_SNAPSHOTS, 'readonly');
+      const req = tx.objectStore(STORE_SNAPSHOTS).get(LIVE_MIRROR_ID);
+      req.onsuccess = () => resolve((req.result as StateSnapshotMeta) ?? null);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    return entry?.payload ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export async function saveSnapshotToIDB(label: string, state: FocusmateState): Promise<StateSnapshotMeta | null> {
   try {
     const db = await openVaultDB();
@@ -61,7 +101,7 @@ export async function saveSnapshotToIDB(label: string, state: FocusmateState): P
       tx.onerror = () => reject(tx.error);
     });
 
-    // Keep last 12 snapshots to avoid unbounded storage growth
+    // Keep last 12 manual snapshots (never evict the live mirror)
     const all = await listSnapshotsFromIDB();
     if (all.length > 12) {
       const toDelete = all.slice(12);
@@ -87,7 +127,9 @@ export async function listSnapshotsFromIDB(): Promise<StateSnapshotMeta[]> {
       req.onerror = () => reject(req.error);
     });
     db.close();
-    return items.sort((a, b) => b.createdAt - a.createdAt);
+    return items
+      .filter((item) => item.id !== LIVE_MIRROR_ID)
+      .sort((a, b) => b.createdAt - a.createdAt);
   } catch {
     return [];
   }

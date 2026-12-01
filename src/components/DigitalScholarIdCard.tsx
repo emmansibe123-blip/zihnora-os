@@ -149,12 +149,22 @@ export const DigitalScholarIdCard: React.FC<DigitalScholarIdCardProps> = ({
               <h3 className="font-display text-lg font-black text-white truncate leading-tight">
                 {ownerName}
               </h3>
-              <div className="inline-block px-2 py-0.5 rounded-md text-[11px] font-bold bg-white/10 text-cyan-300 border border-cyan-500/20">
-                {rank}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="inline-block px-2 py-0.5 rounded-md text-[11px] font-bold bg-white/10 text-cyan-300 border border-cyan-500/20">
+                  {rank}
+                </span>
+                <span className="inline-block px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-400/10 text-amber-300 border border-amber-400/25 uppercase">
+                  {state.settings.academicLevel || 'HSC'}
+                </span>
               </div>
               <p className="text-xs text-slate-400 truncate">
-                {profile.targetExam || 'HSC & Admission Candidate'}
+                {profile.targetExam || 'Academic & Admission Scholar'}
               </p>
+              {state.settings.unlockedBatches?.length > 0 && (
+                <p className="text-[10px] text-emerald-300 truncate font-mono-num">
+                  Batches: {state.settings.unlockedBatches.join(' · ')}
+                </p>
+              )}
               <p className="font-mono text-[10px] text-slate-500">
                 ID: {studentUid}
               </p>

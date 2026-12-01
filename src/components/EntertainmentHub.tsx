@@ -8,6 +8,7 @@ import {
   Play,
   Sparkles,
   Trophy,
+  Wind,
   Zap,
 } from 'lucide-react';
 import type { AmbientSoundType, EntertainStats, FocusmateState } from '../types';
@@ -24,33 +25,48 @@ interface EntertainmentHubProps {
 const TRIVIA_BANK = [
   {
     q: 'Which Surah is known as the "Heart of the Quran" (قلب القرآن)?',
+    qBn: 'পবিত্র কুরআনের কোন সূরাকে "কুরআনের হৃদয়" (قلب القرآن) বলা হয়?',
     options: ['Surah Al-Mulk', 'Surah Ya-Sin', 'Surah Ar-Rahman', 'Surah Al-Kahf'],
+    optionsBn: ['সূরা আল-মুলক', 'সূরা ইয়াসিন', 'সূরা আর-রহমান', 'সূরা আল-কাহফ'],
     correct: 1,
     info: 'Surah Ya-Sin (Chapter 36) is famously referred to as the heart of the Quran in classical Islamic tradition.',
+    infoBn: 'ক্ল্যাসিক্যাল ইসলামী বর্ণনায় সূরা ইয়াসিন (৩৬তম সূরা)-কে কুরআনের হৃদয় হিসেবে উল্লেখ করা হয়।',
   },
   {
     q: 'What is the approximate speed of light in vacuum?',
+    qBn: 'শূন্য মাধ্যমে আলোর আনুমানিক বেগ কত?',
     options: ['3 × 10⁶ m/s', '3 × 10⁸ m/s', '1.5 × 10⁸ m/s', '3 × 10⁵ m/s'],
+    optionsBn: ['3 × 10⁶ m/s', '3 × 10⁸ m/s', '1.5 × 10⁸ m/s', '3 × 10⁵ m/s'],
     correct: 1,
     info: 'Light travels at ~299,792,458 m/s (≈ 3 × 10⁸ m/s) in vacuum.',
+    infoBn: 'শূন্য মাধ্যমে আলোর বেগ প্রায় ২,৯৯,৭৯২,৪৫৮ মি./সে. (≈ ৩ × ১০⁸ মি./সে.)।',
   },
   {
     q: 'How many Surahs are in the Holy Quran?',
+    qBn: 'পবিত্র কুরআনে মোট কয়টি সূরা রয়েছে?',
     options: ['110', '112', '114', '120'],
+    optionsBn: ['১১০টি', '১১২টি', '১১৪টি', '১২০টি'],
     correct: 2,
     info: 'There are 114 Surahs in the Holy Quran, beginning with Al-Fatihah and ending with An-Nas.',
+    infoBn: 'পবিত্র কুরআনে মোট ১১৪টি সূরা রয়েছে—আল-ফাতিহা দিয়ে শুরু এবং আন-নাস দিয়ে সমাপ্ত।',
   },
   {
     q: 'Which mathematician introduced the systematic study of Algebra ("Al-Jabr")?',
+    qBn: 'কোন মুসলিম গণিতবিদ প্রথম পদ্ধতিগতভাবে বীজগণিত বা "আল-জাবর" প্রবর্তন করেন?',
     options: ['Al-Khwarizmi', 'Ibn Sina', 'Al-Biruni', 'Omar Khayyam'],
+    optionsBn: ['আল-খোয়ারিজমি', 'ইবনে সিনা', 'আল-বিরুনি', 'ওমর খৈয়াম'],
     correct: 0,
     info: 'Muhammad ibn Musa al-Khwarizmi wrote "Kitab al-Jabr wal-Muqabala" in 9th-century Baghdad.',
+    infoBn: 'নবম শতাব্দীতে বাগদাদে মুহাম্মদ ইবনে মুসা আল-খোয়ারিজমি "কিতাব আল-জাবর ওয়াল-মুকাবালা" রচনা করেন।',
   },
   {
     q: 'Which vitamin is primarily synthesized when human skin is exposed to morning sunlight?',
+    qBn: 'সকালের রোদে মানব ত্বকে প্রাকৃতিকভাবে কোন ভিটামিন তৈরি হয়?',
     options: ['Vitamin A', 'Vitamin C', 'Vitamin D', 'Vitamin K'],
+    optionsBn: ['ভিটামিন এ', 'ভিটামিন সি', 'ভিটামিন ডি', 'ভিটামিন কে'],
     correct: 2,
     info: 'UVB rays convert 7-dehydrocholesterol in the skin into Vitamin D3.',
+    infoBn: 'সূর্যালোকের UVB রশ্মি ত্বকের ৭-ডিহাইড্রোকোলেস্টেরলকে ভিটামিন D3-তে রূপান্তরিত করে।',
   },
 ];
 
@@ -87,6 +103,11 @@ export const EntertainmentHub: React.FC<EntertainmentHubProps> = ({
   const [triviaIdx, setTriviaIdx] = useState(0);
   const [triviaPicked, setTriviaPicked] = useState<number | null>(null);
 
+  // 4. Guided Box Breathing (4-4-4-4)
+  const [breathRunning, setBreathRunning] = useState(false);
+  const [breathStepIdx, setBreathStepIdx] = useState(0); // 0=Inhale, 1=Hold, 2=Exhale, 3=Hold
+  const [breathCountdown, setBreathCountdown] = useState(4);
+
   const timeoutsRef = useRef<number[]>([]);
 
   const clearScheduledTimeouts = () => {
@@ -97,6 +118,24 @@ export const EntertainmentHub: React.FC<EntertainmentHubProps> = ({
   useEffect(() => {
     return () => clearScheduledTimeouts();
   }, []);
+
+  useEffect(() => {
+    if (!breathRunning) return;
+    const id = window.setInterval(() => {
+      setBreathCountdown((c) => {
+        if (c > 1) return c - 1;
+        setBreathStepIdx((prev) => {
+          const next = (prev + 1) % 4;
+          if (next === 0) {
+            onUpdateStats({ breathingSessions: (state.entertainStats.breathingSessions ?? 0) + 1 });
+          }
+          return next;
+        });
+        return 4;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [breathRunning, onUpdateStats, state.entertainStats.breathingSessions]);
 
   const [isReciting, setIsReciting] = useState(recitationPlayer.isPlaying);
   useEffect(() => {
@@ -377,11 +416,13 @@ export const EntertainmentHub: React.FC<EntertainmentHubProps> = ({
           </div>
 
           <div className="p-4 rounded-xl border" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
-            <p className="text-sm font-semibold leading-relaxed">{currentTrivia.q}</p>
+            <p className="text-sm font-semibold leading-relaxed">
+              {isBn ? currentTrivia.qBn : currentTrivia.q}
+            </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {currentTrivia.options.map((opt, idx) => {
+            {(isBn ? currentTrivia.optionsBn : currentTrivia.options).map((opt, idx) => {
               const picked = triviaPicked === idx;
               const isCorrect = idx === currentTrivia.correct;
               return (
@@ -417,7 +458,7 @@ export const EntertainmentHub: React.FC<EntertainmentHubProps> = ({
           {triviaPicked !== null && (
             <div className="flex items-center justify-between gap-3 pt-1">
               <p className="text-xs" style={{ color: 'var(--fm-muted)' }}>
-                {currentTrivia.info}
+                {isBn ? currentTrivia.infoBn : currentTrivia.info}
               </p>
               <button
                 type="button"
@@ -431,6 +472,69 @@ export const EntertainmentHub: React.FC<EntertainmentHubProps> = ({
               </button>
             </div>
           )}
+        </section>
+
+        {/* Guided 4-4-4-4 Box Breathing Reset */}
+        <section className="fm-card p-6 space-y-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="font-display text-lg font-extrabold flex items-center gap-2">
+                <Wind className="w-5 h-5" style={{ color: 'var(--fm-green)' }} />
+                <span>{isBn ? 'বক্স ব্রিদিং (৪-৪-৪-৪ রিচার্জ)' : 'Guided Box Breathing (4-4-4-4)'}</span>
+              </h2>
+              <p className="text-xs" style={{ color: 'var(--fm-muted)' }}>
+                {isBn ? 'টানা পড়া বা পরীক্ষার চাপ কমাতে ১ মিনিট শান্ত শ্বাস-প্রশ্বাস' : 'Calm vagus-nerve reset between intense study blocks'}
+              </p>
+            </div>
+            <span className="text-xs font-mono-num font-bold" style={{ color: 'var(--fm-cyan)' }}>
+              {state.entertainStats.breathingSessions ?? 0} {isBn ? 'চক্র' : 'cycles'}
+            </span>
+          </div>
+
+          <div
+            className="p-5 rounded-2xl border flex flex-col items-center justify-center gap-3 text-center"
+            style={{ background: 'var(--fm-input)', borderColor: breathRunning ? 'var(--fm-green)' : 'var(--fm-line)' }}
+          >
+            <div
+              className="w-24 h-24 rounded-full border-2 flex flex-col items-center justify-center transition-transform duration-1000"
+              style={{
+                borderColor: 'var(--fm-green)',
+                background: 'rgba(126, 219, 176, 0.1)',
+                transform:
+                  !breathRunning
+                    ? 'scale(1)'
+                    : breathStepIdx === 0 || breathStepIdx === 1
+                      ? 'scale(1.12)'
+                      : 'scale(0.92)',
+              }}
+            >
+              <span className="font-mono-num text-2xl font-extrabold" style={{ color: 'var(--fm-green)' }}>
+                {breathRunning ? breathCountdown : '4s'}
+              </span>
+            </div>
+            <div className="text-xs font-extrabold">
+              {!breathRunning
+                ? isBn ? 'শুরু করতে নিচের বাটন চাপুন' : 'Press Start for guided cadence'
+                : breathStepIdx === 0
+                  ? isBn ? 'ধীরে নাক দিয়ে শ্বাস নিন...' : 'Inhale slowly through nose...'
+                  : breathStepIdx === 1
+                    ? isBn ? 'শ্বাস ধরে রাখুন...' : 'Hold calmly...'
+                    : breathStepIdx === 2
+                      ? isBn ? 'ধীরে মুখ দিয়ে শ্বাস ছাড়ুন...' : 'Exhale gently...'
+                      : isBn ? 'শান্ত অবস্থায় বিরতি নিন...' : 'Rest & hold empty...'}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setBreathRunning((v) => !v);
+                setBreathStepIdx(0);
+                setBreathCountdown(4);
+              }}
+              className={breathRunning ? 'fm-btn-secondary px-4 py-2 text-xs font-bold cursor-pointer' : 'fm-btn-primary px-4 py-2 text-xs cursor-pointer'}
+            >
+              {breathRunning ? (isBn ? 'থামান' : 'Stop Breathing') : (isBn ? 'ব্রিদিং শুরু করুন' : 'Start Breathing')}
+            </button>
+          </div>
         </section>
 
         {/* Zen Soundscape & Alafasy Lounge */}

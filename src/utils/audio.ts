@@ -313,46 +313,61 @@ class StreamRecitationPlayer {
   }
 
   public playUrl(url: string, label: string, volume = 0.85, onFallback?: () => void): void {
-    if (this.currentUrl === url && this.audio) {
-      if (this.isPlaying) {
-        this.stop();
-        return;
-      }
+    this.playCandidates([url], label, volume, onFallback);
+  }
+
+  public playCandidates(urls: string[], label: string, volume = 0.85, onFallback?: () => void): void {
+    const clean = urls.filter(Boolean);
+    if (!clean.length) return;
+    if (this.currentLabel === label && this.isPlaying) {
+      this.stop();
+      return;
     }
     this.stop();
 
-    try {
-      const audio = new Audio(url);
-      audio.volume = Math.max(0, Math.min(1, volume));
-      audio.onended = () => {
+    const sid = ++this.chainSession;
+    this.currentLabel = label;
+    this.errorMessage = null;
+    this.isPlaying = true;
+    this.notify();
+
+    const tryCandidate = (idx: number) => {
+      if (this.chainSession !== sid) return;
+      if (idx >= clean.length) {
         this.isPlaying = false;
         this.currentUrl = null;
-        this.notify();
-      };
-      audio.onerror = () => {
-        this.isPlaying = false;
         this.errorMessage = 'Stream unavailable offline — harmonic tone fallback used.';
         this.notify();
         if (onFallback) onFallback();
-      };
-      this.audio = audio;
-      this.currentUrl = url;
-      this.currentLabel = label;
-      this.errorMessage = null;
-      this.isPlaying = true;
-      this.notify();
-      audio.play().catch(() => {
-        this.isPlaying = false;
-        this.errorMessage = 'Audio playback blocked or offline.';
-        this.notify();
-        if (onFallback) onFallback();
-      });
-    } catch {
-      this.isPlaying = false;
-      this.errorMessage = 'Audio stream could not start.';
-      this.notify();
-      if (onFallback) onFallback();
-    }
+        return;
+      }
+
+      const candidateUrl = clean[idx];
+      try {
+        const audio = new Audio(candidateUrl);
+        audio.volume = Math.max(0, Math.min(1, volume));
+        audio.onended = () => {
+          if (this.chainSession !== sid) return;
+          this.isPlaying = false;
+          this.currentUrl = null;
+          this.notify();
+        };
+        audio.onerror = () => {
+          if (this.chainSession !== sid) return;
+          tryCandidate(idx + 1);
+        };
+        this.audio = audio;
+        this.currentUrl = candidateUrl;
+        audio.play().catch(() => {
+          if (this.chainSession !== sid) return;
+          tryCandidate(idx + 1);
+        });
+      } catch {
+        tryCandidate(idx + 1);
+      }
+    };
+
+    tryCandidate(0);
   }
 
   public playUrls(urls: string[], label: string, volume = 0.85, onFallback?: () => void): void {
@@ -454,7 +469,6 @@ class QuranSequencePlayer {
   private sessionId = 0;
   private items: SequenceAyahItem[] = [];
   private currentIdx = 0;
-  private onMaleFallback?: () => void;
 
   public isPlaying = false;
   public activeSurahNum: number | null = null;
@@ -504,7 +518,6 @@ class QuranSequencePlayer {
     this.activeAyahNum = null;
     this.activeIndex = 0;
     this.phase = 'idle';
-    this.onMaleFallback = undefined;
     this.notify();
   }
 
@@ -514,18 +527,11 @@ class QuranSequencePlayer {
     startAyahNum: number,
     mode: QuranPlaybackMode,
     volume = 0.85,
-    startIndex?: number,
-    onMaleFallback?: () => void
+    startIndex?: number
   ): void {
     recitationPlayer.stop();
     this.stop();
     if (!items.length) return;
-
-    // Never use AI TTS for Bangla: switch immediately to real Bangladeshi human audio when provided.
-    if ((mode === 'arabic-bangla' || mode === 'bangla-only') && onMaleFallback) {
-      onMaleFallback();
-      return;
-    }
 
     const idx =
       typeof startIndex === 'number'
@@ -534,30 +540,49 @@ class QuranSequencePlayer {
             0,
             items.findIndex((it) => it.num === startAyahNum)
           );
+
     this.items = items;
     this.currentIdx = idx;
     this.activeIndex = idx;
     this.activeSurahNum = surahNum;
-    this.mode = 'arabic-only';
+    this.mode = mode;
     this.statusMessage = null;
-    this.onMaleFallback = onMaleFallback;
     this.isPlaying = true;
     const sid = this.sessionId;
     this.runStep(sid, volume);
   }
 
   public playSingleBangla(
-    _surahNum: number,
-    _ayahNum: number,
-    _banglaText: string,
-    _volume = 0.85,
-    onMaleFallback?: () => void
+    surahNum: number,
+    ayahNum: number,
+    banglaText: string,
+    volume = 0.85
   ): void {
     recitationPlayer.stop();
     this.stop();
-    if (onMaleFallback) {
-      onMaleFallback();
-    }
+    const sid = ++this.sessionId;
+    this.activeSurahNum = surahNum;
+    this.activeAyahNum = ayahNum;
+    this.phase = 'bangla';
+    this.mode = 'bangla-only';
+    this.isPlaying = true;
+    this.statusMessage = null;
+    this.notify();
+
+    this.playBanglaTranslation(
+      banglaText,
+      volume,
+      sid,
+      () => {
+        if (this.sessionId === sid) this.stop();
+      },
+      () => {
+        if (this.sessionId === sid) {
+          this.statusMessage = 'Bangla audio unavailable offline.';
+          this.stop();
+        }
+      }
+    );
   }
 
   private runStep(sid: number, volume: number): void {
@@ -571,6 +596,29 @@ class QuranSequencePlayer {
     this.activeIndex = this.currentIdx;
     this.activeAyahNum = item.num;
 
+    const advance = () => {
+      if (this.sessionId !== sid) return;
+      this.currentIdx += 1;
+      this.runStep(sid, volume);
+    };
+
+    if (this.mode === 'bangla-only') {
+      this.phase = 'bangla';
+      this.notify();
+      this.playBanglaTranslation(
+        item.banglaText,
+        volume,
+        sid,
+        advance,
+        () => {
+          if (this.sessionId !== sid) return;
+          this.statusMessage = 'Bangla translation audio unavailable offline.';
+          this.stop();
+        }
+      );
+      return;
+    }
+
     this.phase = 'arabic';
     this.notify();
 
@@ -580,8 +628,13 @@ class QuranSequencePlayer {
       sid,
       () => {
         if (this.sessionId !== sid) return;
-        this.currentIdx += 1;
-        this.runStep(sid, volume);
+        if (this.mode === 'arabic-bangla' && item.banglaText.trim()) {
+          this.phase = 'bangla';
+          this.notify();
+          this.playBanglaTranslation(item.banglaText, volume, sid, advance, advance);
+        } else {
+          advance();
+        }
       },
       () => {
         if (this.sessionId !== sid) return;
@@ -589,6 +642,51 @@ class QuranSequencePlayer {
         this.stop();
       }
     );
+  }
+
+  private playBanglaTranslation(
+    text: string,
+    volume: number,
+    sid: number,
+    onDone: () => void,
+    onFail: () => void
+  ): void {
+    if (this.sessionId !== sid) return;
+    const clean = text.trim();
+    if (!clean) {
+      onDone();
+      return;
+    }
+
+    const ttsUrl = `/api/tts/bn?text=${encodeURIComponent(clean.slice(0, 480))}`;
+    this.playAudioUrl(ttsUrl, volume, sid, onDone, () => {
+      if (this.sessionId !== sid) return;
+      // Fallback to browser Web Speech bn-BD / bn-IN
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        try {
+          window.speechSynthesis.cancel();
+          const utter = new SpeechSynthesisUtterance(clean);
+          const voices = window.speechSynthesis.getVoices();
+          const bnVoice = voices.find((v) => v.lang.toLowerCase().startsWith('bn'));
+          if (bnVoice) utter.voice = bnVoice;
+          utter.lang = bnVoice?.lang || 'bn-BD';
+          utter.volume = Math.max(0, Math.min(1, volume));
+          utter.rate = 0.96;
+          utter.onend = () => {
+            if (this.sessionId === sid) onDone();
+          };
+          utter.onerror = () => {
+            if (this.sessionId === sid) onFail();
+          };
+          window.speechSynthesis.speak(utter);
+          return;
+        } catch {
+          onFail();
+          return;
+        }
+      }
+      onFail();
+    });
   }
 
   private playAudioUrl(

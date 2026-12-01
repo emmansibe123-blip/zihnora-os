@@ -1,6 +1,8 @@
 import type {
+  AcademicLevel,
   DashboardWidgetPrefs,
   DayStats,
+  FocusModeType,
   FocusmateState,
   HabitDefinition,
   LocalAccount,
@@ -18,6 +20,59 @@ export const STORAGE_KEY = 'focusmate_v4_state';
 export const LEGACY_STORAGE_KEY = 'focusmate_pro';
 export const ACCOUNTS_STORAGE_KEY = 'zihnora_accounts_v1';
 export const ACTIVE_SESSION_AUTH_KEY = 'zihnora_auth_session_v1';
+export const CREATOR_ADMIN_LOCAL_HASH_KEY = 'zihnora_creator_admin_hash_v1';
+
+export interface BatchCatalogItem {
+  code: string;
+  tag: string;
+  titleEn: string;
+  titleBn: string;
+  level: AcademicLevel;
+}
+
+export const BATCH_CATALOG: BatchCatalogItem[] = [
+  {
+    code: 'ZHN-JR26',
+    tag: 'Junior Foundation 26',
+    titleEn: 'Class 6–8 Science & Math Core Batch',
+    titleBn: '৬ষ্ঠ–৮ম শ্রেণি ফাউন্ডেশন ব্যাচ',
+    level: 'junior',
+  },
+  {
+    code: 'ZHN-SSC26',
+    tag: 'SSC Power Batch 26',
+    titleEn: 'SSC Board Full Prep & CQ-MCQ Batch',
+    titleBn: 'এসএসসি বোর্ড পূর্ণাঙ্গ প্রস্তুতি ব্যাচ',
+    level: 'ssc',
+  },
+  {
+    code: 'ZHN-HSC26',
+    tag: 'HSC Academic 26',
+    titleEn: 'HSC Science Physics-Chem-Bio-Math Batch',
+    titleBn: 'এইচএসসি সায়েন্স একাডেমিক ব্যাচ',
+    level: 'hsc',
+  },
+  {
+    code: 'ZHN-ACS26',
+    tag: 'ACS / Live Batch 26',
+    titleEn: 'Online Live Class & Archive Access Batch',
+    titleBn: 'অনলাইন লাইভ ক্লাস ও ব্যাচ অ্যাক্সেস',
+    level: 'hsc',
+  },
+  {
+    code: 'ZHN-MED26',
+    tag: 'Admission Special 26',
+    titleEn: 'Medical & Engineering Admission Master Batch',
+    titleBn: 'মেডিকেল ও ইঞ্জিনিয়ারিং এডমিশন ব্যাচ',
+    level: 'admission',
+  },
+];
+
+export function matchBatchCode(rawCode: string): BatchCatalogItem | null {
+  const normalized = rawCode.trim().toUpperCase();
+  if (!normalized) return null;
+  return BATCH_CATALOG.find((b) => b.code.toUpperCase() === normalized) ?? null;
+}
 
 export const DEFAULT_SUBJECTS: string[] = [
   'Physics',
@@ -76,6 +131,9 @@ export const DEFAULT_SETTINGS: Settings = {
   animationsEnabled: true,
   selectedSurahNumber: 1,
   academicMode: 'hsc',
+  academicLevel: 'hsc',
+  userRole: 'user',
+  unlockedBatches: [],
   customAppName: 'ZIHNORA',
   customAccentHex: null,
   reducedMotion: false,
@@ -101,6 +159,7 @@ export const DEFAULT_STUDENT_PROFILE: StudentProfile = {
   motto: 'Discipline today shapes tomorrow.',
   avatarDataUrl: null,
   joinedAt: new Date().toLocaleDateString('en-CA'),
+  academicLevel: 'hsc',
 
   sscBoard: 'Dhaka',
   sscGroup: 'Science',
@@ -219,6 +278,8 @@ export function createInitialState(): FocusmateState {
     mistakes: [],
     mockTests: [],
     resources: [],
+    creatorPacks: [],
+    contentVersion: 1,
     distractionLogs: [],
     spacedRepetition: [],
     review: {
@@ -288,10 +349,10 @@ export function computeSmartBreakMinutes(focusMinutes: number): number {
 export function resolveBreakMinutes(
   focusMinutes: number,
   settings: Settings,
-  modeOverride?: 'pomodoro' | 'deep-work'
+  modeOverride?: FocusModeType
 ): number {
   const mode = modeOverride ?? settings.defaultFocusMode;
-  if (mode === 'deep-work') return 0;
+  if (mode === 'deep-work' || mode === 'online-class') return 0;
   if (settings.breakMode === 'custom') {
     return Math.max(1, Math.min(120, settings.customBreakMinutes));
   }
@@ -327,6 +388,11 @@ export function mergeWithDefaults(parsed: Partial<FocusmateState>): FocusmateSta
   const mergedSettings: Settings = {
     ...DEFAULT_SETTINGS,
     ...(parsed.settings ?? {}),
+    unlockedBatches: Array.isArray(parsed.settings?.unlockedBatches)
+      ? parsed.settings.unlockedBatches
+      : [],
+    userRole: parsed.settings?.userRole === 'admin' ? 'admin' : 'user',
+    academicLevel: parsed.settings?.academicLevel ?? (parsed.settings?.academicMode === 'medical' ? 'admission' : 'hsc'),
     dashboardWidgets: {
       ...DEFAULT_DASHBOARD_WIDGETS,
       ...(parsed.settings?.dashboardWidgets ?? {}),
@@ -345,6 +411,8 @@ export function mergeWithDefaults(parsed: Partial<FocusmateState>): FocusmateSta
     mistakes: Array.isArray(parsed.mistakes) ? parsed.mistakes : [],
     mockTests: Array.isArray(parsed.mockTests) ? parsed.mockTests : [],
     resources: Array.isArray(parsed.resources) ? parsed.resources : [],
+    creatorPacks: Array.isArray(parsed.creatorPacks) ? parsed.creatorPacks : [],
+    contentVersion: typeof parsed.contentVersion === 'number' ? parsed.contentVersion : 1,
     distractionLogs: Array.isArray(parsed.distractionLogs) ? parsed.distractionLogs : [],
     spacedRepetition: Array.isArray(parsed.spacedRepetition) ? parsed.spacedRepetition : [],
     review: { ...fallback.review, ...(parsed.review ?? {}) },
@@ -567,6 +635,48 @@ export async function compressAvatarImage(file: File): Promise<string> {
         resolve(canvas.toDataURL('image/jpeg', 0.84));
       };
       img.onerror = () => reject(new Error('Invalid image file'));
+      img.src = String(reader.result);
+    };
+    reader.onerror = () => reject(new Error('Failed to read image'));
+    reader.readAsDataURL(file);
+  });
+}
+
+export async function compressStudyImageForAI(
+  file: Blob
+): Promise<{ mimeType: string; data: string; previewUrl: string }> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const maxSide = 1280;
+        let width = img.width;
+        let height = img.height;
+        if (width > maxSide || height > maxSide) {
+          const ratio = Math.min(maxSide / width, maxSide / height);
+          width = Math.max(1, Math.round(width * ratio));
+          height = Math.max(1, Math.round(height * ratio));
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Canvas unavailable'));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+        const commaIdx = dataUrl.indexOf(',');
+        const base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+        resolve({
+          mimeType: 'image/jpeg',
+          data: base64,
+          previewUrl: dataUrl,
+        });
+      };
+      img.onerror = () => reject(new Error('Invalid image'));
       img.src = String(reader.result);
     };
     reader.onerror = () => reject(new Error('Failed to read image'));

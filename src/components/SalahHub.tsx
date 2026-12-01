@@ -50,7 +50,7 @@ import {
   VERIFIED_HADITHS,
   getAlafasyAyahUrl,
   getAlafasyBanglaDualSurahUrl,
-  getAlafasySurahUrl,
+  getAlafasySurahUrlCandidates,
   getBanglaSurahAudioUrl,
   getDailyHadith,
   type SurahAyahTranslation,
@@ -129,6 +129,7 @@ export const SalahHub: React.FC<SalahHubProps> = ({
   const [seqPlaying, setSeqPlaying] = useState(quranSequencePlayer.isPlaying);
   const [seqSurahNum, setSeqSurahNum] = useState(quranSequencePlayer.activeSurahNum);
   const [seqAyahNum, setSeqAyahNum] = useState(quranSequencePlayer.activeAyahNum);
+  const [seqPhase, setSeqPhase] = useState(quranSequencePlayer.phase);
   const [seqMsg, setSeqMsg] = useState(quranSequencePlayer.statusMessage);
 
   useEffect(() => {
@@ -149,6 +150,7 @@ export const SalahHub: React.FC<SalahHubProps> = ({
       setSeqPlaying(quranSequencePlayer.isPlaying);
       setSeqSurahNum(quranSequencePlayer.activeSurahNum);
       setSeqAyahNum(quranSequencePlayer.activeAyahNum);
+      setSeqPhase(quranSequencePlayer.phase);
       setSeqMsg(quranSequencePlayer.statusMessage);
     });
   }, []);
@@ -372,8 +374,8 @@ export const SalahHub: React.FC<SalahHubProps> = ({
     if (isPlaying && playingLabel === label) {
       recitationPlayer.stop();
     } else {
-      recitationPlayer.playUrl(
-        getAlafasySurahUrl(surahNum),
+      recitationPlayer.playCandidates(
+        getAlafasySurahUrlCandidates(surahNum),
         label,
         state.settings.soundVolume,
         () => playChime('focusStart', state.settings, true)
@@ -403,16 +405,6 @@ export const SalahHub: React.FC<SalahHubProps> = ({
     const modeToUse = overrideMode ?? seqMode;
     onSelectSurah(activeReaderSurah.surahNum);
     const targetSurahNum = activeReaderSurah.surahNum;
-    const targetSurahName = activeReaderSurah.nameEn;
-
-    if (modeToUse === 'arabic-bangla') {
-      handlePlaySurahDual(targetSurahNum, targetSurahName);
-      return;
-    }
-    if (modeToUse === 'bangla-only') {
-      handlePlaySurahBangla(targetSurahNum, targetSurahName);
-      return;
-    }
 
     const items = readerAyahs.map((a) => ({
       num: a.num,
@@ -423,7 +415,7 @@ export const SalahHub: React.FC<SalahHubProps> = ({
       targetSurahNum,
       items,
       startAyahNum,
-      'arabic-only',
+      modeToUse,
       state.settings.soundVolume
     );
   };
@@ -1530,10 +1522,10 @@ export const SalahHub: React.FC<SalahHubProps> = ({
                       aria-label="Recitation mode"
                     >
                       <option value="arabic-bangla">
-                        {isBn ? 'আরবি + বাংলা (আফাসি ও ইসলামিক ফাউন্ডেশন)' : 'Arabic + Bangla (Alafasy & Islamic Foundation)'}
+                        {isBn ? 'আয়াতভিত্তিক আরবি + বাংলা অনুবাদ' : 'Arabic + Bangla (Ayah by Ayah)'}
                       </option>
                       <option value="bangla-only">
-                        {isBn ? 'শুধু বাংলা অনুবাদ (IOM পুরুষ কণ্ঠ)' : 'Bangla Translation Only (IOM Male)'}
+                        {isBn ? 'আয়াতভিত্তিক শুধু বাংলা অনুবাদ' : 'Bangla Translation (Ayah by Ayah)'}
                       </option>
                       <option value="arabic-only">
                         {isBn ? 'আয়াতভিত্তিক শুধু আরবি (আফাসি)' : 'Arabic Only (Ayah by Ayah)'}
@@ -1542,9 +1534,13 @@ export const SalahHub: React.FC<SalahHubProps> = ({
 
                     {seqPlaying && seqSurahNum === activeReaderSurah.surahNum && seqAyahNum && (
                       <span className="text-xs font-bold px-2.5 py-1 rounded-lg" style={{ background: 'var(--fm-accent-soft)', color: 'var(--fm-cyan)' }}>
-                        {isBn
-                          ? `আয়াত ${seqAyahNum}: আরবি তিলাওয়াত চলছে...`
-                          : `Ayah ${seqAyahNum}: Reciting Arabic...`}
+                        {seqPhase === 'bangla'
+                          ? isBn
+                            ? `আয়াত ${seqAyahNum}: বাংলা অনুবাদ শোনানো হচ্ছে...`
+                            : `Ayah ${seqAyahNum}: Playing Bangla...`
+                          : isBn
+                            ? `আয়াত ${seqAyahNum}: আরবি তিলাওয়াত চলছে...`
+                            : `Ayah ${seqAyahNum}: Reciting Arabic...`}
                       </span>
                     )}
                   </div>
@@ -1566,7 +1562,7 @@ export const SalahHub: React.FC<SalahHubProps> = ({
                       className="fm-btn-primary px-3.5 py-1.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                     >
                       <Play className="w-3.5 h-3.5" />
-                      <span>{isBn ? 'শুনুন (আসল কণ্ঠ)' : 'Play Real Audio'}</span>
+                      <span>{isBn ? 'আয়াতভিত্তিক শুনুন' : 'Play Ayah-by-Ayah'}</span>
                     </button>
                   )}
                 </div>
@@ -1626,22 +1622,33 @@ export const SalahHub: React.FC<SalahHubProps> = ({
                           <div className="flex flex-wrap items-center gap-1.5">
                             <button
                               type="button"
-                              onClick={() => handlePlaySurahDual(activeReaderSurah.surahNum, activeReaderSurah.nameEn)}
+                              onClick={() => handleStartSequence(ayah.num, 'arabic-bangla')}
                               className="fm-btn-secondary px-2.5 py-1 text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
-                              style={{ color: isPlaying && playingLabel === `Alafasy + Bangla · ${activeReaderSurah.nameEn}` ? 'var(--fm-cyan)' : 'var(--fm-text)' }}
+                              style={{ color: activeInSeq ? 'var(--fm-cyan)' : 'var(--fm-text)' }}
                             >
-                              {isPlaying && playingLabel === `Alafasy + Bangla · ${activeReaderSurah.nameEn}` ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
-                              <span>{isBn ? 'আরবি + বাংলা (সূরা)' : 'Arabic + Bangla'}</span>
+                              {activeInSeq ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                              <span>{isBn ? 'আরবি + বাংলা (এখান থেকে)' : 'Arabic + Bangla (From here)'}</span>
                             </button>
 
                             <button
                               type="button"
-                              onClick={() => handlePlaySurahBangla(activeReaderSurah.surahNum, activeReaderSurah.nameEn)}
+                              onClick={() => {
+                                if (activeInSeq && seqPhase === 'bangla') {
+                                  quranSequencePlayer.stop();
+                                } else {
+                                  quranSequencePlayer.playSingleBangla(
+                                    activeReaderSurah.surahNum,
+                                    ayah.num,
+                                    ayah.bangla,
+                                    state.settings.soundVolume
+                                  );
+                                }
+                              }}
                               className="fm-btn-secondary px-2.5 py-1 text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
-                              style={{ color: isPlaying && playingLabel === `IOM Bangla · ${activeReaderSurah.nameEn}` ? 'var(--fm-gold)' : 'var(--fm-muted)' }}
+                              style={{ color: activeInSeq && seqPhase === 'bangla' ? 'var(--fm-gold)' : 'var(--fm-muted)' }}
                             >
-                              {isPlaying && playingLabel === `IOM Bangla · ${activeReaderSurah.nameEn}` ? <Pause className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />}
-                              <span>{isBn ? 'বাংলা (IOM পুরুষ কণ্ঠ)' : 'Bangla (IOM Male)'}</span>
+                              {activeInSeq && seqPhase === 'bangla' ? <Pause className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />}
+                              <span>{isBn ? 'বাংলা অনুবাদ' : 'Bangla Ayah'}</span>
                             </button>
 
                             <button

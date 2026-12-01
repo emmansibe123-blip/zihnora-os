@@ -5,10 +5,15 @@ import {
   Flame,
   Lock,
   MoonStar,
+  Pause,
   Play,
   Plus,
+  RotateCcw,
+  Save,
   ShieldAlert,
+  Timer,
   Trash2,
+  Video,
   Volume2,
 } from 'lucide-react';
 import type {
@@ -42,6 +47,7 @@ interface FocusRoomProps {
   onToggleSchedule: (id: string) => void;
   onDeleteSchedule: (id: string) => void;
   onSelectSurah: (surahNum: number) => void;
+  onLogManualStudy?: (minutes: number, subject: string, label: string) => void;
 }
 
 export const FocusRoom: React.FC<FocusRoomProps> = ({
@@ -54,6 +60,7 @@ export const FocusRoom: React.FC<FocusRoomProps> = ({
   onToggleSchedule,
   onDeleteSchedule,
   onSelectSurah,
+  onLogManualStudy,
 }) => {
   const isBn = state.settings.language === 'bn';
   const allSubjects = useMemo(
@@ -70,6 +77,12 @@ export const FocusRoom: React.FC<FocusRoomProps> = ({
   const [strictMode, setStrictMode] = useState(true);
   const [newSubject, setNewSubject] = useState('');
   const [now, setNow] = useState(() => new Date());
+
+  // Stopwatch state
+  const [swRunning, setSwRunning] = useState(false);
+  const [swElapsedSec, setSwElapsedSec] = useState(0);
+  const [swLaps, setSwLaps] = useState<number[]>([]);
+  const [swSavedToast, setSwSavedToast] = useState<string | null>(null);
 
   // Schedule form state
   const [schedTitle, setSchedTitle] = useState('');
@@ -88,6 +101,32 @@ export const FocusRoom: React.FC<FocusRoomProps> = ({
     const id = window.setInterval(() => setNow(new Date()), 15000);
     return () => window.clearInterval(id);
   }, []);
+
+  useEffect(() => {
+    if (!swRunning) return;
+    const id = window.setInterval(() => setSwElapsedSec((s) => s + 1), 1000);
+    return () => window.clearInterval(id);
+  }, [swRunning]);
+
+  const formatStopwatch = (sec: number) => {
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const s = sec % 60;
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  };
+
+  const handleSaveStopwatch = () => {
+    const mins = Math.max(1, Math.round(swElapsedSec / 60));
+    if (swElapsedSec < 30 || !onLogManualStudy) return;
+    onLogManualStudy(mins, subject, task.trim() || (isBn ? 'স্টপওয়াচ স্টাডি' : 'Stopwatch Study'));
+    setSwRunning(false);
+    setSwElapsedSec(0);
+    setSwLaps([]);
+    setSwSavedToast(
+      isBn ? `${mins} মিনিট আজকের পড়ায় যুক্ত হয়েছে!` : `Saved ${mins}m to today's study log!`
+    );
+    window.setTimeout(() => setSwSavedToast(null), 3200);
+  };
 
   const parsedMinutes = useMemo(() => {
     const num = Number(focusMinutesInput);
@@ -238,13 +277,15 @@ export const FocusRoom: React.FC<FocusRoomProps> = ({
               <div className="text-xs" style={{ color: 'var(--fm-muted)' }}>
                 {focusMode === 'deep-work'
                   ? isBn ? 'ডিপ ওয়ার্ক · বিরতি নেই' : 'Deep Work · Zero Break'
-                  : isBn ? `ব্রেক: ${breakMinutes} মি.` : `Break: ${breakMinutes}m`}
+                  : focusMode === 'online-class'
+                    ? isBn ? 'অনলাইন ক্লাস · অ্যালার্মমুক্ত' : 'Online Class · Tab-Free'
+                    : isBn ? `ব্রেক: ${breakMinutes} মি.` : `Break: ${breakMinutes}m`}
               </div>
             </div>
           </div>
 
-          {/* Mode Selector: Pomodoro vs Deep Work */}
-          <div className="grid grid-cols-2 gap-2.5">
+          {/* Mode Selector: Pomodoro vs Deep Work vs Online Class */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             <button
               type="button"
               onClick={() => setFocusMode('pomodoro')}
@@ -258,7 +299,7 @@ export const FocusRoom: React.FC<FocusRoomProps> = ({
                 {isBn ? 'পোমোডোরো (ব্রেকসহ)' : 'Pomodoro (With Break)'}
               </div>
               <div className="text-[11px] mt-0.5" style={{ color: 'var(--fm-muted)' }}>
-                {isBn ? 'সেশন শেষে স্বয়ংক্রিয় ব্রেক টাইমার' : 'Focus block followed by scheduled break'}
+                {isBn ? 'সেশন শেষে স্মার্ট বিরতি' : 'Focus block + scheduled break'}
               </div>
             </button>
 
@@ -273,10 +314,28 @@ export const FocusRoom: React.FC<FocusRoomProps> = ({
             >
               <div className="text-xs font-extrabold flex items-center gap-1.5">
                 <Flame className="w-3.5 h-3.5" style={{ color: 'var(--fm-gold)' }} />
-                <span>{isBn ? 'ডিপ ওয়ার্ক মোড (টানা)' : 'Deep Work Mode (No Break)'}</span>
+                <span>{isBn ? 'ডিপ ওয়ার্ক (টানা)' : 'Deep Work (No Break)'}</span>
               </div>
               <div className="text-[11px] mt-0.5" style={{ color: 'var(--fm-muted)' }}>
-                {isBn ? 'বিরতি ছাড়া একটানা দীর্ঘ অধ্যয়ন' : 'Continuous uninterrupted block'}
+                {isBn ? 'বিরতি ছাড়া দীর্ঘ অধ্যয়ন' : 'Continuous study block'}
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setFocusMode('online-class')}
+              className="p-3 rounded-xl border text-left cursor-pointer transition-all"
+              style={{
+                background: focusMode === 'online-class' ? 'var(--fm-accent-soft)' : 'var(--fm-input)',
+                borderColor: focusMode === 'online-class' ? 'var(--fm-accent)' : 'var(--fm-line)',
+              }}
+            >
+              <div className="text-xs font-extrabold flex items-center gap-1.5">
+                <Video className="w-3.5 h-3.5" style={{ color: 'var(--fm-green)' }} />
+                <span>{isBn ? 'অনলাইন ক্লাস' : 'Online Class'}</span>
+              </div>
+              <div className="text-[11px] mt-0.5" style={{ color: 'var(--fm-muted)' }}>
+                {isBn ? 'ট্যাব বদলালে অ্যালার্ম নেই' : 'Tab switching allowed freely'}
               </div>
             </button>
           </div>
@@ -443,44 +502,63 @@ export const FocusRoom: React.FC<FocusRoomProps> = ({
             </button>
           </form>
 
-          {/* Strict Anti-Tab-Switch Lock Toggle */}
-          <div
-            className="p-4 rounded-xl border space-y-2"
-            style={{
-              background: strictMode ? 'rgba(232, 201, 138, 0.07)' : 'var(--fm-input)',
-              borderColor: strictMode ? 'var(--fm-gold)' : 'var(--fm-line)',
-            }}
-          >
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <Lock className="w-4 h-4 shrink-0" style={{ color: 'var(--fm-gold)' }} />
-                <div>
-                  <div className="text-sm font-bold">
-                    {isBn
-                      ? 'স্ট্রিক্ট ফোকাস ও অ্যান্টি-ট্যাব-সুইচ লক'
-                      : 'Strict Anti-Tab-Switch & Challenge Exit Lock'}
-                  </div>
-                  <div className="text-xs" style={{ color: 'var(--fm-muted)' }}>
-                    {isBn
-                      ? 'ট্যাব বদলালে বা ফুলস্ক্রিন ছাড়লে সময় ও সংখ্যা গণনা হবে এবং অ্যালার্ম বাজবে; সময়ের আগে বের হতে Math/English/IQ গেট সমাধান করতে হবে।'
-                      : 'Tracks tab-leaves and away seconds, alerts on violation, and requires solving the Exit Gate (3-strike lockout) to leave early.'}
-                  </div>
+          {/* Strict Anti-Tab-Switch Lock Toggle (or Online Class Freedom Notice) */}
+          {focusMode === 'online-class' ? (
+            <div
+              className="p-4 rounded-xl border flex items-center gap-3"
+              style={{ background: 'rgba(126, 219, 176, 0.08)', borderColor: 'var(--fm-green)' }}
+            >
+              <Video className="w-4 h-4 shrink-0" style={{ color: 'var(--fm-green)' }} />
+              <div className="text-xs">
+                <div className="font-bold" style={{ color: 'var(--fm-green)' }}>
+                  {isBn ? 'অনলাইন ক্লাস মোড: ট্যাব ও স্ক্রিন অবাধ' : 'Online Class Mode: Tab & App Switching Unrestricted'}
+                </div>
+                <div style={{ color: 'var(--fm-muted)' }}>
+                  {isBn
+                    ? 'YouTube, Zoom বা রেকর্ডেড ক্লাস দেখতে অন্য ট্যাবে গেলে কোনো অ্যালার্ম বাজবে না বা পেনাল্টি লগ হবে না; সময় ঠিকই হিসাব থাকবে।'
+                    : 'Switch freely between live classes, PDFs, or Zoom without alarms, fullscreen locks, or breach logs.'}
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setStrictMode((v) => !v)}
-                className="px-3.5 py-1.5 rounded-lg text-xs font-bold border cursor-pointer shrink-0"
-                style={{
-                  background: strictMode ? 'var(--fm-accent)' : 'var(--fm-surface-3)',
-                  color: strictMode ? 'var(--fm-accent-text)' : 'var(--fm-text)',
-                  borderColor: 'var(--fm-line)',
-                }}
-              >
-                {strictMode ? (isBn ? 'সক্রিয় (ON)' : 'STRICT ON') : isBn ? 'সাধারণ' : 'NORMAL'}
-              </button>
             </div>
-          </div>
+          ) : (
+            <div
+              className="p-4 rounded-xl border space-y-2"
+              style={{
+                background: strictMode ? 'rgba(232, 201, 138, 0.07)' : 'var(--fm-input)',
+                borderColor: strictMode ? 'var(--fm-gold)' : 'var(--fm-line)',
+              }}
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <Lock className="w-4 h-4 shrink-0" style={{ color: 'var(--fm-gold)' }} />
+                  <div>
+                    <div className="text-sm font-bold">
+                      {isBn
+                        ? 'স্ট্রিক্ট ফোকাস ও অ্যান্টি-ট্যাব-সুইচ লক'
+                        : 'Strict Anti-Tab-Switch & Challenge Exit Lock'}
+                    </div>
+                    <div className="text-xs" style={{ color: 'var(--fm-muted)' }}>
+                      {isBn
+                        ? 'ট্যাব বদলালে বা ফুলস্ক্রিন ছাড়লে সময় ও সংখ্যা গণনা হবে এবং অ্যালার্ম বাজবে; সময়ের আগে বের হতে Math/English/IQ গেট সমাধান করতে হবে।'
+                        : 'Tracks tab-leaves and away seconds, alerts on violation, and requires solving the Exit Gate (3-strike lockout) to leave early.'}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setStrictMode((v) => !v)}
+                  className="px-3.5 py-1.5 rounded-lg text-xs font-bold border cursor-pointer shrink-0"
+                  style={{
+                    background: strictMode ? 'var(--fm-accent)' : 'var(--fm-surface-3)',
+                    color: strictMode ? 'var(--fm-accent-text)' : 'var(--fm-text)',
+                    borderColor: 'var(--fm-line)',
+                  }}
+                >
+                  {strictMode ? (isBn ? 'সক্রিয় (ON)' : 'STRICT ON') : isBn ? 'সাধারণ' : 'NORMAL'}
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Ambient & Recitation Quick Selector */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -545,22 +623,94 @@ export const FocusRoom: React.FC<FocusRoomProps> = ({
                 task,
                 focusMinutes: parsedMinutes,
                 mode: focusMode,
-                strictScheduleMode: strictMode,
+                strictScheduleMode: focusMode === 'online-class' ? false : strictMode,
               })
             }
             className="fm-btn-primary w-full py-3.5 px-5 text-sm flex items-center justify-center gap-2 cursor-pointer"
           >
             <Play className="w-4 h-4" />
             <span>
-              {strictMode
+              {focusMode === 'online-class'
                 ? isBn
-                  ? `স্ট্রিক্ট লক ফোকাস শুরু (${parsedMinutes} মিনিট)`
-                  : `Launch Strict Lock Focus (${parsedMinutes}m)`
-                : isBn
-                  ? `ফোকাস সেশন শুরু (${parsedMinutes} মিনিট)`
-                  : `Start Focus Session (${parsedMinutes}m)`}
+                  ? `অনলাইন ক্লাস টাইমার শুরু (${parsedMinutes} মিনিট)`
+                  : `Start Online Class Timer (${parsedMinutes}m)`
+                : strictMode
+                  ? isBn
+                    ? `স্ট্রিক্ট লক ফোকাস শুরু (${parsedMinutes} মিনিট)`
+                    : `Launch Strict Lock Focus (${parsedMinutes}m)`
+                  : isBn
+                    ? `ফোকাস সেশন শুরু (${parsedMinutes} মিনিট)`
+                    : `Start Focus Session (${parsedMinutes}m)`}
             </span>
           </button>
+
+          {/* Study Stopwatch */}
+          <div className="p-4 rounded-xl border space-y-3" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Timer className="w-4 h-4" style={{ color: 'var(--fm-cyan)' }} />
+                <span className="text-xs font-extrabold">
+                  {isBn ? 'স্টাডি স্টপওয়াচ (মুক্ত সময় গণনা)' : 'Open Study Stopwatch'}
+                </span>
+              </div>
+              <div className="font-mono-num text-xl font-extrabold" style={{ color: 'var(--fm-cyan)' }}>
+                {formatStopwatch(swElapsedSec)}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSwRunning((v) => !v)}
+                className="fm-btn-secondary px-3 py-1.5 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                style={{ color: swRunning ? 'var(--fm-gold)' : 'var(--fm-green)' }}
+              >
+                {swRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                <span>{swRunning ? (isBn ? 'বিরতি' : 'Pause') : (isBn ? 'শুরু' : 'Start')}</span>
+              </button>
+              <button
+                type="button"
+                disabled={swElapsedSec === 0}
+                onClick={() => setSwLaps((prev) => [swElapsedSec, ...prev.slice(0, 5)])}
+                className="fm-btn-secondary px-3 py-1.5 text-xs font-bold cursor-pointer disabled:opacity-45"
+              >
+                {isBn ? 'ল্যাপ' : '+ Lap'}
+              </button>
+              <button
+                type="button"
+                disabled={swElapsedSec === 0}
+                onClick={() => { setSwRunning(false); setSwElapsedSec(0); setSwLaps([]); }}
+                className="fm-btn-secondary px-3 py-1.5 text-xs font-bold flex items-center gap-1 cursor-pointer disabled:opacity-45"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>{isBn ? 'রিসেট' : 'Reset'}</span>
+              </button>
+              {onLogManualStudy && (
+                <button
+                  type="button"
+                  disabled={swElapsedSec < 30}
+                  onClick={handleSaveStopwatch}
+                  className="fm-btn-primary px-3 py-1.5 text-xs flex items-center gap-1 ml-auto cursor-pointer disabled:opacity-45"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>{isBn ? 'আজকের পড়ায় সেভ' : "Save to Today's Study"}</span>
+                </button>
+              )}
+            </div>
+            {swLaps.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 text-[11px] font-mono-num" style={{ color: 'var(--fm-muted)' }}>
+                {swLaps.map((lap, i) => (
+                  <span key={`${lap}-${i}`} className="px-2 py-0.5 rounded border" style={{ borderColor: 'var(--fm-line)' }}>
+                    L{swLaps.length - i}: {formatStopwatch(lap)}
+                  </span>
+                ))}
+              </div>
+            )}
+            {swSavedToast && (
+              <div className="text-xs font-bold" style={{ color: 'var(--fm-green)' }}>
+                {swSavedToast}
+              </div>
+            )}
+          </div>
         </section>
 
         {/* Strict Schedule Builder & Guards */}

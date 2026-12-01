@@ -28,8 +28,25 @@ export function getReflectionOfDay(offset = 0): DailyReflection {
   return DAILY_REFLECTIONS[idx];
 }
 
+const BN_DIGIT_MAP: Record<string, string> = {
+  '০': '0',
+  '১': '1',
+  '২': '2',
+  '৩': '3',
+  '৪': '4',
+  '৫': '5',
+  '৬': '6',
+  '৭': '7',
+  '৮': '8',
+  '৯': '9',
+};
+
+export function toAsciiDigits(input: string): string {
+  return input.replace(/[০-৯]/g, (d) => BN_DIGIT_MAP[d] ?? d);
+}
+
 export function normalizeMathText(input: string): string {
-  return input
+  return toAsciiDigits(input)
     .trim()
     .toLowerCase()
     .replace(/−/g, '-')
@@ -225,7 +242,7 @@ export function evaluateMathAnswer(userAnswer: string, challenge: MathChallenge)
 }
 
 export function normalizeEnglishText(input: string): string {
-  return input
+  return toAsciiDigits(input)
     .trim()
     .toLowerCase()
     .replace(/['’`]/g, "'")
@@ -344,16 +361,17 @@ export function evaluateIQAnswer(userAnswer: string, challenge: IQChallenge): Ev
   }
 
   if (typeof challenge.numericAnswer === 'number') {
-    const numericMatch = evaluateNumericExpression(trimmed);
+    const asciiTrimmed = toAsciiDigits(trimmed);
+    const numericMatch = evaluateNumericExpression(asciiTrimmed);
     if (
       numericMatch !== null &&
       Math.abs(numericMatch - challenge.numericAnswer) <= (challenge.numericTolerance ?? 0.001)
     ) {
       return { correct: true, feedback: 'Brilliant! Numerical IQ answer verified.' };
     }
-    const strippedNum = Number(trimmed.replace(/[^0-9.-]/g, ''));
+    const strippedNum = Number(asciiTrimmed.replace(/[^0-9.-]/g, ''));
     if (
-      trimmed.replace(/[^0-9.-]/g, '') !== '' &&
+      asciiTrimmed.replace(/[^0-9.-]/g, '') !== '' &&
       Number.isFinite(strippedNum) &&
       Math.abs(strippedNum - challenge.numericAnswer) <= (challenge.numericTolerance ?? 0.001)
     ) {

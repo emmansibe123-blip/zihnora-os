@@ -107,6 +107,7 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
   const lockSecondsLeft = exitLockUntil ? Math.max(0, Math.ceil((exitLockUntil - lockNowMs) / 1000)) : 0;
   const isGateLocked = lockSecondsLeft > 0;
   const isPaused = session.pausedAt !== null;
+  const isOnlineClass = session.mode === 'online-class';
 
   useEffect(() => {
     return recitationPlayer.subscribe(() => {
@@ -151,19 +152,19 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
     session.exitAttemptsLeft,
   ]);
 
-  // Track fullscreen, tab leaves & away time
+  // Track fullscreen, tab leaves & away time (exempt in online-class mode)
   useEffect(() => {
     const onFsChange = () => {
       const fs = Boolean(document.fullscreenElement);
       setIsFullscreen(fs);
-      if (!fs && session.strictScheduleMode && session.phase === 'focus' && !isPaused) {
+      if (!isOnlineClass && !fs && session.strictScheduleMode && session.phase === 'focus' && !isPaused) {
         playChime('violationAlarm', settings, true);
         setViolationWarning(true);
       }
     };
 
     const onVisibility = () => {
-      if (session.phase !== 'focus' || isPaused) return;
+      if (isOnlineClass || session.phase !== 'focus' || isPaused) return;
       if (document.hidden) {
         onTabLeave();
         if (session.strictScheduleMode) {
@@ -176,7 +177,7 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
     };
 
     const onBlur = () => {
-      if (session.phase !== 'focus' || isPaused) return;
+      if (isOnlineClass || session.phase !== 'focus' || isPaused) return;
       onTabLeave();
       if (session.strictScheduleMode) {
         playChime('violationAlarm', settings, true);
@@ -185,11 +186,11 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
     };
 
     const onFocus = () => {
-      onTabReturn();
+      if (!isOnlineClass) onTabReturn();
     };
 
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (session.phase === 'focus' && session.strictScheduleMode && !isPaused) {
+      if (!isOnlineClass && session.phase === 'focus' && session.strictScheduleMode && !isPaused) {
         e.preventDefault();
         e.returnValue = '';
       }
@@ -208,7 +209,7 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('beforeunload', onBeforeUnload);
     };
-  }, [isPaused, onTabLeave, onTabReturn, session.phase, session.strictScheduleMode, settings]);
+  }, [isOnlineClass, isPaused, onTabLeave, onTabReturn, session.phase, session.strictScheduleMode, settings]);
 
   const enterFullscreen = () => {
     document.documentElement.requestFullscreen?.().catch(() => {});
@@ -333,11 +334,13 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
             <span>
               {session.phase === 'break'
                 ? isBn ? 'স্মার্ট ব্রেক চলছে' : 'SMART BREAK'
-                : session.mode === 'deep-work'
-                  ? isBn ? 'ডিপ ওয়ার্ক মোড' : 'DEEP WORK'
-                  : session.strictScheduleMode
-                    ? isBn ? 'স্ট্রিক্ট লক ফোকাস' : 'STRICT LOCK FOCUS'
-                    : isBn ? 'ফোকাস সেশন' : 'FOCUS SESSION'}
+                : isOnlineClass
+                  ? isBn ? 'অনলাইন ক্লাস (অ্যালার্মমুক্ত)' : 'ONLINE CLASS · TAB FREE'
+                  : session.mode === 'deep-work'
+                    ? isBn ? 'ডিপ ওয়ার্ক মোড' : 'DEEP WORK'
+                    : session.strictScheduleMode
+                      ? isBn ? 'স্ট্রিক্ট লক ফোকাস' : 'STRICT LOCK FOCUS'
+                      : isBn ? 'ফোকাস সেশন' : 'FOCUS SESSION'}
             </span>
           </span>
           <span className="text-xs font-semibold" style={{ color: 'var(--fm-muted)' }}>
@@ -665,7 +668,9 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
                     </span>
                   </div>
                   <p className="text-sm sm:text-base font-semibold leading-relaxed">
-                    {challenge.item.question}
+                    {isBn && challenge.item.questionBn
+                      ? challenge.item.questionBn
+                      : challenge.item.question}
                   </p>
                 </div>
 
@@ -680,7 +685,7 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
 
                 {attemptsLeft < 3 && showHint && (
                   <div className="text-xs p-3 rounded-lg border" style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)', color: 'var(--fm-gold)' }}>
-                    {challenge.item.hint}
+                    {isBn && challenge.item.hintBn ? challenge.item.hintBn : challenge.item.hint}
                   </div>
                 )}
 

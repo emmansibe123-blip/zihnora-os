@@ -30,8 +30,10 @@ export type SalahName = 'Fajr' | 'Dhuhr' | 'Asr' | 'Maghrib' | 'Isha';
 export type SalahMethod = 'Karachi' | 'MWL' | 'ISNA' | 'Makkah';
 export type AsrJuristic = 'Hanafi' | 'Shafi' | 'Salafi';
 export type SkyPhase = 'auto' | 'fajr' | 'dhuhr' | 'asr' | 'maghrib' | 'isha';
-export type FocusModeType = 'pomodoro' | 'deep-work';
-export type AcademicMode = 'hsc' | 'medical';
+export type FocusModeType = 'pomodoro' | 'deep-work' | 'online-class';
+export type AcademicLevel = 'junior' | 'ssc' | 'hsc' | 'admission';
+export type AcademicMode = 'hsc' | 'medical' | 'junior' | 'ssc' | 'admission';
+export type UserRole = 'admin' | 'user';
 export type DistractionReason = 'phone' | 'fatigue' | 'noise' | 'social' | 'other';
 
 export interface DayStats {
@@ -137,7 +139,7 @@ export interface MistakeEntry {
 export interface MockTestResult {
   id: string;
   title: string;
-  mode: 'hsc' | 'medical' | 'arena';
+  mode: 'hsc' | 'medical' | 'junior' | 'ssc' | 'admission' | 'arena' | 'creator';
   subject: string;
   score: number;
   total: number;
@@ -155,6 +157,32 @@ export interface StudyResource {
   fileSizeKb?: number;
   idbKey?: string;
   addedAt: number;
+}
+
+export type CreatorContentType = 'mcq' | 'cq' | 'sq' | 'note';
+
+export interface CreatorQuestionItem {
+  id: string;
+  type: CreatorContentType;
+  question: string;
+  options?: string[];
+  correctIndex?: number;
+  answer: string;
+  subQuestions?: string[];
+  explanation?: string;
+}
+
+export interface CreatorContentPack {
+  id: string;
+  title: string;
+  subject: string;
+  level: AcademicLevel;
+  batchTag: string;
+  contentType: CreatorContentType;
+  items: CreatorQuestionItem[];
+  rawSourceName?: string;
+  createdAt: number;
+  updatedAt: number;
 }
 
 export interface DistractionLog {
@@ -326,6 +354,7 @@ export interface StudentProfile {
   motto: string;
   avatarDataUrl: string | null;
   joinedAt: string;
+  academicLevel?: AcademicLevel;
 
   sscBoard: string;
   sscGroup: string;
@@ -362,6 +391,9 @@ export interface LocalAccount {
   passwordHash: string;
   createdAt: number;
   avatarDataUrl: string | null;
+  role?: UserRole;
+  authProvider?: 'local' | 'google' | 'apple';
+  email?: string;
 }
 
 export interface EntertainStats {
@@ -423,6 +455,9 @@ export interface Settings {
   animationsEnabled: boolean;
   selectedSurahNumber: number;
   academicMode: AcademicMode;
+  academicLevel: AcademicLevel;
+  userRole: UserRole;
+  unlockedBatches: string[];
   customAppName: string;
   customAccentHex: string | null;
   reducedMotion: boolean;
@@ -445,6 +480,8 @@ export interface FocusmateState {
   mistakes: MistakeEntry[];
   mockTests: MockTestResult[];
   resources: StudyResource[];
+  creatorPacks: CreatorContentPack[];
+  contentVersion: number;
   distractionLogs: DistractionLog[];
   spacedRepetition: SpacedRepetitionItem[];
   review: ReviewEntry;
@@ -477,11 +514,16 @@ export interface MathChallenge {
   topic: string;
   difficulty: ChallengeDifficulty;
   question: string;
+  questionBn?: string;
   acceptedAnswers: string[];
   numericAnswer?: number;
   numericTolerance?: number;
   hint: string;
+  hintBn?: string;
   explanation: string;
+  explanationBn?: string;
+  steps?: string[];
+  stepsBn?: string[];
 }
 
 export interface EnglishChallenge {
@@ -489,11 +531,16 @@ export interface EnglishChallenge {
   category: string;
   difficulty: ChallengeDifficulty;
   question: string;
+  questionBn?: string;
   acceptedAnswers: string[];
   keywordGroups?: string[][];
   minWords?: number;
   hint: string;
+  hintBn?: string;
   explanation: string;
+  explanationBn?: string;
+  steps?: string[];
+  stepsBn?: string[];
 }
 
 export interface IQChallenge {
@@ -501,12 +548,17 @@ export interface IQChallenge {
   category: string;
   difficulty: ChallengeDifficulty;
   question: string;
+  questionBn?: string;
   options?: string[];
   acceptedAnswers: string[];
   numericAnswer?: number;
   numericTolerance?: number;
   hint: string;
+  hintBn?: string;
   explanation: string;
+  explanationBn?: string;
+  steps?: string[];
+  stepsBn?: string[];
 }
 
 export interface DailyReflection {

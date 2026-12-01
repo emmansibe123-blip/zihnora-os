@@ -4,7 +4,7 @@ import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import './index.css';
 
-if (import.meta.env.DEV && typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+if (import.meta.env?.DEV && typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
   navigator.serviceWorker.getRegistrations().then((regs) => {
     regs.forEach((r) => {
       void r.unregister();
@@ -15,10 +15,11 @@ if (import.meta.env.DEV && typeof navigator !== 'undefined' && 'serviceWorker' i
 const updateSW = registerSW({
   immediate: true,
   onNeedRefresh() {
-    void updateSW(true);
     window.dispatchEvent(
       new CustomEvent('zihnora:sw-update', {
-        detail: { reload: () => updateSW(true) },
+        detail: {
+          reload: () => updateSW(true),
+        },
       })
     );
   },

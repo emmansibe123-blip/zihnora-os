@@ -1,12 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Bell, Command, Lock, Menu, MoonStar, PanelLeftClose, PanelLeftOpen, Play, ShieldCheck, X } from 'lucide-react';
+import { Bell, Command, Lock, Menu, MoonStar, PanelLeftOpen, Play, ShieldCheck, X } from 'lucide-react';
 import type {
+  AcademicLevel,
   AcademicMode,
   ActiveSession,
   AmbientSoundType,
   BookItem,
   ChapterTopic,
+  CreatorContentPack,
   DashboardWidgetPrefs,
   DigitalNote,
   DistractionReason,
@@ -36,6 +38,7 @@ import type {
   WellnessDayLog,
 } from './types';
 import {
+  STORAGE_KEY,
   addDaysToDateKey,
   calculateStreak,
   createAutoFajrSchedule,
@@ -56,6 +59,7 @@ import {
   saveState,
   setActiveAuthUserId,
 } from './utils/storage';
+import { loadLiveStateFromIDB, saveLiveStateToIDB } from './utils/idb';
 import { applyTheme, THEMES } from './data/themes';
 import {
   ADHAN_STREAM_URL,
@@ -88,7 +92,9 @@ import { StudentProfileView } from './components/StudentProfile';
 import { EngineRoadmap } from './components/EngineRoadmap';
 import { SettingsView } from './components/SettingsView';
 import { ZihnoraLogo } from './components/ZihnoraLogo';
-import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
+import { OfflineIndicator } from './components/PWAInstallButton';
+import { AppUpdatePopup } from './components/AppUpdatePopup';
+import { CreatorStudioModal } from './components/CreatorStudioModal';
 import { FloatingScroller } from './components/FloatingScroller';
 import { ScientificCalculator } from './components/ScientificCalculator';
 import { DigitalScholarIdCard } from './components/DigitalScholarIdCard';
@@ -137,6 +143,7 @@ export default function App() {
   const [welcomeBanner, setWelcomeBanner] = useState<string | null>(null);
   const [calcOpen, setCalcOpen] = useState(false);
   const [scholarCardOpen, setScholarCardOpen] = useState(false);
+  const [creatorStudioOpen, setCreatorStudioOpen] = useState(false);
   const [quickLockModalOpen, setQuickLockModalOpen] = useState(false);
   const [quickPassInput, setQuickPassInput] = useState('');
   const [quickLockErr, setQuickLockErr] = useState<string | null>(null);
@@ -176,9 +183,33 @@ export default function App() {
 
   const triggeredAdhanRef = useRef<Set<string>>(new Set());
 
-  // Sync state to localStorage & theme vars
+  // IndexedDB Auto-Recovery if localStorage was wiped by browser
+  useEffect(() => {
+    let mounted = true;
+    try {
+      const existing = localStorage.getItem(STORAGE_KEY);
+      if (!existing) {
+        loadLiveStateFromIDB().then((mirror) => {
+          if (mounted && mirror && mirror.settings) {
+            setState(mergeWithDefaults(mirror));
+          }
+        });
+      }
+    } catch {
+      // ignore
+    }
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  // Sync state to localStorage + throttled IndexedDB Vault live mirror
   useEffect(() => {
     saveState(state);
+    const id = window.setTimeout(() => {
+      void saveLiveStateToIDB(state);
+    }, 1500);
+    return () => window.clearTimeout(id);
   }, [state]);
 
   useEffect(() => {
@@ -503,7 +534,7 @@ export default function App() {
       const totalSeconds = clampedMins * 60;
       const nowMs = Date.now();
 
-      if (state.settings.fullscreenOnFocus || opts.strictScheduleMode) {
+      if (mode !== 'online-class' && (state.settings.fullscreenOnFocus || opts.strictScheduleMode)) {
         document.documentElement.requestFullscreen?.().catch(() => {});
       }
 
@@ -522,7 +553,7 @@ export default function App() {
           totalSeconds,
           startedAt: nowMs,
           endsAt: nowMs + totalSeconds * 1000,
-          strictScheduleMode: opts.strictScheduleMode,
+          strictScheduleMode: mode === 'online-class' ? false : opts.strictScheduleMode,
           tabLeaveCount: 0,
           totalAwaySeconds: 0,
           awayStartedAt: null,
@@ -542,7 +573,7 @@ export default function App() {
       task: state.settings.language === 'bn' ? 'ডিপ ফোকাস ব্লক' : 'Deep Focus Block',
       focusMinutes: mins,
       mode: state.settings.defaultFocusMode,
-      strictScheduleMode: true,
+      strictScheduleMode: state.settings.defaultFocusMode !== 'online-class',
     });
   };
 
@@ -566,6 +597,7 @@ export default function App() {
     setState((prev) => {
       if (
         !prev.activeSession ||
+        prev.activeSession.mode === 'online-class' ||
         prev.activeSession.phase !== 'focus' ||
         prev.activeSession.pausedAt !== null
       ) {
@@ -749,11 +781,12 @@ export default function App() {
       settings: {
         ...prev.settings,
         ownerName: account.fullName,
+        userRole: account.role === 'admin' ? 'admin' : prev.settings.userRole,
       },
       studentProfile: {
         ...prev.studentProfile,
         fullName: account.fullName,
-        email: account.contact.includes('@') ? account.contact : prev.studentProfile.email,
+        email: account.email || (account.contact.includes('@') ? account.contact : prev.studentProfile.email),
         phone: !account.contact.includes('@') && account.contact ? account.contact : prev.studentProfile.phone,
         avatarDataUrl: account.avatarDataUrl ?? prev.studentProfile.avatarDataUrl,
       },
@@ -767,6 +800,88 @@ export default function App() {
     );
     window.setTimeout(() => setWelcomeBanner(null), 4000);
   };
+
+  const handleSignOut = useCallback(() => {
+    setActiveAuthUserId(null);
+    updateSettings({ userRole: 'user' });
+    setCreatorStudioOpen(false);
+    setAuthVisible(true);
+  }, [updateSettings]);
+
+  const handleLogManualStudy = useCallback((minutes: number, subj: string, label: string) => {
+    const dateKey = getDateKey();
+    const clamped = Math.max(1, Math.min(720, Math.round(minutes)));
+    setState((prev) => {
+      const existingDay = prev.days[dateKey] ?? createEmptyDay();
+      const updatedDay = {
+        ...existingDay,
+        focusMinutes: existingDay.focusMinutes + clamped,
+        sessions: existingDay.sessions + 1,
+        longestSession: Math.max(existingDay.longestSession, clamped),
+        subjects: {
+          ...existingDay.subjects,
+          [subj]: (existingDay.subjects[subj] ?? 0) + clamped,
+        },
+      };
+      const nextDays = { ...prev.days, [dateKey]: updatedDay };
+      return withUnlockedAchievements({
+        ...prev,
+        days: nextDays,
+        xp: prev.xp + 15,
+        longestStreakEver: Math.max(prev.longestStreakEver || 0, calculateStreak(nextDays)),
+        history: [
+          {
+            id: `sw-${Date.now()}`,
+            date: dateKey,
+            timestamp: Date.now(),
+            subject: subj,
+            task: label,
+            mode: 'deep-work',
+            focusMinutes: clamped,
+            breakMinutes: 0,
+            cycleCompleted: true,
+          },
+          ...prev.history.slice(0, 299),
+        ],
+      });
+    });
+  }, []);
+
+  const handleRedeemBatchCode = useCallback((batchTag: string, level: AcademicLevel) => {
+    setState((prev) => {
+      const cur = prev.settings.unlockedBatches;
+      const nextBatches = cur.includes(batchTag) ? cur : [...cur, batchTag];
+      return {
+        ...prev,
+        settings: {
+          ...prev.settings,
+          unlockedBatches: nextBatches,
+          academicLevel: level,
+        },
+      };
+    });
+    return true;
+  }, []);
+
+  const handleSaveCreatorPack = useCallback((pack: CreatorContentPack) => {
+    setState((prev) => {
+      const exists = prev.creatorPacks.some((p) => p.id === pack.id);
+      return {
+        ...prev,
+        contentVersion: (prev.contentVersion ?? 1) + 1,
+        creatorPacks: exists
+          ? prev.creatorPacks.map((p) => (p.id === pack.id ? pack : p))
+          : [pack, ...prev.creatorPacks],
+      };
+    });
+  }, []);
+
+  const handleDeleteCreatorPack = useCallback((id: string) => {
+    setState((prev) => ({
+      ...prev,
+      creatorPacks: prev.creatorPacks.filter((p) => p.id !== id),
+    }));
+  }, []);
 
   const handleContinueGuest = () => {
     setActiveAuthUserId('guest');
@@ -859,7 +974,15 @@ export default function App() {
   const todayMinutes = state.days[todayKey]?.focusMinutes ?? 0;
   const streak = useMemo(() => calculateStreak(state.days), [state.days]);
   const isBn = state.settings.language === 'bn';
+  const isAdmin = state.settings.userRole === 'admin';
   const brandTitle = state.settings.customAppName?.trim() || 'ZIHNORA';
+
+  // Route guard for Creator-only views
+  useEffect(() => {
+    if (!isAdmin && activeNav === 'engine') {
+      setActiveNav('dashboard');
+    }
+  }, [isAdmin, activeNav]);
 
   if (authVisible) {
     return (
@@ -1012,6 +1135,7 @@ export default function App() {
         todayMinutes={todayMinutes}
         onlyMeEnabled={Boolean(state.settings.onlyMeLockEnabled && state.settings.passcodeHash)}
         soundEnabled={state.settings.soundEnabled}
+        isAdmin={isAdmin}
         language={state.settings.language}
         onToggleLanguage={() => updateSettings({ language: isBn ? 'en' : 'bn' })}
         onToggleSound={() => updateSettings({ soundEnabled: !state.settings.soundEnabled })}
@@ -1024,10 +1148,8 @@ export default function App() {
             setQuickLockModalOpen(true);
           }
         }}
-        onOpenAuthGateway={() => {
-          setActiveAuthUserId(null);
-          setAuthVisible(true);
-        }}
+        onSignOut={handleSignOut}
+        onOpenCreatorStudio={() => setCreatorStudioOpen(true)}
         onOpenCommandPalette={() => setCommandOpen(true)}
         onOpenThemeSettings={() => setActiveNav('settings')}
         onExportAppBackup={handleExportBackup}
@@ -1090,7 +1212,6 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-1.5">
-            <PWAInstallButton language={state.settings.language} compact />
             <button
               type="button"
               onClick={() => setCommandOpen(true)}
@@ -1219,6 +1340,7 @@ export default function App() {
                 }))
               }
               onSelectSurah={(surahNum) => updateSettings({ selectedSurahNumber: surahNum })}
+              onLogManualStudy={handleLogManualStudy}
             />
           )}
 
@@ -1384,6 +1506,8 @@ export default function App() {
                 }))
               }
               onSetAcademicMode={(mode: AcademicMode) => updateSettings({ academicMode: mode })}
+              onSetAcademicLevel={(level: AcademicLevel) => updateSettings({ academicLevel: level })}
+              onRedeemBatchCode={handleRedeemBatchCode}
               onLoadPresetChapters={(mode: AcademicMode) => {
                 const presets = getPresetChaptersForMode(mode);
                 let addedCount = 0;
@@ -1737,7 +1861,7 @@ export default function App() {
             />
           )}
 
-          {activeNav === 'engine' && (
+          {activeNav === 'engine' && isAdmin && (
             <EngineRoadmap state={state} onNavigate={setActiveNav} />
           )}
 
@@ -1748,10 +1872,7 @@ export default function App() {
               onExportBackup={handleExportBackup}
               onImportBackup={handleImportBackup}
               onResetAllData={() => setState(createInitialState())}
-              onOpenAuthGateway={() => {
-                setActiveAuthUserId(null);
-                setAuthVisible(true);
-              }}
+              onOpenAuthGateway={handleSignOut}
             />
           )}
         </main>
@@ -1769,6 +1890,18 @@ export default function App() {
         </footer>
         <FloatingScroller language={state.settings.language} />
       </div>
+
+      <AppUpdatePopup language={state.settings.language} localContentVersion={state.contentVersion} />
+
+      {creatorStudioOpen && isAdmin && (
+        <CreatorStudioModal
+          language={state.settings.language}
+          packs={state.creatorPacks}
+          onSavePack={handleSaveCreatorPack}
+          onDeletePack={handleDeleteCreatorPack}
+          onClose={() => setCreatorStudioOpen(false)}
+        />
+      )}
 
       <ScientificCalculator
         language={state.settings.language}

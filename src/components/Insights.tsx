@@ -295,22 +295,26 @@ export const Insights: React.FC<InsightsProps> = ({ state, onSaveReview }) => {
         </div>
 
         <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={handleExportCSV}
-            className="fm-btn-secondary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>CSV</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleExportMarkdown}
-            className="fm-btn-secondary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-          >
-            <FileText className="w-3.5 h-3.5" />
-            <span>{isBn ? 'রিপোর্ট (.md)' : 'Report (.md)'}</span>
-          </button>
+          {state.settings.userRole === 'admin' && (
+            <>
+              <button
+                type="button"
+                onClick={handleExportCSV}
+                className="fm-btn-secondary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>CSV</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleExportMarkdown}
+                className="fm-btn-secondary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>{isBn ? 'রিপোর্ট (.md)' : 'Report (.md)'}</span>
+              </button>
+            </>
+          )}
           <button
             type="button"
             onClick={() => window.print()}
