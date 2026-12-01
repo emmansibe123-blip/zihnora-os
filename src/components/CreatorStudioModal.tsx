@@ -1,7 +1,10 @@
 import React, { useState } from 'react';
 import {
+  Check,
   CheckCircle2,
+  Copy,
   FileText,
+  KeyRound,
   Layers,
   Plus,
   Sparkles,
@@ -189,6 +192,7 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
   const [sourceFileName, setSourceFileName] = useState<string>('');
   const [previewItems, setPreviewItems] = useState<CreatorQuestionItem[]>([]);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [copiedCode, setCopiedCode] = useState<string | null>(null);
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -449,7 +453,7 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                 {isBn ? 'এখনো কোনো ক্রিয়েটর প্যাক পাবলিশ করা হয়নি।' : 'No creator packs published yet.'}
               </div>
             ) : (
-              <div className="space-y-2 max-h-[420px] overflow-y-auto pr-1">
+              <div className="space-y-2 max-h-[260px] overflow-y-auto pr-1">
                 {packs.map((p) => (
                   <div
                     key={p.id}
@@ -478,6 +482,48 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                 ))}
               </div>
             )}
+
+            {/* Batch Access Codes Directory for Creator */}
+            <div className="p-3.5 rounded-xl border space-y-2" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
+              <div className="flex items-center gap-1.5 text-xs font-bold" style={{ color: 'var(--fm-gold)' }}>
+                <KeyRound className="w-3.5 h-3.5" />
+                <span>{isBn ? 'ব্যাচ অ্যাক্সেস কোডসমূহ (ছাত্রদের দিন)' : 'Batch Access Codes Directory'}</span>
+              </div>
+              <p className="text-[10px] leading-relaxed" style={{ color: 'var(--fm-muted)' }}>
+                {isBn
+                  ? 'ছাত্র-ছাত্রীরা "স্টাডি ও একাডেমিক → ব্যাচ অ্যাক্সেস" বা "সেটিংস"-এ এই কোড দিয়ে প্রাইভেট প্যাক আনলক করবে:'
+                  : 'Students enter these codes in Study & Academic → Batch Access or Preferences:'}
+              </p>
+              <div className="space-y-1.5">
+                {BATCH_CATALOG.map((b) => (
+                  <div
+                    key={b.code}
+                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-[11px]"
+                    style={{ borderColor: 'var(--fm-line)', background: 'var(--fm-surface)' }}
+                  >
+                    <div className="min-w-0">
+                      <span className="font-mono-num font-bold" style={{ color: 'var(--fm-cyan)' }}>{b.code}</span>
+                      <span className="ml-2 truncate" style={{ color: 'var(--fm-muted)' }}>
+                        {isBn ? b.titleBn : b.titleEn}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(b.code);
+                        setCopiedCode(b.code);
+                        window.setTimeout(() => setCopiedCode(null), 1500);
+                      }}
+                      className="p-1 rounded cursor-pointer shrink-0"
+                      style={{ color: copiedCode === b.code ? 'var(--fm-green)' : 'var(--fm-muted)' }}
+                      title="Copy Batch Code"
+                    >
+                      {copiedCode === b.code ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
         </div>
       </div>

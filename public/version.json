@@ -1,7 +1,7 @@
 {
-  "version": "5.0.0",
+  "version": "5.0.1",
   "releaseDate": "2026-12-01",
   "channel": "production",
-  "notesBn": "লাইভ আবহাওয়া, ছবি দেখে AI সমাধান, ২০টি MCQ, অনলাইন ক্লাস মোড, স্টপওয়াচ ও ক্রিয়েটর স্টুডিও আপডেট।",
-  "notesEn": "Live Weather, Multimodal AI Image Solver, 20 MCQs, Online Class Mode, Stopwatch & Creator Studio."
+  "notesBn": "v5.0.1 — এআই লাইভ স্ট্রিমিং, সৃজনশীল (CQ) মাস্টার, ফ্ল্যাশকার্ড, ভয়েস ইনপুট, ইউজার ডেটা ব্যাকআপ এবং সুরক্ষিত ক্রিয়েটর লগইন আপডেট।",
+  "notesEn": "v5.0.1 — Live AI Streaming, Board CQ Master, AI Flashcards, Voice Input, User Backup & Hardened Creator Login."
 }

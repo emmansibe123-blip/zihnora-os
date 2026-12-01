@@ -27,11 +27,14 @@ export default async (req: Request): Promise<Response> => {
     const expected = process.env.CREATOR_ADMIN_PASSCODE?.trim() ?? '';
 
     if (!expected) {
-      return jsonResponse({
-        ok: false,
-        serverConfigured: false,
-        message: 'CREATOR_ADMIN_PASSCODE is not configured on server.',
-      });
+      return jsonResponse(
+        {
+          ok: false,
+          serverConfigured: false,
+          message: 'CREATOR_ADMIN_PASSCODE is not configured on server.',
+        },
+        403
+      );
     }
 
     if (!provided || !safeComparePasscode(provided, expected)) {

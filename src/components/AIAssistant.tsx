@@ -8,10 +8,15 @@ import {
   Check,
   CheckCircle2,
   ClipboardList,
+  Clock,
   Copy,
+  FileText,
   ImagePlus,
+  Layers,
   Loader2,
   MessageSquareText,
+  Mic,
+  MicOff,
   NotebookPen,
   RotateCcw,
   Send,
@@ -19,17 +24,28 @@ import {
   Target,
   Trash2,
   User,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
-import type { AcademicLevel, DigitalNote, FocusmateState } from '../types';
-import { compressStudyImageForAI } from '../utils/storage';
+import type {
+  AcademicLevel,
+  DigitalNote,
+  FlashcardItem,
+  FocusmateState,
+  MistakeEntry,
+} from '../types';
+import { compressStudyImageForAI, getDateKey } from '../utils/storage';
 
 interface AIAssistantProps {
   state: FocusmateState;
   onSaveToNotebook: (note: Omit<DigitalNote, 'id' | 'updatedAt'>) => void;
+  onAddFlashcard?: (item: Omit<FlashcardItem, 'id' | 'createdAt' | 'reviewCount'>) => void;
+  onAddMistake?: (entry: Omit<MistakeEntry, 'id' | 'createdAt'>) => void;
 }
 
-type AssistantMode = 'chat' | 'explain' | 'notes' | 'mcq' | 'strategy';
+type AssistantMode = 'chat' | 'explain' | 'cq' | 'notes' | 'flashcards' | 'mcq' | 'strategy';
+type DepthMode = 'quick' | 'board' | 'admission';
 
 interface GeneratedMCQ {
   question: string;
@@ -38,12 +54,30 @@ interface GeneratedMCQ {
   explanation: string;
 }
 
+interface GeneratedFlashcard {
+  front: string;
+  back: string;
+  topic: string;
+}
+
 interface ChatMessage {
   id: string;
   role: 'user' | 'model';
   text: string;
   hasImage?: boolean;
   saved?: boolean;
+  streaming?: boolean;
+}
+
+interface BrowserSpeechRecognition {
+  lang: string;
+  interimResults: boolean;
+  maxAlternatives: number;
+  onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
 }
 
 const API_BASE = (import.meta.env?.VITE_API_BASE_URL || '').replace(/\/+$/, '');
@@ -106,6 +140,20 @@ function cleanMathText(raw: string): string {
     .replace(/\^\{?γ\}?/g, 'ᵞ')
     .replace(/ \* /g, ' · ')
     .replace(/([A-Za-z])_\{?([0-9])\}?/g, (_, ch: string, d: string) => `${ch}${SUBSCRIPT_DIGITS[d] ?? d}`);
+}
+
+function stripMarkdownForSpeech(raw: string): string {
+  return cleanMathText(raw)
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/[#>*_`~|-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function formatTimerClock(seconds: number): string {
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
 function FormattedAIText({ text }: { text: string }) {
@@ -205,9 +253,15 @@ function FormattedAIText({ text }: { text: string }) {
   );
 }
 
-export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNotebook }) => {
+export const AIAssistant: React.FC<AIAssistantProps> = ({
+  state,
+  onSaveToNotebook,
+  onAddFlashcard,
+  onAddMistake,
+}) => {
   const isBn = state.settings.language === 'bn';
   const [mode, setMode] = useState<AssistantMode>('chat');
+  const [depth, setDepth] = useState<DepthMode>('board');
   const [subject, setSubject] = useState(state.customSubjects[0] ?? 'Biology');
   const [academicLevel, setAcademicLevel] = useState<AcademicLevel>(state.settings.academicLevel || 'hsc');
   const [mcqCount, setMcqCount] = useState<5 | 10 | 20>(10);
@@ -223,10 +277,122 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
   const [answerText, setAnswerText] = useState<string | null>(null);
   const [mcqs, setMcqs] = useState<GeneratedMCQ[]>([]);
   const [pickedMcq, setPickedMcq] = useState<Record<number, number>>({});
+  const [quizElapsedSec, setQuizElapsedSec] = useState(0);
+  const [flashcards, setFlashcards] = useState<GeneratedFlashcard[]>([]);
+  const [flippedCards, setFlippedCards] = useState<Record<number, boolean>>({});
+  const [savedFlashcardsToDeck, setSavedFlashcardsToDeck] = useState(false);
+  const [loggedMistakeCount, setLoggedMistakeCount] = useState<number | null>(null);
   const [savedToNotes, setSavedToNotes] = useState(false);
 
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [savedMcqSet, setSavedMcqSet] = useState(false);
+  const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const [listening, setListening] = useState(false);
+  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
+
+  const speechRecSupported =
+    typeof window !== 'undefined' &&
+    Boolean(
+      (window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown })
+        .SpeechRecognition ||
+        (window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown })
+          .webkitSpeechRecognition
+    );
+
+  useEffect(() => {
+    return () => {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // Ignore cleanup errors
+      }
+    };
+  }, []);
+
+  // Live Quiz Timer while answering generated MCQs
+  const quizComplete = mcqs.length > 0 && Object.keys(pickedMcq).length >= mcqs.length;
+  useEffect(() => {
+    if (mcqs.length === 0 || quizComplete) return;
+    const id = window.setInterval(() => {
+      setQuizElapsedSec((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [mcqs.length, quizComplete]);
+
+  const handleToggleSpeak = (id: string, rawText: string) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    if (speakingId === id) {
+      window.speechSynthesis.cancel();
+      setSpeakingId(null);
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const clean = stripMarkdownForSpeech(rawText).slice(0, 2600);
+    if (!clean) return;
+    const utterance = new SpeechSynthesisUtterance(clean);
+    const hasBangla = /[\u0980-\u09FF]/.test(clean);
+    utterance.lang = hasBangla ? 'bn-BD' : 'en-US';
+    utterance.rate = 1;
+    utterance.onend = () => setSpeakingId((cur) => (cur === id ? null : cur));
+    utterance.onerror = () => setSpeakingId((cur) => (cur === id ? null : cur));
+    setSpeakingId(id);
+    window.speechSynthesis.speak(utterance);
+  };
+
+  const handleToggleVoiceMic = (target: 'chat' | 'assist') => {
+    if (!speechRecSupported) return;
+    if (listening) {
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // Ignore
+      }
+      setListening(false);
+      return;
+    }
+
+    const SpeechCtor =
+      (
+        window as unknown as {
+          SpeechRecognition?: new () => BrowserSpeechRecognition;
+          webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
+        }
+      ).SpeechRecognition ||
+      (
+        window as unknown as {
+          SpeechRecognition?: new () => BrowserSpeechRecognition;
+          webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
+        }
+      ).webkitSpeechRecognition;
+
+    if (!SpeechCtor) return;
+    const rec = new SpeechCtor();
+    rec.lang = isBn ? 'bn-BD' : 'en-US';
+    rec.interimResults = false;
+    rec.maxAlternatives = 1;
+    rec.onresult = (event) => {
+      const transcript = event.results?.[0]?.[0]?.transcript?.trim();
+      if (transcript) {
+        if (target === 'chat') {
+          setChatInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
+        } else {
+          setPrompt((prev) => (prev ? `${prev} ${transcript}` : transcript));
+        }
+      }
+    };
+    rec.onerror = () => setListening(false);
+    rec.onend = () => setListening(false);
+    recognitionRef.current = rec;
+    setListening(true);
+    try {
+      rec.start();
+    } catch {
+      setListening(false);
+    }
+  };
 
   const handleAttachImageFile = async (file: Blob | null | undefined) => {
     if (!file) return;
@@ -257,7 +423,6 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
     }
   };
 
-  // Interactive Multi-Turn Chat State (persisted across tab switches)
   const [chatInput, setChatInput] = useState('');
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>(() => {
     try {
@@ -265,7 +430,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) {
-          return parsed.slice(-30);
+          return parsed.slice(-30).map((m: ChatMessage) => ({ ...m, streaming: false }));
         }
       }
     } catch {
@@ -283,7 +448,8 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
 
   useEffect(() => {
     try {
-      localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(chatMessages.slice(-30)));
+      const persistable = chatMessages.filter((m) => !m.streaming && m.text.trim().length > 0).slice(-30);
+      localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(persistable));
     } catch {
       // Ignore storage quota errors
     }
@@ -381,7 +547,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
       raw.toLowerCase().includes('high demand')
     ) {
       return isBn
-        ? 'Gemini সার্ভারে এই মুহূর্তে সাময়িকভাবে চাপ বেশি (503 High Demand) — কয়েক সেকেন্ড পর আবার "AI উত্তর পান" চাপুন।'
+        ? 'Gemini সার্ভারে এই মুহূর্তে সাময়িকভাবে চাপ বেশি (503 High Demand) — কয়েক সেকেন্ড পর আবার চেষ্টা করুন।'
         : 'Gemini servers are temporarily busy (high demand). Please wait a few seconds and try again.';
     }
     if (status === 429 || raw.includes('429') || raw.includes('RESOURCE_EXHAUSTED')) {
@@ -396,16 +562,121 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
   };
 
   const staticHostWarning = isBn
-    ? 'Vercel বা Netlify-এ স্থায়ীভাবে AI চালু রাখতে GitHub রিপোজিটরি ইমপোর্ট করে ডিপ্লয় করুন এবং Hosting Dashboard > Environment Variables-এ GEMINI_API_KEY যোগ করুন (অথবা AI Studio লাইভ সার্ভার লিংক থেকে ওপেন করুন)।'
+    ? 'Vercel বা Netlify-এ স্থায়ীভাবে AI চালু রাখতে GitHub রিপোজিটরি ইমপোর্ট করে ডিপ্লয় করুন এবং Environment Variables-এ GEMINI_API_KEY যোগ করুন (অথবা AI Studio লাইভ সার্ভার লিংক থেকে ওপেন করুন)।'
     : 'To run Gemini AI permanently on Vercel or Netlify, deploy the full GitHub repo and add GEMINI_API_KEY in Environment Variables—or open ZIHNORA via the live AI Studio server URL.';
 
   const nonJsonFailureMsg = (status?: number) => {
     if (serverStatus.reachable || status === 502 || status === 504) {
       return isBn
-        ? 'AI সার্ভার থেকে উত্তর আসতে সময় বেশি লেগেছে (Timeout / সাময়িক চাপ) — অনুগ্রহ করে কয়েক সেকেন্ড পর আবার পাঠান।'
+        ? 'AI সার্ভার থেকে উত্তর আসতে সময় বেশি লেগেছে — অনুগ্রহ করে কয়েক সেকেন্ড পর আবার পাঠান।'
         : 'AI request timed out or server is temporarily busy. Please try again in a few seconds.';
     }
     return staticHostWarning;
+  };
+
+  const streamChatRequest = async (
+    payload: {
+      message: string;
+      history: Array<{ role: string; text: string }>;
+      image?: { mimeType: string; data: string };
+    }
+  ) => {
+    const res = await fetch(`${API_BASE}/api/ai/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        language: state.settings.language,
+        subject,
+        academicLevel,
+        message: payload.message,
+        image: payload.image,
+        history: payload.history,
+        contextSummary: buildStudyContext(),
+        stream: true,
+      }),
+    });
+
+    const contentType = res.headers.get('content-type') || '';
+
+    // Handle live SSE stream (Express / Vercel)
+    if (contentType.includes('text/event-stream') && res.body) {
+      const modelMsgId = `m-${Date.now()}`;
+      setChatMessages((prev) => [
+        ...prev,
+        { id: modelMsgId, role: 'model', text: '', streaming: true },
+      ]);
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let accumulated = '';
+      let streamError: string | null = null;
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() ?? '';
+
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line.startsWith('data:')) continue;
+          const jsonStr = line.slice(5).trim();
+          if (!jsonStr) continue;
+          try {
+            const evt = JSON.parse(jsonStr) as {
+              text?: string;
+              done?: boolean;
+              error?: string;
+              status?: number;
+            };
+            if (evt.error) {
+              streamError = formatApiError(evt.error, evt.status);
+            } else if (typeof evt.text === 'string' && evt.text.length > 0) {
+              accumulated += evt.text;
+              setChatMessages((prev) =>
+                prev.map((m) => (m.id === modelMsgId ? { ...m, text: accumulated } : m))
+              );
+            }
+          } catch {
+            // Ignore malformed SSE partial chunk
+          }
+        }
+      }
+
+      if (streamError && !accumulated.trim()) {
+        setChatMessages((prev) => prev.filter((m) => m.id !== modelMsgId));
+        setErrorMsg(streamError);
+        return;
+      }
+
+      setChatMessages((prev) =>
+        prev
+          .map((m) => (m.id === modelMsgId ? { ...m, text: accumulated.trim(), streaming: false } : m))
+          .filter((m) => m.id !== modelMsgId || m.text.length > 0)
+      );
+      if (streamError) setErrorMsg(streamError);
+      return;
+    }
+
+    // Fallback JSON response (Netlify serverless or non-streaming edge)
+    if (!contentType.includes('application/json')) {
+      setErrorMsg(nonJsonFailureMsg(res.status));
+      return;
+    }
+    const data = await res.json();
+    if (!res.ok) {
+      setErrorMsg(formatApiError(data?.error, res.status));
+      return;
+    }
+    const replyText = String(data?.reply || '').trim();
+    if (replyText) {
+      setChatMessages((prev) => [
+        ...prev,
+        { id: `m-${Date.now()}`, role: 'model', text: replyText },
+      ]);
+    }
   };
 
   const handleSendChat = async (textOverride?: string) => {
@@ -425,45 +696,19 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
       text: rawText || (isBn ? '[বই/প্রশ্নের ছবি সংযুক্ত]' : '[Attached Study Photo]'),
       hasImage: Boolean(currentImage),
     };
-    const nextHistory = [...chatMessages, userMsg];
-    setChatMessages(nextHistory);
+    const priorHistory = chatMessages.filter((m) => !m.streaming);
+    setChatMessages([...priorHistory, userMsg]);
     if (!textOverride) setChatInput('');
     if (currentImage) setImageAttachment(null);
     setLoading(true);
     setErrorMsg(null);
 
     try {
-      const res = await fetch(`${API_BASE}/api/ai/chat`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          language: state.settings.language,
-          subject,
-          academicLevel,
-          message: msg,
-          image: currentImage ? { mimeType: currentImage.mimeType, data: currentImage.data } : undefined,
-          history: chatMessages.map((m) => ({ role: m.role, text: m.text })),
-          contextSummary: buildStudyContext(),
-        }),
+      await streamChatRequest({
+        message: msg,
+        image: currentImage ? { mimeType: currentImage.mimeType, data: currentImage.data } : undefined,
+        history: priorHistory.map((m) => ({ role: m.role, text: m.text })),
       });
-      const contentType = res.headers.get('content-type') || '';
-      if (!contentType.includes('application/json')) {
-        setErrorMsg(nonJsonFailureMsg(res.status));
-        return;
-      }
-      const data = await res.json();
-      if (!res.ok) {
-        setErrorMsg(formatApiError(data?.error, res.status));
-        return;
-      }
-
-      const replyText = String(data?.reply || '').trim();
-      if (replyText) {
-        setChatMessages((prev) => [
-          ...prev,
-          { id: `m-${Date.now()}`, role: 'model', text: replyText },
-        ]);
-      }
     } catch {
       setErrorMsg(nonJsonFailureMsg());
     } finally {
@@ -477,42 +722,17 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
     if (lastUserIdx === -1) return;
     const targetUserIdx = chatMessages.length - 1 - lastUserIdx;
     const lastUserMsg = chatMessages[targetUserIdx];
-    const priorHistory = chatMessages.slice(0, targetUserIdx);
+    const priorHistory = chatMessages.slice(0, targetUserIdx).filter((m) => !m.streaming);
 
     setChatMessages(chatMessages.slice(0, targetUserIdx + 1));
     setLoading(true);
     setErrorMsg(null);
 
     try {
-      const res = await fetch(`${API_BASE}/api/ai/chat`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          language: state.settings.language,
-          subject,
-          academicLevel,
-          message: lastUserMsg.text,
-          history: priorHistory.map((m) => ({ role: m.role, text: m.text })),
-          contextSummary: buildStudyContext(),
-        }),
+      await streamChatRequest({
+        message: lastUserMsg.text,
+        history: priorHistory.map((m) => ({ role: m.role, text: m.text })),
       });
-      const contentType = res.headers.get('content-type') || '';
-      if (!contentType.includes('application/json')) {
-        setErrorMsg(nonJsonFailureMsg(res.status));
-        return;
-      }
-      const data = await res.json();
-      if (!res.ok) {
-        setErrorMsg(formatApiError(data?.error, res.status));
-        return;
-      }
-      const replyText = String(data?.reply || '').trim();
-      if (replyText) {
-        setChatMessages((prev) => [
-          ...prev,
-          { id: `m-${Date.now()}`, role: 'model', text: replyText },
-        ]);
-      }
     } catch {
       setErrorMsg(nonJsonFailureMsg());
     } finally {
@@ -538,6 +758,11 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
     setAnswerText(null);
     setMcqs([]);
     setPickedMcq({});
+    setQuizElapsedSec(0);
+    setFlashcards([]);
+    setFlippedCards({});
+    setSavedFlashcardsToDeck(false);
+    setLoggedMistakeCount(null);
     setSavedToNotes(false);
     setSavedMcqSet(false);
 
@@ -547,6 +772,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           mode,
+          depth,
           language: state.settings.language,
           subject,
           academicLevel,
@@ -575,6 +801,8 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
 
       if (mode === 'mcq' && mcqList) {
         setMcqs(mcqList);
+      } else if (mode === 'flashcards' && Array.isArray(data?.flashcards)) {
+        setFlashcards(data.flashcards);
       } else {
         setAnswerText(String(data?.text || ''));
       }
@@ -583,6 +811,42 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleSaveAllFlashcardsToDeck = () => {
+    if (!onAddFlashcard || flashcards.length === 0 || savedFlashcardsToDeck) return;
+    const today = getDateKey();
+    flashcards.forEach((fc) => {
+      onAddFlashcard({
+        front: cleanMathText(fc.front),
+        back: cleanMathText(fc.back),
+        subject,
+        topic: fc.topic || prompt.trim() || 'AI Recall',
+        stageDays: 1,
+        nextReviewDate: today,
+      });
+    });
+    setSavedFlashcardsToDeck(true);
+  };
+
+  const wrongMcqs = mcqs
+    .map((q, idx) => ({ q, idx, chosen: pickedMcq[idx] }))
+    .filter((item) => item.chosen !== undefined && item.chosen !== item.q.correctIndex);
+
+  const handleLogWrongMcqsToMistakes = () => {
+    if (!onAddMistake || wrongMcqs.length === 0 || loggedMistakeCount !== null) return;
+    wrongMcqs.forEach(({ q, chosen }) => {
+      onAddMistake({
+        subject,
+        topic: prompt.trim() || 'AI MCQ Quiz',
+        source: 'ZIHNORA AI MCQ Quiz',
+        questionSummary: cleanMathText(q.question),
+        mistakeReason: `${isBn ? 'ভুল নির্বাচন:' : 'Picked:'} ${cleanMathText(q.options[chosen] ?? '')}`,
+        correction: `${cleanMathText(q.options[q.correctIndex] ?? '')} — ${cleanMathText(q.explanation)}`,
+        resolved: false,
+      });
+    });
+    setLoggedMistakeCount(wrongMcqs.length);
   };
 
   const quickChatPrompts = isBn
@@ -597,18 +861,30 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
         'Give high-yield formulas & Medical/HSC MCQ traps',
       ];
 
+  const modeTabs: Array<{ id: AssistantMode; label: string; icon: React.ReactNode }> = [
+    { id: 'chat', label: isBn ? 'AI চ্যাট (Live)' : 'AI Chat (Live)', icon: <MessageSquareText className="w-4 h-4" /> },
+    { id: 'explain', label: isBn ? 'টপিক ব্যাখ্যা' : 'Topic Explainer', icon: <BookMarked className="w-4 h-4" /> },
+    { id: 'cq', label: isBn ? 'সৃজনশীল (CQ)' : 'Board CQ Master', icon: <FileText className="w-4 h-4" /> },
+    { id: 'notes', label: isBn ? 'লেকচার → নোটস' : 'Lecture → Notes', icon: <NotebookPen className="w-4 h-4" /> },
+    { id: 'flashcards', label: isBn ? 'AI ফ্ল্যাশকার্ড' : 'Flashcard Deck', icon: <Layers className="w-4 h-4" /> },
+    { id: 'mcq', label: isBn ? 'MCQ কুইজ' : 'MCQ Arena', icon: <ClipboardList className="w-4 h-4" /> },
+    { id: 'strategy', label: isBn ? 'দুর্বলতা কোচ' : 'Weakness Coach', icon: <Target className="w-4 h-4" /> },
+  ];
+
+  const showDepthSelector = mode === 'explain' || mode === 'cq' || mode === 'notes';
+
   return (
     <div className="space-y-6">
       <section className="fm-hero p-6 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl font-extrabold flex items-center gap-2">
             <Sparkles className="w-6 h-6" style={{ color: 'var(--fm-cyan)' }} />
-            <span>{isBn ? 'ZIHNORA এআই স্টাডি টিউটর' : 'ZIHNORA AI Study Tutor'}</span>
+            <span>{isBn ? 'ZIHNORA এআই স্টাডি টিউটর Pro' : 'ZIHNORA AI Study Tutor Pro'}</span>
           </h1>
           <p className="text-xs mt-1" style={{ color: 'var(--fm-muted)' }}>
             {isBn
-              ? 'সরাসরি Gemini AI চ্যাটবট, বাংলা/ইংরেজি টপিক ব্যাখ্যা, লেকচার নোট, MCQ জেনারেটর ও দুর্বলতা কোচ'
-              : 'Interactive Gemini AI Chatbot, Bangla/English concept explainer, notes, MCQ generator & coach'}
+              ? 'লাইভ স্ট্রিমিং চ্যাট, ভয়েস ইনপুট, সৃজনশীল (CQ) মাস্টার, ফ্ল্যাশকার্ড জেনারেটর, টাইমার MCQ কুইজ ও অটো মিসটেক লগার'
+              : 'Live streaming chat, voice input, Board CQ Master, AI Flashcard deck, timed MCQ Arena & auto mistake logger'}
           </p>
         </div>
 
@@ -669,16 +945,8 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
       )}
 
       <section className="fm-card p-6 space-y-5">
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-          {(
-            [
-              { id: 'chat' as const, label: isBn ? 'AI চ্যাট টিউটর' : 'AI Tutor Chat', icon: <MessageSquareText className="w-4 h-4" /> },
-              { id: 'explain' as const, label: isBn ? 'টপিক ব্যাখ্যা' : 'Topic Explainer', icon: <BookMarked className="w-4 h-4" /> },
-              { id: 'notes' as const, label: isBn ? 'লেকচার → নোটস' : 'Lecture → Notes', icon: <NotebookPen className="w-4 h-4" /> },
-              { id: 'mcq' as const, label: isBn ? 'MCQ তৈরি' : 'MCQ Generator', icon: <ClipboardList className="w-4 h-4" /> },
-              { id: 'strategy' as const, label: isBn ? 'দুর্বলতা কোচ' : 'Weakness Coach', icon: <Target className="w-4 h-4" /> },
-            ]
-          ).map((item) => (
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+          {modeTabs.map((item) => (
             <button
               key={item.id}
               type="button"
@@ -686,7 +954,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
                 setMode(item.id);
                 setErrorMsg(null);
               }}
-              className="p-3 rounded-xl border text-xs font-extrabold flex items-center gap-2 cursor-pointer whitespace-nowrap"
+              className="p-2.5 rounded-xl border text-[11px] font-extrabold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
               style={{
                 background: mode === item.id ? 'var(--fm-accent-soft)' : 'var(--fm-input)',
                 borderColor: mode === item.id ? 'var(--fm-accent)' : 'var(--fm-line)',
@@ -699,7 +967,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
           ))}
         </div>
 
-        {/* MODE 1: INTERACTIVE MULTI-TURN CHATBOT */}
+        {/* MODE 1: LIVE STREAMING CHATBOT WITH VOICE + READ-ALOUD */}
         {mode === 'chat' ? (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -740,7 +1008,6 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
               )}
             </div>
 
-            {/* Quick Prompt Suggestions */}
             <div className="flex flex-wrap gap-2">
               {quickChatPrompts.map((qp) => (
                 <button
@@ -755,9 +1022,8 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
               ))}
             </div>
 
-            {/* Conversation History */}
             <div
-              className="p-4 rounded-2xl border space-y-3 min-h-[260px] max-h-[440px] overflow-y-auto"
+              className="p-4 rounded-2xl border space-y-3 min-h-[260px] max-h-[460px] overflow-y-auto"
               style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}
             >
               {chatMessages.length === 0 ? (
@@ -765,13 +1031,13 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
                   <Bot className="w-9 h-9" style={{ color: 'var(--fm-cyan)' }} />
                   <div className="text-sm font-bold">
                     {isBn
-                      ? 'ZIHNORA Gemini AI টিউটর প্রস্তুত'
-                      : 'ZIHNORA Gemini AI Study Tutor Ready'}
+                      ? 'ZIHNORA লাইভ AI টিউটর প্রস্তুত'
+                      : 'ZIHNORA Live Streaming AI Tutor Ready'}
                   </div>
                   <p className="text-xs max-w-md" style={{ color: 'var(--fm-muted)' }}>
                     {isBn
-                      ? 'HSC, মেডিকেল বা যেকোনো কঠিন টপিক নিয়ে বাংলায় বা ইংরেজিতে প্রশ্ন করুন — ধাপে ধাপে ব্যাখ্যা ও উদাহরণ পাবেন।'
-                      : 'Ask any HSC, Medical, or concept question in Bangla or English for step-by-step explanations and follow-up dialogue.'}
+                      ? 'যেকোনো প্রশ্ন লিখুন, মাইকে বলুন, অথবা বইয়ের ছবি দিন — রিয়েল-টাইম স্ট্রিমিংয়ে ধাপে ধাপে সমাধান পাবেন।'
+                      : 'Ask in Bangla or English, dictate by voice, or drop a textbook photo for real-time streaming explanations.'}
                   </p>
                 </div>
               ) : (
@@ -779,128 +1045,148 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
                   const isLastModelMsg =
                     msg.role === 'model' && msgIdx === chatMessages.length - 1;
                   return (
-                  <div
-                    key={msg.id}
-                    className={`flex gap-2.5 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
-                  >
-                    {msg.role === 'model' && (
-                      <div
-                        className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5"
-                        style={{ background: 'var(--fm-accent-soft)', color: 'var(--fm-cyan)' }}
-                      >
-                        <Bot className="w-4 h-4" />
-                      </div>
-                    )}
                     <div
-                      className="max-w-[85%] rounded-2xl px-4 py-3 text-xs sm:text-sm leading-relaxed border"
-                      style={{
-                        background:
-                          msg.role === 'user' ? 'var(--fm-accent-soft)' : 'var(--fm-surface)',
-                        borderColor:
-                          msg.role === 'user' ? 'var(--fm-accent)' : 'var(--fm-line)',
-                      }}
+                      key={msg.id}
+                      className={`flex gap-2.5 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
                     >
-                      {msg.role === 'model' ? (
-                        <FormattedAIText text={msg.text} />
-                      ) : (
-                        <div className="whitespace-pre-wrap">{msg.text}</div>
-                      )}
                       {msg.role === 'model' && (
-                        <div className="mt-3 pt-2.5 border-t flex flex-wrap items-center justify-between gap-2" style={{ borderColor: 'var(--fm-line)' }}>
-                          <div className="flex flex-wrap gap-1.5">
-                            {(isBn
-                              ? [
-                                  { label: 'আরও বিস্তারিত বোঝাও', prompt: 'আগের বিষয়টি আরও বিস্তারিতভাবে, বাস্তব উদাহরণ ও ধাপে ধাপে ব্যাখ্যাসহ বোঝাও।' },
-                                  { label: 'সব সূত্র ও ম্যাথ', prompt: 'এই অধ্যায়ের সব গুরুত্বপূর্ণ সূত্র এবং প্রতিটি সূত্রের ওপর ১টি করে HSC/Admission স্ট্যান্ডার্ড গাণিতিক সমস্যা সমাধান করে দাও।' },
-                                  { label: 'আরও ২টি CQ + সমাধান', prompt: 'এই টপিকের ওপর বোর্ড স্ট্যান্ডার্ড ২টি সম্পূর্ণ সৃজনশীল প্রশ্ন (উদ্দীপক, গ এবং ঘ এর পূর্ণাঙ্গ সমাধানসহ) দাও।' },
-                                  { label: 'আরও ৫টি MCQ', prompt: 'এই টপিকের ওপর ৫টি কঠিন HSC ও মেডিকেল স্ট্যান্ডার্ড MCQ উত্তর ও ব্যাখ্যাসহ দাও।' },
-                                ]
-                              : [
-                                  { label: 'Explain Deeper', prompt: 'Explain the previous topic in much deeper step-by-step detail with clear intuition and examples.' },
-                                  { label: 'All Formulas & Math', prompt: 'List all core formulas for this chapter with worked numerical problem examples.' },
-                                  { label: '2 Board CQs', prompt: 'Give 2 complete HSC Board-standard Creative Questions (CQs) with full worked solutions.' },
-                                  { label: '5 More MCQs', prompt: 'Give 5 high-yield HSC & Medical admission MCQs with answers and explanations.' },
-                                ]
-                            ).map((act) => (
+                        <div
+                          className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5"
+                          style={{ background: 'var(--fm-accent-soft)', color: 'var(--fm-cyan)' }}
+                        >
+                          <Bot className="w-4 h-4" />
+                        </div>
+                      )}
+                      <div
+                        className="max-w-[85%] rounded-2xl px-4 py-3 text-xs sm:text-sm leading-relaxed border"
+                        style={{
+                          background:
+                            msg.role === 'user' ? 'var(--fm-accent-soft)' : 'var(--fm-surface)',
+                          borderColor:
+                            msg.role === 'user' ? 'var(--fm-accent)' : 'var(--fm-line)',
+                        }}
+                      >
+                        {msg.role === 'model' ? (
+                          msg.text ? (
+                            <FormattedAIText text={msg.text} />
+                          ) : (
+                            <span className="text-xs animate-pulse" style={{ color: 'var(--fm-cyan)' }}>
+                              {isBn ? 'উত্তর লিখছে...' : 'Writing response...'}
+                            </span>
+                          )
+                        ) : (
+                          <div className="whitespace-pre-wrap">{msg.text}</div>
+                        )}
+                        {msg.role === 'model' && !msg.streaming && msg.text && (
+                          <div
+                            className="mt-3 pt-2.5 border-t flex flex-wrap items-center justify-between gap-2"
+                            style={{ borderColor: 'var(--fm-line)' }}
+                          >
+                            <div className="flex flex-wrap gap-1.5">
+                              {(isBn
+                                ? [
+                                    { label: 'আরও বিস্তারিত', prompt: 'আগের বিষয়টি আরও বিস্তারিতভাবে, বাস্তব উদাহরণ ও ধাপে ধাপে ব্যাখ্যাসহ বোঝাও।' },
+                                    { label: 'সব সূত্র ও ম্যাথ', prompt: 'এই অধ্যায়ের সব গুরুত্বপূর্ণ সূত্র এবং প্রতিটি সূত্রের ওপর ১টি করে গাণিতিক সমস্যা সমাধান করে দাও।' },
+                                    { label: '২টি বোর্ড CQ', prompt: 'এই টপিকের ওপর বোর্ড স্ট্যান্ডার্ড ২টি সম্পূর্ণ সৃজনশীল প্রশ্ন (ক, খ, গ, ঘ সমাধানসহ) দাও।' },
+                                    { label: '৫টি MCQ', prompt: 'এই টপিকের ওপর ৫টি কঠিন HSC ও মেডিকেল স্ট্যান্ডার্ড MCQ উত্তর ও ব্যাখ্যাসহ দাও।' },
+                                  ]
+                                : [
+                                    { label: 'Explain Deeper', prompt: 'Explain the previous topic in deeper step-by-step detail with clear intuition.' },
+                                    { label: 'Formulas & Math', prompt: 'List all core formulas for this chapter with worked numerical problem examples.' },
+                                    { label: '2 Board CQs', prompt: 'Give 2 complete Board-standard Creative Questions (CQs) with full worked solutions.' },
+                                    { label: '5 More MCQs', prompt: 'Give 5 high-yield HSC & Medical admission MCQs with answers and explanations.' },
+                                  ]
+                              ).map((act) => (
+                                <button
+                                  key={act.label}
+                                  type="button"
+                                  disabled={loading}
+                                  onClick={() => handleSendChat(act.prompt)}
+                                  className="px-2.5 py-1 rounded-lg border text-[10px] font-bold cursor-pointer disabled:opacity-50"
+                                  style={{
+                                    background: 'var(--fm-input)',
+                                    borderColor: 'var(--fm-line)',
+                                    color: 'var(--fm-cyan)',
+                                  }}
+                                >
+                                  + {act.label}
+                                </button>
+                              ))}
+                            </div>
+                            <div className="flex items-center gap-3 shrink-0">
+                              {'speechSynthesis' in window && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleSpeak(msg.id, msg.text)}
+                                  className="text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                                  style={{ color: speakingId === msg.id ? 'var(--fm-cyan)' : 'var(--fm-muted)' }}
+                                >
+                                  {speakingId === msg.id ? <VolumeX className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />}
+                                  <span>{speakingId === msg.id ? (isBn ? 'থামান' : 'Stop') : (isBn ? 'শুনুন' : 'Listen')}</span>
+                                </button>
+                              )}
                               <button
-                                key={act.label}
                                 type="button"
-                                disabled={loading}
-                                onClick={() => handleSendChat(act.prompt)}
-                                className="px-2.5 py-1 rounded-lg border text-[10px] font-bold cursor-pointer disabled:opacity-50"
-                                style={{
-                                  background: 'var(--fm-input)',
-                                  borderColor: 'var(--fm-line)',
-                                  color: 'var(--fm-cyan)',
+                                onClick={() => handleCopyText(msg.id, msg.text)}
+                                className="text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                                style={{ color: copiedId === msg.id ? 'var(--fm-green)' : 'var(--fm-muted)' }}
+                              >
+                                {copiedId === msg.id ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                                <span>{copiedId === msg.id ? (isBn ? 'কপি হয়েছে' : 'Copied') : (isBn ? 'কপি' : 'Copy')}</span>
+                              </button>
+                              {isLastModelMsg && (
+                                <button
+                                  type="button"
+                                  disabled={loading}
+                                  onClick={handleRegenerateLast}
+                                  className="text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                  style={{ color: 'var(--fm-cyan)' }}
+                                >
+                                  <RotateCcw className="w-3 h-3" />
+                                  <span>{isBn ? 'আবার লিখুন' : 'Retry'}</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onSaveToNotebook({
+                                    title: `${subject} AI Tutor Note`,
+                                    subject,
+                                    chapter: 'AI Chat Tutor',
+                                    content: msg.text,
+                                    bookmarked: true,
+                                  });
+                                  setChatMessages((prev) =>
+                                    prev.map((m) => (m.id === msg.id ? { ...m, saved: true } : m))
+                                  );
                                 }}
+                                className="text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                                style={{ color: msg.saved ? 'var(--fm-green)' : 'var(--fm-gold)' }}
                               >
-                                + {act.label}
+                                <NotebookPen className="w-3 h-3" />
+                                <span>
+                                  {msg.saved
+                                    ? isBn ? 'নোটবুকে সেভ হয়েছে' : 'Saved'
+                                    : isBn ? 'নোটবুকে সেভ' : 'Save Note'}
+                                </span>
                               </button>
-                            ))}
+                            </div>
                           </div>
-                          <div className="flex items-center gap-3 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => handleCopyText(msg.id, msg.text)}
-                              className="text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-                              style={{ color: copiedId === msg.id ? 'var(--fm-green)' : 'var(--fm-muted)' }}
-                            >
-                              {copiedId === msg.id ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                              <span>{copiedId === msg.id ? (isBn ? 'কপি হয়েছে' : 'Copied') : (isBn ? 'কপি' : 'Copy')}</span>
-                            </button>
-                            {isLastModelMsg && (
-                              <button
-                                type="button"
-                                disabled={loading}
-                                onClick={handleRegenerateLast}
-                                className="text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                                style={{ color: 'var(--fm-cyan)' }}
-                              >
-                                <RotateCcw className="w-3 h-3" />
-                                <span>{isBn ? 'আবার লিখুন' : 'Retry'}</span>
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onSaveToNotebook({
-                                  title: `${subject} AI Tutor Note`,
-                                  subject,
-                                  chapter: 'AI Chat Tutor',
-                                  content: msg.text,
-                                  bookmarked: true,
-                                });
-                                setChatMessages((prev) =>
-                                  prev.map((m) => (m.id === msg.id ? { ...m, saved: true } : m))
-                                );
-                              }}
-                              className="text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-                              style={{ color: msg.saved ? 'var(--fm-green)' : 'var(--fm-gold)' }}
-                            >
-                              <NotebookPen className="w-3 h-3" />
-                              <span>
-                                {msg.saved
-                                  ? isBn ? 'নোটবুকে সেভ হয়েছে' : 'Saved to Notebook'
-                                  : isBn ? 'নোটবুকে সেভ' : 'Save Note'}
-                              </span>
-                            </button>
-                          </div>
+                        )}
+                      </div>
+                      {msg.role === 'user' && (
+                        <div
+                          className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5"
+                          style={{ background: 'var(--fm-surface-3)', color: 'var(--fm-accent)' }}
+                        >
+                          <User className="w-4 h-4" />
                         </div>
                       )}
                     </div>
-                    {msg.role === 'user' && (
-                      <div
-                        className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5"
-                        style={{ background: 'var(--fm-surface-3)', color: 'var(--fm-accent)' }}
-                      >
-                        <User className="w-4 h-4" />
-                      </div>
-                    )}
-                  </div>
                   );
                 })
               )}
-              {loading && (
+              {loading && !chatMessages.some((m) => m.streaming) && (
                 <div className="flex items-center gap-2 text-xs font-semibold" style={{ color: 'var(--fm-cyan)' }}>
                   <Loader2 className="w-4 h-4 animate-spin" />
                   <span>{isBn ? 'AI টিউটর ভাবছে...' : 'AI Tutor is thinking...'}</span>
@@ -956,6 +1242,21 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
                   }}
                 />
               </label>
+              {speechRecSupported && (
+                <button
+                  type="button"
+                  onClick={() => handleToggleVoiceMic('chat')}
+                  className="fm-btn-secondary px-3 py-2.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0"
+                  style={
+                    listening
+                      ? { borderColor: 'var(--fm-red)', color: 'var(--fm-red)', background: 'rgba(255,146,155,0.1)' }
+                      : undefined
+                  }
+                  title={isBn ? 'ভয়েস দিয়ে প্রশ্ন করুন' : 'Speak your question'}
+                >
+                  {listening ? <MicOff className="w-4 h-4 animate-pulse" /> : <Mic className="w-4 h-4" style={{ color: 'var(--fm-cyan)' }} />}
+                </button>
+              )}
               <input
                 type="text"
                 value={chatInput}
@@ -979,7 +1280,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
             </form>
           </div>
         ) : (
-          /* MODES 2-5: TOPIC EXPLAINER / NOTES / MCQ / WEAKNESS COACH */
+          /* MODES 2-7: EXPLAINER / CQ / NOTES / FLASHCARDS / MCQ ARENA / STRATEGY */
           <>
             <form onSubmit={handleAskAI} className="space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
@@ -1013,6 +1314,17 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
                     <option value={20}>{isBn ? '২০টি MCQ' : '20 MCQs'}</option>
                   </select>
                 )}
+                {showDepthSelector && (
+                  <select
+                    value={depth}
+                    onChange={(e) => setDepth(e.target.value as DepthMode)}
+                    className="fm-input sm:col-span-2 px-2.5 py-2.5 text-xs font-bold"
+                  >
+                    <option value="quick">{isBn ? 'দ্রুত রিভিশন' : 'Quick Summary'}</option>
+                    <option value="board">{isBn ? 'বোর্ড স্ট্যান্ডার্ড' : 'Board Standard'}</option>
+                    <option value="admission">{isBn ? 'অ্যাডমিশন ডিপ' : 'Admission Deep'}</option>
+                  </select>
+                )}
                 <input
                   type="text"
                   value={prompt}
@@ -1021,13 +1333,17 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
                   placeholder={
                     mode === 'explain'
                       ? isBn ? 'টপিক বা ছবির প্রশ্ন লিখুন...' : 'Enter topic or attach photo...'
-                      : mode === 'notes'
-                        ? isBn ? 'লেকচার বা অধ্যায়ের নাম...' : 'Paste lecture text or attach photo...'
-                        : mode === 'mcq'
-                          ? isBn ? `কোন অধ্যায়ের উপর ${mcqCount}টি MCQ চান?` : `Topic for ${mcqCount} MCQs...`
-                          : isBn ? 'বিশেষ লক্ষ্য লিখুন (ঐচ্ছিক)...' : 'Optional focus goal...'
+                      : mode === 'cq'
+                        ? isBn ? 'অধ্যায় বা টপিক লিখুন — ২টি বোর্ড সৃজনশীল (ক-ঘ) তৈরি হবে...' : 'Chapter/topic for 2 complete Board CQs...'
+                        : mode === 'notes'
+                          ? isBn ? 'লেকচার বা অধ্যায়ের নাম...' : 'Paste lecture text or attach photo...'
+                          : mode === 'flashcards'
+                            ? isBn ? 'যে অধ্যায়ের ৮–১০টি ফ্ল্যাশকার্ড বানাতে চান...' : 'Topic for 8–10 Active Recall Flashcards...'
+                            : mode === 'mcq'
+                              ? isBn ? `কোন অধ্যায়ের উপর ${mcqCount}টি MCQ চান?` : `Topic for ${mcqCount} MCQs...`
+                              : isBn ? 'বিশেষ লক্ষ্য লিখুন (ঐচ্ছিক)...' : 'Optional focus goal...'
                   }
-                  className={`fm-input ${mode === 'mcq' ? 'sm:col-span-5' : 'sm:col-span-7'} px-3.5 py-2.5 text-xs`}
+                  className={`fm-input ${mode === 'mcq' || showDepthSelector ? 'sm:col-span-5' : 'sm:col-span-7'} px-3.5 py-2.5 text-xs`}
                 />
               </div>
 
@@ -1044,20 +1360,37 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
               )}
 
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="fm-btn-secondary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5 cursor-pointer">
-                  {imageBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ImagePlus className="w-3.5 h-3.5" style={{ color: 'var(--fm-cyan)' }} />}
-                  <span>{isBn ? 'বই/প্রশ্নের ছবি যুক্ত করুন' : 'Attach Textbook / Question Photo'}</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) void handleAttachImageFile(f);
-                      e.target.value = '';
-                    }}
-                  />
-                </label>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="fm-btn-secondary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5 cursor-pointer">
+                    {imageBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ImagePlus className="w-3.5 h-3.5" style={{ color: 'var(--fm-cyan)' }} />}
+                    <span>{isBn ? 'বই/প্রশ্নের ছবি যুক্ত করুন' : 'Attach Textbook / Question Photo'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) void handleAttachImageFile(f);
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                  {speechRecSupported && (
+                    <button
+                      type="button"
+                      onClick={() => handleToggleVoiceMic('assist')}
+                      className="fm-btn-secondary px-3 py-2 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                      style={
+                        listening
+                          ? { borderColor: 'var(--fm-red)', color: 'var(--fm-red)' }
+                          : undefined
+                      }
+                    >
+                      {listening ? <MicOff className="w-3.5 h-3.5 animate-pulse" /> : <Mic className="w-3.5 h-3.5" style={{ color: 'var(--fm-cyan)' }} />}
+                      <span>{listening ? (isBn ? 'শুনছে...' : 'Listening') : (isBn ? 'ভয়েস' : 'Voice')}</span>
+                    </button>
+                  )}
+                </div>
 
                 <button
                   type="submit"
@@ -1065,7 +1398,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
                   className="fm-btn-primary px-5 py-2.5 text-xs flex items-center gap-2 cursor-pointer disabled:opacity-60"
                 >
                   {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-                  <span>{loading ? (isBn ? 'তৈরি হচ্ছে...' : 'Generating...') : (isBn ? 'AI উত্তর পান' : 'Ask ZIHNORA AI')}</span>
+                  <span>{loading ? (isBn ? 'তৈরি হচ্ছে...' : 'Generating...') : (isBn ? 'AI উত্তর পান' : 'Generate with AI')}</span>
                 </button>
               </div>
             </form>
@@ -1076,7 +1409,18 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
                   <span className="text-xs font-extrabold" style={{ color: 'var(--fm-cyan)' }}>
                     {subject} · {mode.toUpperCase()}
                   </span>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {'speechSynthesis' in window && (
+                      <button
+                        type="button"
+                        onClick={() => handleToggleSpeak('assist-answer', answerText)}
+                        className="fm-btn-secondary px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                        style={{ color: speakingId === 'assist-answer' ? 'var(--fm-cyan)' : 'var(--fm-muted)' }}
+                      >
+                        {speakingId === 'assist-answer' ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                        <span>{speakingId === 'assist-answer' ? (isBn ? 'থামান' : 'Stop') : (isBn ? 'অডিও শুনুন' : 'Listen')}</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => handleCopyText('assist-answer', answerText)}
@@ -1092,7 +1436,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
                         onSaveToNotebook({
                           title: prompt.trim() || `${subject} AI Summary`,
                           subject,
-                          chapter: 'AI Assistant',
+                          chapter: mode === 'cq' ? 'AI Board CQ' : 'AI Assistant',
                           content: answerText,
                           bookmarked: true,
                         });
@@ -1102,7 +1446,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
                       style={{ color: savedToNotes ? 'var(--fm-green)' : 'var(--fm-gold)' }}
                     >
                       <NotebookPen className="w-3.5 h-3.5" />
-                      <span>{savedToNotes ? (isBn ? 'নোটবুকে সেভ হয়েছে' : 'Saved to Notebook') : (isBn ? 'নোটবুকে সেভ করুন' : 'Save to Digital Notebook')}</span>
+                      <span>{savedToNotes ? (isBn ? 'নোটবুকে সেভ হয়েছে' : 'Saved to Notebook') : (isBn ? 'নোটবুকে সেভ করুন' : 'Save to Notebook')}</span>
                     </button>
                   </div>
                 </div>
@@ -1112,7 +1456,8 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
               </div>
             )}
 
-            {mcqs.length > 0 && (
+            {/* GENERATED FLASHCARDS VIEWER */}
+            {flashcards.length > 0 && (
               <div className="space-y-3">
                 <div
                   className="p-3.5 rounded-xl border flex flex-wrap items-center justify-between gap-2"
@@ -1120,33 +1465,123 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({ state, onSaveToNoteboo
                 >
                   <div className="text-xs font-bold" style={{ color: 'var(--fm-cyan)' }}>
                     {isBn
-                      ? `মোট উত্তর: ${Object.keys(pickedMcq).length}/${mcqs.length} · সঠিক: ${mcqs.reduce((acc, q, i) => acc + (pickedMcq[i] === q.correctIndex ? 1 : 0), 0)}`
-                      : `Answered: ${Object.keys(pickedMcq).length}/${mcqs.length} · Score: ${mcqs.reduce((acc, q, i) => acc + (pickedMcq[i] === q.correctIndex ? 1 : 0), 0)}`}
+                      ? `${flashcards.length}টি Active-Recall ফ্ল্যাশকার্ড প্রস্তুত — উত্তর দেখতে কার্ডে ক্লিক করুন`
+                      : `${flashcards.length} Active-Recall Flashcards Ready — tap any card to flip`}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const md = mcqs
-                        .map(
-                          (q, i) =>
-                            `### ${i + 1}. ${q.question}\n${q.options.map((o, oi) => `- ${oi === q.correctIndex ? '**[✓]** ' : ''}${o}`).join('\n')}\n> ${q.explanation}`
-                        )
-                        .join('\n\n');
-                      onSaveToNotebook({
-                        title: `${subject} MCQ Set: ${prompt.trim() || 'Practice'}`,
-                        subject,
-                        chapter: 'AI MCQ Bank',
-                        content: md,
-                        bookmarked: true,
-                      });
-                      setSavedMcqSet(true);
-                    }}
-                    className="fm-btn-secondary px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                    style={{ color: savedMcqSet ? 'var(--fm-green)' : 'var(--fm-gold)' }}
-                  >
-                    <NotebookPen className="w-3.5 h-3.5" />
-                    <span>{savedMcqSet ? (isBn ? 'সব MCQ সেভ হয়েছে' : 'MCQs Saved') : (isBn ? 'সব MCQ নোটবুকে সেভ' : 'Save MCQs to Notebook')}</span>
-                  </button>
+                  {onAddFlashcard && (
+                    <button
+                      type="button"
+                      onClick={handleSaveAllFlashcardsToDeck}
+                      disabled={savedFlashcardsToDeck}
+                      className="fm-btn-primary px-3.5 py-1.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-70"
+                    >
+                      {savedFlashcardsToDeck ? <Check className="w-3.5 h-3.5" /> : <Layers className="w-3.5 h-3.5" />}
+                      <span>
+                        {savedFlashcardsToDeck
+                          ? isBn ? 'সব কার্ড Spaced Repetition ডেকে যোগ হয়েছে!' : 'Added All to Spaced Repetition Deck!'
+                          : isBn ? 'সবগুলো Flashcard ডেকে যোগ করুন' : 'Add All to Spaced Repetition Deck'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {flashcards.map((fc, i) => {
+                    const isFlipped = Boolean(flippedCards[i]);
+                    return (
+                      <button
+                        key={i}
+                        type="button"
+                        onClick={() => setFlippedCards((prev) => ({ ...prev, [i]: !prev[i] }))}
+                        className="p-4 rounded-xl border text-left space-y-2 cursor-pointer transition-all"
+                        style={{
+                          background: isFlipped ? 'rgba(91, 214, 159, 0.08)' : 'var(--fm-input)',
+                          borderColor: isFlipped ? 'var(--fm-green)' : 'var(--fm-line)',
+                        }}
+                      >
+                        <div className="flex items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-wider">
+                          <span style={{ color: isFlipped ? 'var(--fm-green)' : 'var(--fm-cyan)' }}>
+                            {isFlipped ? (isBn ? 'উত্তর / সূত্র' : 'Answer / Key Hook') : (isBn ? `প্রশ্ন #${i + 1}` : `Prompt #${i + 1}`)}
+                          </span>
+                          <span style={{ color: 'var(--fm-muted)' }}>{fc.topic}</span>
+                        </div>
+                        <div className="text-xs sm:text-sm font-semibold leading-relaxed">
+                          {cleanMathText(isFlipped ? fc.back : fc.front)}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* MCQ QUIZ ARENA WITH TIMER & AUTO MISTAKE LOGGING */}
+            {mcqs.length > 0 && (
+              <div className="space-y-3">
+                <div
+                  className="p-3.5 rounded-xl border flex flex-wrap items-center justify-between gap-2"
+                  style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}
+                >
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="text-xs font-bold" style={{ color: 'var(--fm-cyan)' }}>
+                      {isBn
+                        ? `উত্তর: ${Object.keys(pickedMcq).length}/${mcqs.length} · সঠিক: ${mcqs.reduce((acc, q, i) => acc + (pickedMcq[i] === q.correctIndex ? 1 : 0), 0)}`
+                        : `Answered: ${Object.keys(pickedMcq).length}/${mcqs.length} · Score: ${mcqs.reduce((acc, q, i) => acc + (pickedMcq[i] === q.correctIndex ? 1 : 0), 0)}`}
+                    </span>
+                    <span
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-mono font-bold"
+                      style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)', color: quizComplete ? 'var(--fm-green)' : 'var(--fm-gold)' }}
+                    >
+                      <Clock className="w-3 h-3" />
+                      {formatTimerClock(quizElapsedSec)}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {onAddMistake && wrongMcqs.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleLogWrongMcqsToMistakes}
+                        disabled={loggedMistakeCount !== null}
+                        className="fm-btn-secondary px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-70"
+                        style={{ color: loggedMistakeCount !== null ? 'var(--fm-green)' : 'var(--fm-red)' }}
+                      >
+                        <AlertCircle className="w-3.5 h-3.5" />
+                        <span>
+                          {loggedMistakeCount !== null
+                            ? isBn
+                              ? `${loggedMistakeCount}টি ভুল Mistake Notebook-এ যোগ হয়েছে`
+                              : `Logged ${loggedMistakeCount} Wrong Answers`
+                            : isBn
+                              ? `ভুল ${wrongMcqs.length}টি Mistake Notebook-এ রাখুন`
+                              : `Log ${wrongMcqs.length} Wrong to Mistakes`}
+                        </span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const md = mcqs
+                          .map(
+                            (q, i) =>
+                              `### ${i + 1}. ${q.question}\n${q.options.map((o, oi) => `- ${oi === q.correctIndex ? '**[✓]** ' : ''}${o}`).join('\n')}\n> ${q.explanation}`
+                          )
+                          .join('\n\n');
+                        onSaveToNotebook({
+                          title: `${subject} MCQ Set: ${prompt.trim() || 'Practice'}`,
+                          subject,
+                          chapter: 'AI MCQ Bank',
+                          content: md,
+                          bookmarked: true,
+                        });
+                        setSavedMcqSet(true);
+                      }}
+                      className="fm-btn-secondary px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                      style={{ color: savedMcqSet ? 'var(--fm-green)' : 'var(--fm-gold)' }}
+                    >
+                      <NotebookPen className="w-3.5 h-3.5" />
+                      <span>{savedMcqSet ? (isBn ? 'সব MCQ সেভ হয়েছে' : 'MCQs Saved') : (isBn ? 'সব MCQ নোটবুকে সেভ' : 'Save MCQs to Notebook')}</span>
+                    </button>
+                  </div>
                 </div>
 
                 {mcqs.map((q, idx) => {

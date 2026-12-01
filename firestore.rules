@@ -1,0 +1,248 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Primitive Helpers
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'emmansibe123@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidAcademicLevel(lvl) {
+      return lvl in ['junior', 'ssc', 'hsc', 'admission'];
+    }
+
+    function isValidCreatorContentType(ct) {
+      return ct in ['mcq', 'cq', 'sq', 'note'];
+    }
+
+    function isValidVisibility(vis) {
+      return vis in ['public', 'batch'];
+    }
+
+    // 3. Entity Validators (called on every create & update)
+    function isValidUserPublicProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'academicLevel', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'academicLevel', 'updatedAt'])
+        && data.uid is string
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 120
+        && data.academicLevel is string
+        && isValidAcademicLevel(data.academicLevel)
+        && data.updatedAt == request.time;
+    }
+
+    function isValidUserPrivateInfo(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'phone', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 180
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidUnlockedBatches(listVal) {
+      return listVal is list
+        && listVal.size() <= 20
+        && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() <= 64));
+    }
+
+    function isValidUserStudyBackup(data, userId) {
+      return data.keys().hasAll(['uid', 'appVersion', 'xp', 'totalFocusMinutes', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'appVersion', 'xp', 'totalFocusMinutes', 'unlockedBatches', 'updatedAt'])
+        && data.uid is string
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.appVersion is string
+        && data.appVersion.size() >= 1
+        && data.appVersion.size() <= 32
+        && data.xp is int
+        && data.xp >= 0
+        && data.xp <= 10000000
+        && data.totalFocusMinutes is int
+        && data.totalFocusMinutes >= 0
+        && data.totalFocusMinutes <= 10000000
+        && (!('unlockedBatches' in data) || isValidUnlockedBatches(data.unlockedBatches))
+        && data.updatedAt == request.time;
+    }
+
+    function isValidPackItems(items) {
+      return items is list
+        && items.size() >= 1
+        && items.size() <= 120
+        && items[0] is map;
+    }
+
+    function isValidCreatorPack(data, packId) {
+      return data.keys().hasAll([
+          'id', 'title', 'subject', 'level', 'contentType',
+          'batchTag', 'visibility', 'items', 'authorUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'subject', 'level', 'contentType',
+          'batchTag', 'visibility', 'items', 'rawSourceName', 'authorUid', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string
+        && data.id == packId
+        && isValidId(data.id)
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 180
+        && data.subject is string
+        && data.subject.size() >= 1
+        && data.subject.size() <= 80
+        && data.level is string
+        && isValidAcademicLevel(data.level)
+        && data.contentType is string
+        && isValidCreatorContentType(data.contentType)
+        && data.batchTag is string
+        && data.batchTag.size() <= 64
+        && data.visibility is string
+        && isValidVisibility(data.visibility)
+        && isValidPackItems(data.items)
+        && (!('rawSourceName' in data) || (data.rawSourceName is string && data.rawSourceName.size() <= 160))
+        && data.authorUid is string
+        && data.authorUid == request.auth.uid
+        && isValidId(data.authorUid)
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    // 4. Collection Rules
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserPublicProfile(incoming(), userId);
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserPublicProfile(incoming(), userId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'academicLevel', 'updatedAt'])
+        && incoming().uid == existing().uid;
+
+      allow delete: if false;
+
+      // Isolated PII private info subcollection
+      match /private/{docId} {
+        allow get: if isValidId(userId) && docId == 'info' && (isOwner(userId) || isAdmin());
+        allow list: if false;
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && docId == 'info'
+          && isOwner(userId)
+          && isValidUserPrivateInfo(incoming(), userId)
+          && incoming().createdAt == request.time;
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && docId == 'info'
+          && isOwner(userId)
+          && isValidUserPrivateInfo(incoming(), userId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'updatedAt'])
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt;
+
+        allow delete: if false;
+      }
+
+      // Personal study workspace state subcollection
+      match /workspace/{docId} {
+        allow get: if isValidId(userId) && docId == 'state' && isOwner(userId);
+        allow list: if false;
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && docId == 'state'
+          && isOwner(userId)
+          && isValidUserStudyBackup(incoming(), userId);
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && docId == 'state'
+          && isOwner(userId)
+          && isValidUserStudyBackup(incoming(), userId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['appVersion', 'xp', 'totalFocusMinutes', 'unlockedBatches', 'updatedAt'])
+          && incoming().uid == existing().uid;
+
+        allow delete: if false;
+      }
+    }
+
+    match /creatorPacks/{packId} {
+      allow get: if isVerifiedUser() && isValidId(packId);
+      allow list: if isVerifiedUser() && (
+        resource.data.visibility == 'public' ||
+        resource.data.visibility == 'batch'
+      );
+
+      allow create: if isAdmin()
+        && isValidId(packId)
+        && isValidCreatorPack(incoming(), packId)
+        && incoming().createdAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(packId)
+        && isValidCreatorPack(incoming(), packId)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'subject', 'level', 'contentType',
+          'batchTag', 'visibility', 'items', 'rawSourceName', 'updatedAt'
+        ])
+        && incoming().id == existing().id
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt;
+
+      allow delete: if isAdmin() && isValidId(packId);
+    }
+
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && isAdmin();
+      allow list: if false;
+      allow write: if false;
+    }
+  }
+}

@@ -1,0 +1,212 @@
+{
+  "entities": {
+    "UserPublicProfile": {
+      "title": "User Public Profile",
+      "description": "Non-PII public display metadata for a ZIHNORA scholar.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "academicLevel": {
+          "type": "string",
+          "enum": ["junior", "ssc", "hsc", "admission"]
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "academicLevel", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "User Private PII Info",
+      "description": "Isolated PII record containing verified email and optional phone for the account owner.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 180
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "createdAt", "updatedAt"]
+    },
+    "UserStudyBackup": {
+      "title": "User Cloud Study Workspace",
+      "description": "Authenticated user's personal synced ZIHNORA study telemetry, XP, and batch unlocks.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "appVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "xp": {
+          "type": "integer"
+        },
+        "totalFocusMinutes": {
+          "type": "integer"
+        },
+        "unlockedBatches": {
+          "type": "array"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "appVersion", "xp", "totalFocusMinutes", "updatedAt"]
+    },
+    "CreatorPack": {
+      "title": "Creator Published Study Pack",
+      "description": "Native-structure study pack published by the verified Creator admin.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "level": {
+          "type": "string",
+          "enum": ["junior", "ssc", "hsc", "admission"]
+        },
+        "contentType": {
+          "type": "string",
+          "enum": ["mcq", "cq", "sq", "note"]
+        },
+        "batchTag": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public", "batch"]
+        },
+        "items": {
+          "type": "array"
+        },
+        "rawSourceName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "subject",
+        "level",
+        "contentType",
+        "batchTag",
+        "visibility",
+        "items",
+        "authorUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminMarker": {
+      "title": "Creator Admin Marker",
+      "description": "Server-managed admin registry document.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 180
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPublicProfile" },
+      "description": "Public non-PII scholar display record owned by userId."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "PII-isolated private profile record (docId = 'info'), readable and writable only by owner or verified admin."
+    },
+    "/users/{userId}/workspace/{docId}": {
+      "schema": { "$ref": "#/entities/UserStudyBackup" },
+      "description": "Personal study sync state (docId = 'state'), strictly owned by userId."
+    },
+    "/creatorPacks/{packId}": {
+      "schema": { "$ref": "#/entities/CreatorPack" },
+      "description": "Study packs published by the verified Creator admin using native Firestore maps and arrays."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Admin lookup marker collection; client writes forbidden."
+    }
+  }
+}

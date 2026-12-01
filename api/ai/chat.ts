@@ -3,6 +3,7 @@ import {
   type ChatRequestBody,
   CORS_HEADERS,
   processChatPayload,
+  streamChatPayload,
 } from '../../netlify/shared/gemini.js';
 
 type VercelReq = IncomingMessage & { method?: string; body?: unknown };
@@ -59,6 +60,28 @@ export default async function handler(req: VercelReq, res: VercelRes) {
 
   try {
     const body = await readJsonBody(req);
+    if (body.stream) {
+      for (const [k, v] of Object.entries(CORS_HEADERS)) {
+        res.setHeader(k, v);
+      }
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.statusCode = 200;
+
+      const streamRes = await streamChatPayload(body, (text) => {
+        res.write(`data: ${JSON.stringify({ text })}\n\n`);
+      });
+
+      if (!streamRes.ok) {
+        res.write(`data: ${JSON.stringify({ error: streamRes.error })}\n\n`);
+      } else {
+        res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
+      }
+      res.end();
+      return;
+    }
+
     const result = await processChatPayload(body);
     sendJson(res, result.status, result.data);
   } catch {

@@ -98,6 +98,17 @@ import { CreatorStudioModal } from './components/CreatorStudioModal';
 import { FloatingScroller } from './components/FloatingScroller';
 import { ScientificCalculator } from './components/ScientificCalculator';
 import { DigitalScholarIdCard } from './components/DigitalScholarIdCard';
+import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
+import {
+  auth,
+  deleteCreatorPackFromFirestore,
+  isVerifiedCreatorUser,
+  publishCreatorPackToFirestore,
+  signOutFirebase,
+  subscribeCreatorPacks,
+  syncStudyWorkspaceSummary,
+  syncUserProfileToFirestore,
+} from './firebase';
 
 function withUnlockedAchievements(next: FocusmateState): FocusmateState {
   let bonusXp = 0;
@@ -144,6 +155,8 @@ export default function App() {
   const [calcOpen, setCalcOpen] = useState(false);
   const [scholarCardOpen, setScholarCardOpen] = useState(false);
   const [creatorStudioOpen, setCreatorStudioOpen] = useState(false);
+  const [fbUser, setFbUser] = useState<FirebaseUser | null>(null);
+  const [fbAuthReady, setFbAuthReady] = useState(false);
   const [quickLockModalOpen, setQuickLockModalOpen] = useState(false);
   const [quickPassInput, setQuickPassInput] = useState('');
   const [quickLockErr, setQuickLockErr] = useState<string | null>(null);
@@ -211,6 +224,94 @@ export default function App() {
     }, 1500);
     return () => window.clearTimeout(id);
   }, [state]);
+
+  // Firebase Auth listener (supports Google login & keeps verified Creator status across reloads)
+  useEffect(() => {
+    if (typeof window === 'undefined' || window.location.protocol === 'file:') {
+      setFbAuthReady(true);
+      return;
+    }
+    const unsub = onAuthStateChanged(auth, (user) => {
+      setFbUser(user);
+      setFbAuthReady(true);
+      if (user) {
+        const isCreator = isVerifiedCreatorUser(user);
+        setActiveAuthUserId(user.uid);
+        setAuthVisible(false);
+        setState((prev) => ({
+          ...prev,
+          settings: {
+            ...prev.settings,
+            ownerName: user.displayName || prev.settings.ownerName,
+            userRole: isCreator ? 'admin' : 'user',
+          },
+          studentProfile: {
+            ...prev.studentProfile,
+            fullName: user.displayName || prev.studentProfile.fullName,
+            email: user.email || prev.studentProfile.email,
+            avatarDataUrl: user.photoURL || prev.studentProfile.avatarDataUrl,
+          },
+        }));
+      }
+    });
+    return () => unsub();
+  }, []);
+
+  // Firestore User Profile Sync & Live Creator Packs Subscription (only when authenticated)
+  useEffect(() => {
+    if (!fbAuthReady || !fbUser) return;
+    void syncUserProfileToFirestore(
+      fbUser,
+      state.settings.academicLevel ?? 'hsc',
+      state.studentProfile.phone
+    ).catch((err) => {
+      console.error(err);
+    });
+
+    const unsubPacks = subscribeCreatorPacks(
+      fbUser,
+      (cloudPacks) => {
+        if (cloudPacks.length === 0) return;
+        setState((prev) => {
+          const cloudMap = new Map(cloudPacks.map((p) => [p.id, p]));
+          const localOnly = prev.creatorPacks.filter((p) => !cloudMap.has(p.id));
+          return {
+            ...prev,
+            creatorPacks: [...cloudPacks, ...localOnly],
+          };
+        });
+      },
+      (err) => {
+        console.error(err);
+      }
+    );
+    return () => unsubPacks();
+  }, [fbAuthReady, fbUser]);
+
+  // Throttled Firestore workspace summary sync for signed-in Google users
+  useEffect(() => {
+    if (!fbAuthReady || !fbUser) return;
+    const totalMinutes = Object.values(state.days).reduce(
+      (sum, d) => sum + (d?.focusMinutes || 0),
+      0
+    );
+    const id = window.setTimeout(() => {
+      void syncStudyWorkspaceSummary(fbUser, {
+        xp: state.xp,
+        totalFocusMinutes: totalMinutes,
+        unlockedBatches: state.settings.unlockedBatches ?? [],
+      }).catch((err) => {
+        console.error(err);
+      });
+    }, 2500);
+    return () => window.clearTimeout(id);
+  }, [
+    fbAuthReady,
+    fbUser,
+    state.xp,
+    state.days,
+    state.settings.unlockedBatches,
+  ]);
 
   useEffect(() => {
     const syncTheme = () => {
@@ -806,6 +907,9 @@ export default function App() {
     updateSettings({ userRole: 'user' });
     setCreatorStudioOpen(false);
     setAuthVisible(true);
+    if (typeof window !== 'undefined' && window.location.protocol !== 'file:') {
+      void signOutFirebase().catch(() => {});
+    }
   }, [updateSettings]);
 
   const handleLogManualStudy = useCallback((minutes: number, subj: string, label: string) => {
@@ -863,25 +967,41 @@ export default function App() {
     return true;
   }, []);
 
-  const handleSaveCreatorPack = useCallback((pack: CreatorContentPack) => {
-    setState((prev) => {
-      const exists = prev.creatorPacks.some((p) => p.id === pack.id);
-      return {
-        ...prev,
-        contentVersion: (prev.contentVersion ?? 1) + 1,
-        creatorPacks: exists
-          ? prev.creatorPacks.map((p) => (p.id === pack.id ? pack : p))
-          : [pack, ...prev.creatorPacks],
-      };
-    });
-  }, []);
+  const handleSaveCreatorPack = useCallback(
+    (pack: CreatorContentPack) => {
+      setState((prev) => {
+        const exists = prev.creatorPacks.some((p) => p.id === pack.id);
+        return {
+          ...prev,
+          contentVersion: (prev.contentVersion ?? 1) + 1,
+          creatorPacks: exists
+            ? prev.creatorPacks.map((p) => (p.id === pack.id ? pack : p))
+            : [pack, ...prev.creatorPacks],
+        };
+      });
+      if (fbUser && isVerifiedCreatorUser(fbUser)) {
+        void publishCreatorPackToFirestore(pack, fbUser).catch((err) => {
+          console.error(err);
+        });
+      }
+    },
+    [fbUser]
+  );
 
-  const handleDeleteCreatorPack = useCallback((id: string) => {
-    setState((prev) => ({
-      ...prev,
-      creatorPacks: prev.creatorPacks.filter((p) => p.id !== id),
-    }));
-  }, []);
+  const handleDeleteCreatorPack = useCallback(
+    (id: string) => {
+      setState((prev) => ({
+        ...prev,
+        creatorPacks: prev.creatorPacks.filter((p) => p.id !== id),
+      }));
+      if (fbUser && isVerifiedCreatorUser(fbUser)) {
+        void deleteCreatorPackFromFirestore(id, fbUser).catch((err) => {
+          console.error(err);
+        });
+      }
+    },
+    [fbUser]
+  );
 
   const handleContinueGuest = () => {
     setActiveAuthUserId('guest');
@@ -1688,6 +1808,33 @@ export default function App() {
                   digitalNotes: [
                     { ...note, id: `dnote-${Date.now()}`, updatedAt: Date.now() },
                     ...prev.digitalNotes,
+                  ],
+                }))
+              }
+              onAddFlashcard={(item: Omit<FlashcardItem, 'id' | 'createdAt' | 'reviewCount'>) =>
+                setState((prev) => ({
+                  ...prev,
+                  flashcards: [
+                    {
+                      ...item,
+                      id: `fc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                      reviewCount: 0,
+                      createdAt: Date.now(),
+                    },
+                    ...prev.flashcards,
+                  ],
+                }))
+              }
+              onAddMistake={(entry: Omit<MistakeEntry, 'id' | 'createdAt'>) =>
+                setState((prev) => ({
+                  ...prev,
+                  mistakes: [
+                    {
+                      ...entry,
+                      id: `mistake-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                      createdAt: Date.now(),
+                    },
+                    ...prev.mistakes,
                   ],
                 }))
               }

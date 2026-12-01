@@ -10,6 +10,7 @@ import {
   getHealthPayload,
   processAssistPayload,
   processChatPayload,
+  streamChatPayload,
 } from './netlify/shared/gemini.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -86,6 +87,22 @@ async function startServer() {
 
   app.post('/api/ai/chat', async (req: Request, res: Response) => {
     const body = (req.body ?? {}) as ChatRequestBody;
+    if (body.stream) {
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.flushHeaders?.();
+      const streamRes = await streamChatPayload(body, (text) => {
+        res.write(`data: ${JSON.stringify({ text })}\n\n`);
+      });
+      if (!streamRes.ok) {
+        res.write(`data: ${JSON.stringify({ error: streamRes.error })}\n\n`);
+      } else {
+        res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
+      }
+      res.end();
+      return;
+    }
     const result = await processChatPayload(body);
     res.status(result.status).json(result.data);
   });

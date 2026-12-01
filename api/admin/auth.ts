@@ -66,7 +66,7 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     const expected = process.env.CREATOR_ADMIN_PASSCODE?.trim() ?? '';
 
     if (!expected) {
-      sendJson(res, 200, {
+      sendJson(res, 403, {
         ok: false,
         serverConfigured: false,
         message: 'CREATOR_ADMIN_PASSCODE is not configured on server.',

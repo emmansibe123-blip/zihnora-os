@@ -916,35 +916,80 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             )}
           </form>
 
-          {/* Developer/Creator-only Raw JSON, Vault, Sync Code & IndexedDB Transfer */}
+          {/* User Data Backup & Encrypted Vault + Admin Developer Sync/IDB Tools */}
           <div className="pt-3 border-t space-y-3" style={{ borderColor: 'var(--fm-line)' }}>
+            <div className="flex items-center gap-2 text-xs font-bold" style={{ color: 'var(--fm-cyan)' }}>
+              <Smartphone className="w-4 h-4" />
+              <span>
+                {isBn
+                  ? 'আপনার ডেটা ব্যাকআপ ও রিস্টোর (নিরাপদ সুরক্ষা)'
+                  : 'Your Study Data Backup & Restore'}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={onExportBackup}
+                className="fm-btn-secondary flex-1 py-2.5 px-3 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" style={{ color: 'var(--fm-green)' }} />
+                <span>{isBn ? 'ব্যাকআপ ডাউনলোড (.json)' : 'Save Backup (.json)'}</span>
+              </button>
+              <label className="fm-btn-secondary flex-1 py-2.5 px-3 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer">
+                <Upload className="w-3.5 h-3.5" style={{ color: 'var(--fm-cyan)' }} />
+                <span>{isBn ? 'ব্যাকআপ রিস্টোর' : 'Restore Backup'}</span>
+                <input type="file" accept=".json" onChange={handleImportFile} className="hidden" />
+              </label>
+            </div>
+
+            <div className="p-3.5 rounded-xl border space-y-2.5" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
+              <div className="flex items-center gap-1.5 text-xs font-bold" style={{ color: 'var(--fm-gold)' }}>
+                <KeyRound className="w-3.5 h-3.5" />
+                <span>{isBn ? 'পাসওয়ার্ড-সুরক্ষিত ভল্ট ব্যাকআপ (.zihnora)' : 'Password-Locked Vault Backup (.zihnora)'}</span>
+              </div>
+              <input
+                type="password"
+                value={vaultPassword}
+                onChange={(e) => setVaultPassword(e.target.value)}
+                placeholder={isBn ? 'নতুন বা আগের ভল্ট পাসওয়ার্ড (কমপক্ষে ৪ অক্ষর)...' : 'Vault password (min 4 chars)...'}
+                className="fm-input w-full px-3 py-1.5 text-xs"
+              />
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={handleExportEncryptedVault}
+                  className="fm-btn-secondary flex-1 py-2 px-3 text-xs font-bold cursor-pointer"
+                >
+                  {isBn ? 'ভল্ট ব্যাকআপ সেভ' : 'Export .zihnora Vault'}
+                </button>
+                <label className="fm-btn-secondary flex-1 py-2 px-3 text-xs font-bold text-center cursor-pointer">
+                  <span>{isBn ? '.zihnora রিস্টোর' : 'Load .zihnora'}</span>
+                  <input type="file" accept=".zihnora,.json" onChange={handlePickEncryptedVault} className="hidden" />
+                </label>
+              </div>
+              {pendingVaultFileText && (
+                <button
+                  type="button"
+                  onClick={handleDecryptVault}
+                  className="fm-btn-primary w-full py-2 text-xs font-bold cursor-pointer"
+                >
+                  {isBn ? 'পাসওয়ার্ড দিয়ে আনলক ও রিস্টোর' : 'Decrypt & Restore Vault'}
+                </button>
+              )}
+              <div className="text-[10px] leading-relaxed" style={{ color: 'var(--fm-muted)' }}>
+                {isBn
+                  ? 'টিপস: পুরোনো .zihnora ফাইলের পাসওয়ার্ড ভুলে গেলে AES-256 নিরাপত্তার কারণে সেটি খোলা যায় না; তবে আপনার ব্রাউজারে থাকা বর্তমান লাইভ ডেটা থেকে নতুন পাসওয়ার্ড দিয়ে এখনই ফ্রেশ ব্যাকআপ নিতে পারবেন।'
+                  : 'Note: Forgotten .zihnora passwords cannot decrypt old files due to AES-256 security, but you can export a fresh vault anytime from your live data.'}
+              </div>
+            </div>
+
             {isAdmin && (
               <>
-                <div className="flex items-center gap-2 text-xs font-bold" style={{ color: 'var(--fm-cyan)' }}>
-                  <Smartphone className="w-4 h-4" />
-                  <span>{isBn ? 'ডেভেলপার ডেটা ট্রান্সফার ও ভল্ট (Creator Only)' : 'Developer Data Transfer & Vault (Creator Only)'}</span>
-                </div>
-
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={onExportBackup}
-                    className="fm-btn-secondary flex-1 py-2.5 px-3 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>{isBn ? 'JSON ব্যাকআপ সেভ' : 'Export JSON'}</span>
-                  </button>
-                  <label className="fm-btn-secondary flex-1 py-2.5 px-3 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer">
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>{isBn ? 'JSON ইমপোর্ট' : 'Import JSON'}</span>
-                    <input type="file" accept=".json" onChange={handleImportFile} className="hidden" />
-                  </label>
-                </div>
-
                 <div className="p-3.5 rounded-xl border space-y-2.5" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-semibold" style={{ color: 'var(--fm-muted)' }}>
-                      {isBn ? 'অথবা ১-ক্লিক সিঙ্ক কোড কপি/পেস্ট করুন:' : 'Or transfer via 1-click Sync Code:'}
+                      {isBn ? 'ডেভেলপার ১-ক্লিক সিঙ্ক কোড:' : 'Developer 1-Click Sync Code:'}
                     </span>
                     <button
                       type="button"
@@ -974,46 +1019,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
 
                 <div className="p-3.5 rounded-xl border space-y-2.5" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
-                  <div className="flex items-center gap-1.5 text-xs font-bold" style={{ color: 'var(--fm-gold)' }}>
-                    <KeyRound className="w-3.5 h-3.5" />
-                    <span>{isBn ? 'পাসওয়ার্ড-সুরক্ষিত এনক্রিপ্টেড ভল্ট (.zihnora)' : 'AES-256 Encrypted Backup (.zihnora)'}</span>
-                  </div>
-                  <input
-                    type="password"
-                    value={vaultPassword}
-                    onChange={(e) => setVaultPassword(e.target.value)}
-                    placeholder={isBn ? 'ভল্ট পাসওয়ার্ড (কমপক্ষে ৪ অক্ষর)...' : 'Vault password (min 4 chars)...'}
-                    className="fm-input w-full px-3 py-1.5 text-xs"
-                  />
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={handleExportEncryptedVault}
-                      className="fm-btn-secondary flex-1 py-2 px-3 text-xs font-bold cursor-pointer"
-                    >
-                      {isBn ? 'এনক্রিপ্টেড ভল্ট এক্সপোর্ট' : 'Export Encrypted .zihnora'}
-                    </button>
-                    <label className="fm-btn-secondary flex-1 py-2 px-3 text-xs font-bold text-center cursor-pointer">
-                      <span>{isBn ? '.zihnora ফাইল লোড' : 'Load .zihnora'}</span>
-                      <input type="file" accept=".zihnora,.json" onChange={handlePickEncryptedVault} className="hidden" />
-                    </label>
-                  </div>
-                  {pendingVaultFileText && (
-                    <button
-                      type="button"
-                      onClick={handleDecryptVault}
-                      className="fm-btn-primary w-full py-2 text-xs font-bold cursor-pointer"
-                    >
-                      {isBn ? 'পাসওয়ার্ড দিয়ে ডিক্রিপ্ট ও রিস্টোর' : 'Decrypt & Restore Vault'}
-                    </button>
-                  )}
-                </div>
-
-                <div className="p-3.5 rounded-xl border space-y-2.5" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold flex items-center gap-1.5" style={{ color: 'var(--fm-green)' }}>
                       <Database className="w-3.5 h-3.5" />
-                      <span>{isBn ? 'IndexedDB লোকাল স্ন্যাপশট' : 'IndexedDB Snapshot History'}</span>
+                      <span>{isBn ? 'IndexedDB লোকাল স্ন্যাপশট (Creator)' : 'IndexedDB Snapshot History (Creator)'}</span>
                     </span>
                     <button
                       type="button"
@@ -1067,19 +1076,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div>
                   )}
                 </div>
-
-                {backupMsg && (
-                  <div className="text-xs font-semibold" style={{ color: 'var(--fm-cyan)' }}>
-                    {backupMsg}
-                  </div>
-                )}
               </>
+            )}
+
+            {backupMsg && (
+              <div className="text-xs font-semibold" style={{ color: 'var(--fm-cyan)' }}>
+                {backupMsg}
+              </div>
             )}
 
             <div className="text-[11px]" style={{ color: 'var(--fm-muted)' }}>
               {isBn
-                ? 'আপনার সকল তথ্য ডিফল্টভাবে ডিভাইসের LocalStorage ও IndexedDB-তে সুরক্ষিতভাবে সংরক্ষিত থাকে (অফলাইনেও হারাবে না)।'
-                : 'Your study, Salah & profile records stay automatically protected in localStorage & IndexedDB.'}
+                ? 'আপডেটের পরেও আপনার পড়াশোনা, সালাত ও প্রোফাইল ডেটা ডিভাইসের LocalStorage ও IndexedDB-তে সুরক্ষিত থাকে। বাড়তি নিরাপত্তার জন্য মাঝে মাঝে ব্যাকআপ সেভ করে রাখুন।'
+                : 'Your study, Salah & profile records remain intact across app updates in localStorage & IndexedDB. Save a backup periodically for extra peace of mind.'}
             </div>
 
             <div className="pt-2">

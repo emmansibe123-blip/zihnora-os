@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   ArrowRight,
@@ -19,6 +19,12 @@ import {
   compressAvatarImage,
   hashPasscode,
 } from '../utils/storage';
+import {
+  isVerifiedCreatorUser,
+  signInWithGooglePopup,
+} from '../firebase';
+
+const RESERVED_CREATOR_HANDLES = new Set(['creator', 'emmansibe123@gmail.com']);
 
 interface AuthGatewayProps {
   language: Language;
@@ -76,7 +82,9 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // Hidden Developer/Creator mode unlock (5x logo tap, Ctrl+Shift+D, or ?dev=1 / #creator)
+  // Explicit Developer/Creator mode unlock ONLY via URL (#creator, ?creator=1, ?dev=1) or Ctrl+Shift+Alt+D.
+  // No logo multi-tap unlock exists anywhere. Creator can also sign in directly from the normal Sign In tab
+  // using username "creator" or "emmansibe123@gmail.com" + the server CREATOR_ADMIN_PASSCODE.
   const [devUnlocked, setDevUnlocked] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     const params = new URLSearchParams(window.location.search);
@@ -86,7 +94,6 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
       window.location.hash.toLowerCase() === '#creator'
     );
   });
-  const logoTapsRef = useRef<{ count: number; lastTap: number }>({ count: 0, lastTap: 0 });
 
   useEffect(() => {
     if (devUnlocked) {
@@ -96,7 +103,7 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'd') {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.altKey && e.key.toLowerCase() === 'd') {
         e.preventDefault();
         setDevUnlocked(true);
         setMode('creator');
@@ -107,23 +114,78 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const handleSecretLogoTap = () => {
-    const now = Date.now();
-    const prev = logoTapsRef.current;
-    const nextCount = now - prev.lastTap < 1600 ? prev.count + 1 : 1;
-    logoTapsRef.current = { count: nextCount, lastTap: now };
-    if (nextCount >= 5) {
-      logoTapsRef.current = { count: 0, lastTap: 0 };
-      setDevUnlocked(true);
-      setMode('creator');
-      setError(null);
-    }
-  };
-
-  // Social quick sign-in modal state (Google / Apple)
-  const [socialProvider, setSocialProvider] = useState<'google' | 'apple' | null>(null);
+  // Social quick sign-in modal state (Apple offline fallback) — strictly standard user role
+  const [socialProvider, setSocialProvider] = useState<'apple' | null>(null);
   const [socialName, setSocialName] = useState('');
   const [socialEmail, setSocialEmail] = useState('');
+  const [googleBusy, setGoogleBusy] = useState(false);
+
+  const handleRealGoogleLogin = async () => {
+    if (googleBusy || busy) return;
+    setError(null);
+
+    if (typeof window !== 'undefined' && window.location.protocol === 'file:') {
+      setError(
+        isBn
+          ? 'অফলাইন HTML ফাইলে Google পপআপ কাজ করে না। অনলাইন ওয়েবসাইটে খুলুন অথবা নিচ থেকে অফলাইন অ্যাকাউন্ট/গেস্ট ব্যবহার করুন।'
+          : 'Google Sign-In requires an online web origin. Use local Sign In or Quick Guest Entry offline.'
+      );
+      return;
+    }
+
+    setGoogleBusy(true);
+    try {
+      const fbUser = await signInWithGooglePopup();
+      const email = (fbUser.email || '').trim().toLowerCase();
+      const isCreator = isVerifiedCreatorUser(fbUser);
+      const derivedUsername =
+        (email.split('@')[0] || 'scholar')
+          .replace(/[^a-z0-9_]/gi, '')
+          .slice(0, 18) || `scholar${Date.now().toString().slice(-4)}`;
+
+      const googleAccount: LocalAccount = {
+        id: fbUser.uid,
+        username: isCreator ? 'creator' : derivedUsername,
+        contact: email,
+        email,
+        fullName:
+          fbUser.displayName?.trim() ||
+          (isCreator ? 'EM Mansibe (Creator)' : email.split('@')[0] || 'Scholar'),
+        passwordHash: '',
+        createdAt: Date.now(),
+        avatarDataUrl: fbUser.photoURL ?? null,
+        role: isCreator ? 'admin' : 'user',
+        authProvider: 'google',
+      };
+      onAuthenticated(googleAccount, false);
+    } catch (err: unknown) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        setError(
+          isBn
+            ? 'Google লগইন পপআপটি বন্ধ করা হয়েছে।'
+            : 'Google sign-in popup was closed before finishing.'
+        );
+      } else if (code === 'auth/popup-blocked') {
+        setError(
+          isBn
+            ? 'ব্রাউজার পপআপ ব্লক করেছে — অনুগ্রহ করে পপআপ Allow করে আবার ক্লিক করুন।'
+            : 'Popup blocked by browser. Allow popups for this site and try again.'
+        );
+      } else {
+        setError(
+          isBn
+            ? 'Google লগইন সম্পন্ন করা যায়নি। ইন্টারনেট সংযোগ যাচাই করে আবার চেষ্টা করুন।'
+            : 'Could not complete Google Sign-In. Please check your connection and try again.'
+        );
+      }
+    } finally {
+      setGoogleBusy(false);
+    }
+  };
 
   const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -134,6 +196,86 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
     } catch {
       setError(isBn ? 'ছবিটি প্রসেস করা যায়নি।' : 'Could not process selected image.');
     }
+  };
+
+  const authenticateCreatorPasscode = async (pass: string) => {
+    let verified = false;
+    let serverConfigured = false;
+    const apiBase = import.meta.env?.VITE_API_BASE_URL || '';
+
+    if (typeof window !== 'undefined' && window.location.protocol !== 'file:') {
+      try {
+        const res = await fetch(`${apiBase}/api/admin/auth`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ passcode: pass }),
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          serverConfigured?: boolean;
+          error?: string;
+        };
+        serverConfigured = Boolean(data.serverConfigured);
+        if (serverConfigured) {
+          if (res.ok && data.ok) {
+            verified = true;
+          } else {
+            setError(
+              isBn ? 'ক্রিয়েটর পাসকোড সঠিক নয়।' : data.error || 'Invalid Creator passcode.'
+            );
+            return false;
+          }
+        }
+      } catch {
+        serverConfigured = false;
+      }
+    }
+
+    if (!serverConfigured) {
+      const isLocalOfflineFile =
+        typeof window !== 'undefined' && window.location.protocol === 'file:';
+      const submittedHash = await hashPasscode(`creator-admin::${pass}`);
+      const storedHash = localStorage.getItem(CREATOR_ADMIN_LOCAL_HASH_KEY);
+
+      if (isLocalOfflineFile && storedHash && storedHash === submittedHash) {
+        verified = true;
+      } else if (!isLocalOfflineFile) {
+        setError(
+          isBn
+            ? 'সার্ভারে CREATOR_ADMIN_PASSCODE সেট করা নেই। হোস্টিং Environment Variables / Secrets-এ CREATOR_ADMIN_PASSCODE যোগ করুন।'
+            : 'Server CREATOR_ADMIN_PASSCODE is not configured. Add CREATOR_ADMIN_PASSCODE in your Environment Variables / Secrets.'
+        );
+        return false;
+      } else {
+        setError(
+          isBn
+            ? 'অফলাইন ফাইলে ক্রিয়েটর মোড খুলতে আগে অনলাইন সার্ভারে অন্তত একবার ভেরিফাই করতে হবে।'
+            : 'Verify once online with your server Creator passcode before unlocking offline.'
+        );
+        return false;
+      }
+    } else if (verified) {
+      const verifiedHash = await hashPasscode(`creator-admin::${pass}`);
+      localStorage.setItem(CREATOR_ADMIN_LOCAL_HASH_KEY, verifiedHash);
+    }
+
+    if (verified) {
+      const creatorAccount: LocalAccount = {
+        id: 'creator-admin',
+        username: 'creator',
+        contact: 'emmansibe123@gmail.com',
+        email: 'emmansibe123@gmail.com',
+        fullName: 'EM Mansibe (Creator)',
+        passwordHash: await hashPasscode(pass),
+        createdAt: Date.now(),
+        avatarDataUrl: null,
+        role: 'admin',
+        authProvider: 'local',
+      };
+      onAuthenticated(creatorAccount, false);
+      return true;
+    }
+    return false;
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -153,77 +295,7 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
 
       setBusy(true);
       try {
-        let verified = false;
-        let serverConfigured = false;
-        const apiBase = import.meta.env?.VITE_API_BASE_URL || '';
-
-        if (typeof window !== 'undefined' && window.location.protocol !== 'file:') {
-          try {
-            const res = await fetch(`${apiBase}/api/admin/auth`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ passcode: pass }),
-            });
-            const data = (await res.json()) as {
-              ok?: boolean;
-              serverConfigured?: boolean;
-              error?: string;
-            };
-            serverConfigured = Boolean(data.serverConfigured);
-            if (serverConfigured) {
-              if (res.ok && data.ok) {
-                verified = true;
-              } else {
-                setError(
-                  isBn ? 'ক্রিয়েটর পাসকোড সঠিক নয়।' : data.error || 'Invalid Creator passcode.'
-                );
-                setBusy(false);
-                return;
-              }
-            }
-          } catch {
-            serverConfigured = false;
-          }
-        }
-
-        if (!serverConfigured) {
-          const submittedHash = await hashPasscode(`creator-admin::${pass}`);
-          const storedHash = localStorage.getItem(CREATOR_ADMIN_LOCAL_HASH_KEY);
-          if (!storedHash) {
-            if (pass.length < 6) {
-              setError(
-                isBn
-                  ? 'প্রথমবার ক্রিয়েটর পাসকোড সেট করতে কমপক্ষে ৬ অক্ষর দিন।'
-                  : 'To initialize local Creator key, use at least 6 characters.'
-              );
-              setBusy(false);
-              return;
-            }
-            localStorage.setItem(CREATOR_ADMIN_LOCAL_HASH_KEY, submittedHash);
-            verified = true;
-          } else if (storedHash === submittedHash) {
-            verified = true;
-          } else {
-            setError(isBn ? 'ক্রিয়েটর পাসকোড মেলেনি।' : 'Creator passcode does not match.');
-            setBusy(false);
-            return;
-          }
-        }
-
-        if (verified) {
-          const creatorAccount: LocalAccount = {
-            id: 'creator-admin',
-            username: 'creator',
-            contact: '',
-            fullName: 'EM Mansibe (Creator)',
-            passwordHash: await hashPasscode(pass),
-            createdAt: Date.now(),
-            avatarDataUrl: null,
-            role: 'admin',
-            authProvider: 'local',
-          };
-          onAuthenticated(creatorAccount, false);
-        }
+        await authenticateCreatorPasscode(pass);
       } finally {
         setBusy(false);
       }
@@ -238,23 +310,35 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
 
     setBusy(true);
     try {
+      // Seamless & secure Creator login directly from the standard Sign In tab
+      // when using the reserved Creator handle + server CREATOR_ADMIN_PASSCODE
+      if (mode === 'login' && RESERVED_CREATOR_HANDLES.has(cleanUsername)) {
+        await authenticateCreatorPasscode(password.trim());
+        return;
+      }
+
       const passwordHash = await hashPasscode(password);
 
       if (mode === 'signup') {
+        if (RESERVED_CREATOR_HANDLES.has(cleanUsername)) {
+          setError(
+            isBn
+              ? 'এই ইউজারনেমটি নির্মাতার জন্য সংরক্ষিত — অন্য একটি ইউজারনেম দিন।'
+              : 'This username is reserved. Please choose a different username.'
+          );
+          return;
+        }
         if (!fullName.trim()) {
           setError(isBn ? 'আপনার পূর্ণ নাম লিখুন।' : 'Please enter your full name.');
-          setBusy(false);
           return;
         }
         if (password.trim().length < 4) {
           setError(isBn ? 'পাসওয়ার্ড কমপক্ষে ৪ অক্ষরের হতে হবে।' : 'Password must be at least 4 characters.');
-          setBusy(false);
           return;
         }
         const existing = accounts.find((a) => a.username.toLowerCase() === cleanUsername);
         if (existing) {
           setError(isBn ? 'এই ইউজারনেমটি আগেই তৈরি করা হয়েছে। লগইন করুন।' : 'Username already exists. Please log in.');
-          setBusy(false);
           return;
         }
         const newAccount: LocalAccount = {
@@ -273,10 +357,9 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
         const matched = accounts.find((a) => a.username.toLowerCase() === cleanUsername);
         if (!matched || matched.passwordHash !== passwordHash) {
           setError(isBn ? 'ইউজারনেম বা পাসওয়ার্ড মেলেনি।' : 'Invalid username or password.');
-          setBusy(false);
           return;
         }
-        onAuthenticated({ ...matched, role: matched.role ?? 'user' }, false);
+        onAuthenticated({ ...matched, role: 'user' }, false);
       }
     } finally {
       setBusy(false);
@@ -297,6 +380,7 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
       return;
     }
 
+    // Social quick-connect is ALWAYS restricted to standard 'user' role (never grants admin)
     const existing = accounts.find(
       (a) =>
         (a.email && a.email.toLowerCase() === cleanEmail) ||
@@ -304,7 +388,7 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
     );
     if (existing) {
       onAuthenticated(
-        { ...existing, authProvider: socialProvider, role: existing.role ?? 'user' },
+        { ...existing, authProvider: socialProvider, role: 'user' },
         false
       );
       return;
@@ -370,10 +454,7 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
           }}
         >
           <div>
-            <div
-              className="flex items-center gap-3 select-none"
-              onClick={handleSecretLogoTap}
-            >
+            <div className="flex items-center gap-3">
               <ZihnoraLogo size={46} />
               <div>
                 <div className="font-display font-extrabold text-2xl tracking-tight">
@@ -408,27 +489,30 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
 
         {/* Right Interactive Auth Form */}
         <div className="lg:col-span-7 p-6 sm:p-9 flex flex-col justify-center">
-          {/* Quick Google & Apple Sign In Buttons */}
+          {/* Quick Google (Firebase Auth) & Apple Sign In Buttons */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mb-4">
             <button
               type="button"
-              onClick={() => {
-                setError(null);
-                setSocialProvider('google');
-              }}
-              className="w-full py-2.5 px-3.5 rounded-xl border bg-white text-slate-900 font-semibold text-xs sm:text-sm flex items-center justify-center gap-2.5 cursor-pointer hover:bg-slate-100 transition-colors shadow-xs whitespace-nowrap"
+              disabled={googleBusy || busy}
+              onClick={handleRealGoogleLogin}
+              className="w-full py-2.5 px-3.5 rounded-xl border bg-white text-slate-900 font-semibold text-xs sm:text-sm flex items-center justify-center gap-2.5 cursor-pointer hover:bg-slate-100 transition-colors shadow-xs whitespace-nowrap disabled:opacity-60"
             >
               <GoogleLogoSvg />
-              <span>{isBn ? 'Google দিয়ে লগইন' : 'Login with Google'}</span>
+              <span>
+                {googleBusy
+                  ? isBn ? 'Google যাচাই হচ্ছে...' : 'Connecting Google...'
+                  : isBn ? 'Google দিয়ে লগইন' : 'Login with Google'}
+              </span>
             </button>
 
             <button
               type="button"
+              disabled={googleBusy || busy}
               onClick={() => {
                 setError(null);
                 setSocialProvider('apple');
               }}
-              className="w-full py-2.5 px-3.5 rounded-xl border bg-black text-white border-white/20 font-semibold text-xs sm:text-sm flex items-center justify-center gap-2.5 cursor-pointer hover:bg-neutral-900 transition-colors shadow-xs whitespace-nowrap"
+              className="w-full py-2.5 px-3.5 rounded-xl border bg-black text-white border-white/20 font-semibold text-xs sm:text-sm flex items-center justify-center gap-2.5 cursor-pointer hover:bg-neutral-900 transition-colors shadow-xs whitespace-nowrap disabled:opacity-60"
             >
               <AppleLogoSvg />
               <span>{isBn ? 'Apple দিয়ে লগইন' : 'Login with Apple'}</span>
@@ -706,7 +790,7 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
         </div>
       </motion.div>
 
-      {/* Google / Apple Quick Account Connect Modal */}
+      {/* Apple Quick Profile Modal */}
       {socialProvider && (
         <div
           className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
@@ -720,11 +804,9 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5 font-display text-base font-extrabold">
-                {socialProvider === 'google' ? <GoogleLogoSvg /> : <AppleLogoSvg />}
+                <AppleLogoSvg />
                 <span>
-                  {socialProvider === 'google'
-                    ? isBn ? 'Google অ্যাকাউন্ট সংযোগ' : 'Continue with Google'
-                    : isBn ? 'Apple ID সংযোগ' : 'Continue with Apple'}
+                  {isBn ? 'Apple ID সংযোগ' : 'Continue with Apple'}
                 </span>
               </div>
               <button
@@ -759,13 +841,13 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
 
             <div>
               <label className="block text-xs font-semibold mb-1" style={{ color: 'var(--fm-muted)' }}>
-                {socialProvider === 'google' ? 'Gmail / Google Email' : 'Apple ID Email'}
+                Apple ID Email
               </label>
               <input
                 type="email"
                 value={socialEmail}
                 onChange={(e) => setSocialEmail(e.target.value)}
-                placeholder={socialProvider === 'google' ? 'name@gmail.com' : 'name@icloud.com'}
+                placeholder="name@icloud.com"
                 className="fm-input w-full px-3 py-2 text-sm"
                 required
               />
