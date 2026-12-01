@@ -31,7 +31,8 @@ export const AppUpdatePopup: React.FC<AppUpdatePopupProps> = ({ language }) => {
       if (!res.ok) return;
       const manifest = (await res.json()) as VersionManifest;
       const incoming = typeof manifest.version === 'string' ? manifest.version.trim() : '';
-      if (incoming && incoming !== ZIHNORA_VERSION) {
+      const installed = localStorage.getItem('zihnora_installed_version') || ZIHNORA_VERSION;
+      if (incoming && incoming !== installed) {
         setRemoteVersion(incoming);
         setReleaseNotes(isBn ? manifest.notesBn ?? null : manifest.notesEn ?? null);
         setUpdateAvailable(true);
@@ -57,7 +58,7 @@ export const AppUpdatePopup: React.FC<AppUpdatePopupProps> = ({ language }) => {
 
     const intervalId = window.setInterval(() => {
       void checkVersionJson();
-    }, 3 * 60 * 1000);
+    }, 60 * 1000);
 
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
@@ -76,6 +77,9 @@ export const AppUpdatePopup: React.FC<AppUpdatePopupProps> = ({ language }) => {
   const handleApplyUpdate = async () => {
     setUpdatingNow(true);
     try {
+      if (remoteVersion) {
+        localStorage.setItem('zihnora_installed_version', remoteVersion);
+      }
       if (typeof caches !== 'undefined') {
         const cacheKeys = await caches.keys();
         await Promise.all(cacheKeys.map((k) => caches.delete(k)));

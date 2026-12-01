@@ -490,33 +490,35 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
         {/* Right Interactive Auth Form */}
         <div className="lg:col-span-7 p-6 sm:p-9 flex flex-col justify-center">
           {/* Quick Google (Firebase Auth) & Apple Sign In Buttons */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mb-4">
-            <button
-              type="button"
-              disabled={googleBusy || busy}
-              onClick={handleRealGoogleLogin}
-              className="w-full py-2.5 px-3.5 rounded-xl border bg-white text-slate-900 font-semibold text-xs sm:text-sm flex items-center justify-center gap-2.5 cursor-pointer hover:bg-slate-100 transition-colors shadow-xs whitespace-nowrap disabled:opacity-60"
-            >
-              <GoogleLogoSvg />
-              <span>
-                {googleBusy
-                  ? isBn ? 'Google যাচাই হচ্ছে...' : 'Connecting Google...'
-                  : isBn ? 'Google দিয়ে লগইন' : 'Login with Google'}
-              </span>
-            </button>
+          <div className="space-y-2.5 mb-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                disabled={googleBusy || busy}
+                onClick={handleRealGoogleLogin}
+                className="w-full py-2.5 px-3.5 rounded-xl border bg-white text-slate-900 font-semibold text-xs sm:text-sm flex items-center justify-center gap-2.5 cursor-pointer hover:bg-slate-100 transition-colors shadow-xs whitespace-nowrap disabled:opacity-60"
+              >
+                <GoogleLogoSvg />
+                <span>
+                  {googleBusy
+                    ? isBn ? 'Google যাচাই হচ্ছে...' : 'Connecting Google...'
+                    : isBn ? 'Google দিয়ে লগইন' : 'Login with Google'}
+                </span>
+              </button>
 
-            <button
-              type="button"
-              disabled={googleBusy || busy}
-              onClick={() => {
-                setError(null);
-                setSocialProvider('apple');
-              }}
-              className="w-full py-2.5 px-3.5 rounded-xl border bg-black text-white border-white/20 font-semibold text-xs sm:text-sm flex items-center justify-center gap-2.5 cursor-pointer hover:bg-neutral-900 transition-colors shadow-xs whitespace-nowrap disabled:opacity-60"
-            >
-              <AppleLogoSvg />
-              <span>{isBn ? 'Apple দিয়ে লগইন' : 'Login with Apple'}</span>
-            </button>
+              <button
+                type="button"
+                disabled={googleBusy || busy}
+                onClick={() => {
+                  setError(null);
+                  setSocialProvider('apple');
+                }}
+                className="w-full py-2.5 px-3.5 rounded-xl border bg-black text-white border-white/20 font-semibold text-xs sm:text-sm flex items-center justify-center gap-2.5 cursor-pointer hover:bg-neutral-900 transition-colors shadow-xs whitespace-nowrap disabled:opacity-60"
+              >
+                <AppleLogoSvg />
+                <span>{isBn ? 'Apple দিয়ে লগইন' : 'Login with Apple'}</span>
+              </button>
+            </div>
           </div>
 
           <div className="flex items-center gap-3 my-2">

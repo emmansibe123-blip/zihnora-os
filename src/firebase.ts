@@ -3,6 +3,7 @@ import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type User,
 } from 'firebase/auth';
@@ -106,15 +107,26 @@ void testConnection();
 export function isVerifiedCreatorUser(user: User | null | undefined): boolean {
   return Boolean(
     user &&
-      user.emailVerified &&
       user.email &&
-      user.email.toLowerCase() === CREATOR_OWNER_EMAIL
+      user.email.toLowerCase().trim() === CREATOR_OWNER_EMAIL
   );
 }
 
 export async function signInWithGooglePopup(): Promise<User> {
-  const cred = await signInWithPopup(auth, googleProvider);
-  return cred.user;
+  try {
+    const cred = await signInWithPopup(auth, googleProvider);
+    return cred.user;
+  } catch (err: unknown) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code)
+        : '';
+    if (code === 'auth/popup-blocked' || code === 'auth/cancelled-popup-request' || code === 'auth/popup-closed-by-user') {
+      await signInWithRedirect(auth, googleProvider);
+      throw new Error('REDIRECT_STARTED');
+    }
+    throw err;
+  }
 }
 
 export async function signOutFirebase(): Promise<void> {
