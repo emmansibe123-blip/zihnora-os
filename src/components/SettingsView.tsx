@@ -32,7 +32,7 @@ import type {
   ThemeId,
 } from '../types';
 import { THEMES, resolveSalahSkyPhase } from '../data/themes';
-import { BATCH_CATALOG, hashPasscode, matchBatchCode, setActiveAuthUserId } from '../utils/storage';
+import { BATCH_CATALOG, getAllBatches, hashPasscode, matchBatchCode, setActiveAuthUserId } from '../utils/storage';
 import { ZIHNORA_VERSION } from '../data/version';
 import { playChime, requestNotificationPermission, showBrowserNotification } from '../utils/audio';
 import { AboutZihnoraModal } from './AboutZihnoraModal';
@@ -863,7 +863,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               {(s.unlockedBatches ?? []).length > 0 && (
                 <div className="flex flex-wrap gap-1.5">
                   {(s.unlockedBatches ?? []).map((bid) => {
-                    const meta = BATCH_CATALOG.find((b) => b.code === bid || b.tag === bid);
+                    const meta = getAllBatches().find((b) => b.code === bid || b.tag === bid);
                     return (
                       <span
                         key={bid}

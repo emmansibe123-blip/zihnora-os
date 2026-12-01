@@ -53,13 +53,6 @@ export const BATCH_CATALOG: BatchCatalogItem[] = [
     level: 'hsc',
   },
   {
-    code: 'ZHN-ACS26',
-    tag: 'ACS / Live Batch 26',
-    titleEn: 'Online Live Class & Archive Access Batch',
-    titleBn: 'অনলাইন লাইভ ক্লাস ও ব্যাচ অ্যাক্সেস',
-    level: 'hsc',
-  },
-  {
     code: 'ZHN-MED26',
     tag: 'Admission Special 26',
     titleEn: 'Medical & Engineering Admission Master Batch',
@@ -68,10 +61,37 @@ export const BATCH_CATALOG: BatchCatalogItem[] = [
   },
 ];
 
+const CUSTOM_BATCHES_STORAGE_KEY = 'zihnora_custom_batches';
+
+export function loadCustomBatches(): BatchCatalogItem[] {
+  try {
+    const raw = localStorage.getItem(CUSTOM_BATCHES_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {}
+  return [];
+}
+
+export function saveCustomBatches(batches: BatchCatalogItem[]): void {
+  try {
+    localStorage.setItem(CUSTOM_BATCHES_STORAGE_KEY, JSON.stringify(batches));
+  } catch {}
+}
+
+export function getAllBatches(): BatchCatalogItem[] {
+  const custom = loadCustomBatches();
+  const existingCodes = new Set(BATCH_CATALOG.map((b) => b.code.toUpperCase()));
+  const extra = custom.filter((b) => !existingCodes.has(b.code.toUpperCase()));
+  return [...BATCH_CATALOG, ...extra];
+}
+
 export function matchBatchCode(rawCode: string): BatchCatalogItem | null {
   const normalized = rawCode.trim().toUpperCase();
   if (!normalized) return null;
-  return BATCH_CATALOG.find((b) => b.code.toUpperCase() === normalized) ?? null;
+  const all = getAllBatches();
+  return all.find((b) => b.code.toUpperCase() === normalized) ?? null;
 }
 
 export const DEFAULT_SUBJECTS: string[] = [

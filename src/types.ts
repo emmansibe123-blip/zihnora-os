@@ -172,6 +172,14 @@ export interface CreatorQuestionItem {
   explanation?: string;
 }
 
+export interface CreatorExamSettings {
+  durationMinutes?: number;
+  marksPerQuestion?: number;
+  negativeMarks?: number;
+  shuffleOptions?: boolean;
+  scheduledAt?: number;
+}
+
 export interface CreatorContentPack {
   id: string;
   title: string;
@@ -181,6 +189,8 @@ export interface CreatorContentPack {
   contentType: CreatorContentType;
   items: CreatorQuestionItem[];
   rawSourceName?: string;
+  examSettings?: CreatorExamSettings;
+  status?: 'published' | 'draft';
   createdAt: number;
   updatedAt: number;
 }

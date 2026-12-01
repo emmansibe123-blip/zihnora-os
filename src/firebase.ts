@@ -26,6 +26,7 @@ import firebaseConfig from '../firebase-applet-config.json';
 import type {
   AcademicLevel,
   CreatorContentPack,
+  CreatorContentType,
   CreatorQuestionItem,
 } from './types';
 import { ZIHNORA_VERSION } from './data/version';
@@ -301,6 +302,8 @@ export async function publishCreatorPackToFirestore(
       ...(pack.rawSourceName?.trim()
         ? { rawSourceName: pack.rawSourceName.trim().slice(0, 160) }
         : {}),
+      ...(pack.examSettings ? { examSettings: pack.examSettings } : {}),
+      status: pack.status || 'published',
       updatedAt: serverTimestamp(),
     };
 
@@ -314,6 +317,20 @@ export async function publishCreatorPackToFirestore(
     } else {
       await updateDoc(packRef, commonFields);
     }
+
+    // Auto-broadcast new content notification alert to all students
+    void publishContentAlertToFirestore(
+      {
+        packId: safePackId,
+        title: pack.title.trim() || 'New Study Pack',
+        subject: pack.subject.trim() || 'General',
+        batchTag: normalizedBatch,
+        contentType: pack.contentType,
+        itemCount: sanitizedItems.length,
+        timestamp: Date.now(),
+      },
+      user
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -344,7 +361,7 @@ export function subscribeCreatorPacks(
   onPacks: (packs: CreatorContentPack[]) => void,
   onError?: (err: unknown) => void
 ): () => void {
-  if (!user || !user.emailVerified) {
+  if (typeof window === 'undefined' || window.location.protocol === 'file:') {
     return () => {};
   }
 
@@ -367,6 +384,8 @@ export function subscribeCreatorPacks(
           contentType: d.contentType || 'note',
           items: Array.isArray(d.items) ? (d.items as CreatorQuestionItem[]) : [],
           rawSourceName: typeof d.rawSourceName === 'string' ? d.rawSourceName : undefined,
+          examSettings: d.examSettings,
+          status: d.status,
           createdAt: tsToMillis(d.createdAt),
           updatedAt: tsToMillis(d.updatedAt),
         };
@@ -380,6 +399,59 @@ export function subscribeCreatorPacks(
         handleFirestoreError(error, OperationType.LIST, 'creatorPacks');
       }
     }
+  );
+}
+
+export interface CreatorContentAlert {
+  packId: string;
+  title: string;
+  subject: string;
+  batchTag: string;
+  contentType: CreatorContentType;
+  itemCount: number;
+  timestamp: number;
+}
+
+export async function publishContentAlertToFirestore(
+  alert: CreatorContentAlert,
+  user: User
+): Promise<void> {
+  if (!isVerifiedCreatorUser(user)) return;
+  const alertRef = doc(db, 'system', 'contentAlert');
+  try {
+    await setDoc(alertRef, {
+      ...alert,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    console.warn('Error broadcasting content alert:', error);
+  }
+}
+
+export function subscribeContentAlert(
+  onAlert: (alert: CreatorContentAlert) => void
+): () => void {
+  if (typeof window === 'undefined' || window.location.protocol === 'file:') {
+    return () => {};
+  }
+  const alertRef = doc(db, 'system', 'contentAlert');
+  return onSnapshot(
+    alertRef,
+    (docSnap) => {
+      if (docSnap.exists()) {
+        const d = docSnap.data();
+        onAlert({
+          packId: String(d.packId || ''),
+          title: String(d.title || 'New Study Pack'),
+          subject: String(d.subject || 'General'),
+          batchTag: String(d.batchTag || 'Public'),
+          contentType: (d.contentType as CreatorContentType) || 'mcq',
+          itemCount: Number(d.itemCount) || 1,
+          timestamp: Number(d.timestamp) || Date.now(),
+        });
+      }
+    },
+    () => {}
   );
 }
 

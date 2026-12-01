@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowRightCircle,
@@ -12,6 +12,8 @@ import {
   Clock,
   Download,
   Edit3,
+  Eye,
+  EyeOff,
   FileText,
   FolderOpen,
   KeyRound,
@@ -50,6 +52,7 @@ import {
   DEFAULT_SUBJECTS,
   addDaysToDateKey,
   daysUntilDate,
+  getAllBatches,
   getDateKey,
   matchBatchCode,
 } from '../utils/storage';
@@ -105,6 +108,7 @@ interface StudyPlannerProps {
   onRecordMockTest: (res: Omit<MockTestResult, 'id'>) => void;
   onAddResource: (res: Omit<StudyResource, 'id' | 'addedAt'>) => void;
   onDeleteResource: (id: string) => void;
+  targetPackId?: string | null;
 }
 
 type PlannerTab = 'tasks' | 'syllabus' | 'flashcards' | 'notebook' | 'practice';
@@ -139,10 +143,18 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
   onRecordMockTest,
   onAddResource,
   onDeleteResource,
+  targetPackId,
 }) => {
   const isBn = state.settings.language === 'bn';
   const todayKey = getDateKey();
   const [activeTab, setActiveTab] = useState<PlannerTab>('tasks');
+
+  useEffect(() => {
+    if (targetPackId) {
+      setActiveTab('practice');
+      setActivePackId(targetPackId);
+    }
+  }, [targetPackId]);
 
   const allSubjects = useMemo(
     () =>
@@ -2004,7 +2016,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
 
                 <div className="space-y-3">
                   {state.creatorPacks.map((pack: CreatorContentPack) => {
-                    const matchedBatchMeta = BATCH_CATALOG.find(
+                    const matchedBatchMeta = getAllBatches().find(
                       (b) => b.code === pack.batchTag || b.tag === pack.batchTag
                     );
                     const batchLocked =
@@ -2050,59 +2062,163 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                         </div>
 
                         {isOpen && !batchLocked && (
-                          <div className="space-y-3 pt-2 border-t" style={{ borderColor: 'var(--fm-line)' }}>
+                          <div className="space-y-3.5 pt-2 border-t" style={{ borderColor: 'var(--fm-line)' }}>
                             {pack.items.map((item, qIdx) => {
                               const ansPicked = packMcqAnswers[item.id];
                               const showSol = Boolean(openPackAnswerIds[item.id]);
+                              
+                              // Check if it's MCQ or can be resolved as MCQ
+                              const isMcqType = item.type === 'mcq' || (item.options && item.options.length > 0) || /[\(\[]?[A-Da-dক-ঘ1-4][\)\]\.\:\-]/.test(`${item.question}\n${item.answer}`);
+                              
+                              let mcqOpts: string[] = [];
+                              let correctIndex = typeof item.correctIndex === 'number' ? item.correctIndex : 0;
+                              let explanationText = item.explanation || '';
+
+                              if (isMcqType) {
+                                if (item.options && item.options.length >= 2) {
+                                  mcqOpts = [...item.options];
+                                } else {
+                                  // Auto-extract options from text/answer
+                                  const combined = `${item.question || ''}\n${item.answer || ''}`.replace(/\r\n/g, '\n');
+                                  const optRegex = /(?:^|\s|\n)(?:\(|\[)?([A-Da-dক-ঘ1-4])(?:\)|\]|\.|\:|\-)\s*([^\n\(\[A-Da-dক-ঘ]+)/g;
+                                  const matches = Array.from(combined.matchAll(optRegex));
+                                  if (matches.length >= 2) {
+                                    mcqOpts = matches.slice(0, 4).map((m) => m[2].trim());
+                                  } else {
+                                    const lines = combined.split('\n').map((l) => l.trim()).filter(Boolean);
+                                    const extracted: string[] = [];
+                                    lines.forEach((line) => {
+                                      const m = line.match(/^[\(\[]?([A-Da-dক-ঘ1-4])[\)\]\.\:\-]\s*(.+)$/);
+                                      if (m) extracted.push(m[2].trim());
+                                    });
+                                    if (extracted.length >= 2) {
+                                      mcqOpts = extracted.slice(0, 4);
+                                    }
+                                  }
+
+                                  const ansLower = (item.answer || '').toLowerCase();
+                                  if (ansLower.includes('b') || ansLower.includes('খ') || ansLower.includes('2')) correctIndex = 1;
+                                  else if (ansLower.includes('c') || ansLower.includes('গ') || ansLower.includes('3')) correctIndex = 2;
+                                  else if (ansLower.includes('d') || ansLower.includes('ঘ') || ansLower.includes('4')) correctIndex = 3;
+                                  else if (ansLower.includes('a') || ansLower.includes('ক') || ansLower.includes('1')) correctIndex = 0;
+                                }
+
+                                while (mcqOpts.length > 0 && mcqOpts.length < 4) {
+                                  mcqOpts.push('—');
+                                }
+                              }
+
+                              const hasOptions = isMcqType && mcqOpts.length >= 2;
+
                               return (
-                                <div key={item.id} className="p-3 rounded-lg border space-y-2" style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}>
-                                  <div className="text-xs font-bold">
-                                    {qIdx + 1}. {item.question}
+                                <div key={item.id} className="p-3.5 rounded-xl border space-y-3" style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}>
+                                  <div className="text-xs font-bold leading-relaxed flex items-start gap-2">
+                                    <span className="shrink-0 px-2 py-0.5 rounded font-mono text-[11px]" style={{ background: 'var(--fm-input)', color: 'var(--fm-cyan)' }}>
+                                      {qIdx + 1}
+                                    </span>
+                                    <span>{item.question}</span>
                                   </div>
-                                  {item.options && item.options.length > 0 ? (
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                                      {item.options.map((opt, oi) => {
+
+                                  {hasOptions ? (
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2">
+                                      {mcqOpts.map((opt, oi) => {
                                         const picked = ansPicked === oi;
-                                        const isCorrect = oi === (item.correctIndex ?? 0);
-                                        let bc = 'var(--fm-line)';
-                                        if (ansPicked !== undefined) {
-                                          if (isCorrect) bc = 'var(--fm-green)';
-                                          else if (picked) bc = 'var(--fm-red)';
+                                        const isCorrect = oi === correctIndex;
+                                        const answered = ansPicked !== undefined;
+                                        const labelLetter = isBn ? ['(ক)', '(খ)', '(গ)', '(ঘ)'][oi] || `(${oi + 1})` : ['(A)', '(B)', '(C)', '(D)'][oi] || `(${oi + 1})`;
+
+                                        let btnBg = 'var(--fm-input)';
+                                        let btnBorder = 'var(--fm-line)';
+                                        let btnColor = 'var(--fm-text)';
+
+                                        if (answered) {
+                                          if (isCorrect) {
+                                            btnBg = 'rgba(78, 205, 196, 0.15)';
+                                            btnBorder = 'var(--fm-green)';
+                                            btnColor = 'var(--fm-green)';
+                                          } else if (picked) {
+                                            btnBg = 'rgba(255, 107, 107, 0.15)';
+                                            btnBorder = 'var(--fm-red)';
+                                            btnColor = 'var(--fm-red)';
+                                          }
                                         }
+
                                         return (
                                           <button
                                             key={`${item.id}-${oi}`}
                                             type="button"
-                                            disabled={ansPicked !== undefined}
+                                            disabled={answered}
                                             onClick={() => setPackMcqAnswers((p) => ({ ...p, [item.id]: oi }))}
-                                            className="px-2.5 py-1.5 rounded border text-left text-xs cursor-pointer"
-                                            style={{ background: 'var(--fm-input)', borderColor: bc }}
+                                            className="px-3 py-2 rounded-lg border text-left text-xs font-medium flex items-center justify-between gap-2 transition-all cursor-pointer disabled:cursor-default"
+                                            style={{ background: btnBg, borderColor: btnBorder, color: btnColor }}
                                           >
-                                            {opt}
+                                            <span className="flex items-center gap-2 min-w-0">
+                                              <span className="font-bold shrink-0 opacity-80">{labelLetter}</span>
+                                              <span className="break-words">{opt}</span>
+                                            </span>
+                                            {answered && isCorrect && <CheckCircle2 className="w-4 h-4 shrink-0" style={{ color: 'var(--fm-green)' }} />}
+                                            {answered && picked && !isCorrect && <X className="w-4 h-4 shrink-0" style={{ color: 'var(--fm-red)' }} />}
                                           </button>
                                         );
                                       })}
                                     </div>
                                   ) : (
-                                    <>
-                                      {item.subQuestions && item.subQuestions.length > 0 && (
-                                        <ul className="text-[11px] space-y-0.5" style={{ color: 'var(--fm-muted)' }}>
-                                          {item.subQuestions.map((sq) => <li key={sq}>{sq}</li>)}
-                                        </ul>
-                                      )}
+                                    item.subQuestions && item.subQuestions.length > 0 && (
+                                      <ul className="text-[11px] space-y-1 pl-2" style={{ color: 'var(--fm-muted)' }}>
+                                        {item.subQuestions.map((sq) => <li key={sq}>{sq}</li>)}
+                                      </ul>
+                                    )
+                                  )}
+
+                                  {/* View Answer & Explanation Button */}
+                                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t" style={{ borderColor: 'var(--fm-line)' }}>
+                                    <button
+                                      type="button"
+                                      onClick={() => setOpenPackAnswerIds((p) => ({ ...p, [item.id]: !p[item.id] }))}
+                                      className="text-[11px] font-bold flex items-center gap-1.5 cursor-pointer hover:underline"
+                                      style={{ color: 'var(--fm-gold)' }}
+                                    >
+                                      <Eye className="w-3.5 h-3.5" />
+                                      <span>
+                                        {showSol
+                                          ? (isBn ? 'উত্তর ও ব্যাখ্যা লুকান' : 'Hide Answer & Explanation')
+                                          : (isBn ? 'উত্তর ও ব্যাখ্যা দেখুন' : 'View Answer & Explanation')}
+                                      </span>
+                                    </button>
+
+                                    {hasOptions && ansPicked !== undefined && (
                                       <button
                                         type="button"
-                                        onClick={() => setOpenPackAnswerIds((p) => ({ ...p, [item.id]: !p[item.id] }))}
-                                        className="text-[11px] font-bold cursor-pointer"
-                                        style={{ color: 'var(--fm-gold)' }}
+                                        onClick={() => setPackMcqAnswers((p) => {
+                                          const next = { ...p };
+                                          delete next[item.id];
+                                          return next;
+                                        })}
+                                        className="text-[11px] font-semibold cursor-pointer opacity-70 hover:opacity-100"
                                       >
-                                        {showSol ? (isBn ? 'উত্তর লুকান' : 'Hide Answer') : (isBn ? 'উত্তর দেখুন' : 'Show Answer')}
+                                        {isBn ? 'পুনরায় চেষ্টা' : 'Retry'}
                                       </button>
-                                    </>
-                                  )}
-                                  {(ansPicked !== undefined || showSol) && (item.answer || item.explanation) && (
-                                    <div className="text-[11px] pt-1" style={{ color: 'var(--fm-green)' }}>
-                                      {item.answer} {item.explanation ? `— ${item.explanation}` : ''}
+                                    )}
+                                  </div>
+
+                                  {/* Answer & Explanation Box */}
+                                  {showSol && (
+                                    <div className="p-3 rounded-xl border space-y-1.5 text-xs animate-in fade-in duration-200" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-cyan)' }}>
+                                      <div className="font-bold flex items-center gap-1.5" style={{ color: 'var(--fm-green)' }}>
+                                        <CheckCircle2 className="w-4 h-4 shrink-0" />
+                                        <span>
+                                          {isBn ? 'সঠিক উত্তর:' : 'Correct Answer:'}{' '}
+                                          {hasOptions
+                                            ? `${isBn ? ['(ক)', '(খ)', '(গ)', '(ঘ)'][correctIndex] || `(${correctIndex + 1})` : ['(A)', '(B)', '(C)', '(D)'][correctIndex] || `(${correctIndex + 1})`} ${mcqOpts[correctIndex] || item.answer}`
+                                            : item.answer}
+                                        </span>
+                                      </div>
+                                      {(explanationText || item.explanation) && (
+                                        <div className="text-[11px] leading-relaxed pt-1 border-t" style={{ borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>
+                                          <strong style={{ color: 'var(--fm-text)' }}>{isBn ? 'ব্যাখ্যা:' : 'Explanation:'}</strong>{' '}
+                                          {explanationText || item.explanation}
+                                        </div>
+                                      )}
                                     </div>
                                   )}
                                 </div>

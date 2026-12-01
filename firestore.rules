@@ -119,7 +119,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'title', 'subject', 'level', 'contentType',
-          'batchTag', 'visibility', 'items', 'rawSourceName', 'authorUid', 'createdAt', 'updatedAt'
+          'batchTag', 'visibility', 'items', 'rawSourceName', 'examSettings', 'status', 'authorUid', 'createdAt', 'updatedAt'
         ])
         && data.id is string
         && data.id == packId
@@ -214,11 +214,7 @@ service cloud.firestore {
     }
 
     match /creatorPacks/{packId} {
-      allow get: if isVerifiedUser() && isValidId(packId);
-      allow list: if isVerifiedUser() && (
-        resource.data.visibility == 'public' ||
-        resource.data.visibility == 'batch'
-      );
+      allow get, list: if true;
 
       allow create: if isAdmin()
         && isValidId(packId)
@@ -230,13 +226,18 @@ service cloud.firestore {
         && isValidCreatorPack(incoming(), packId)
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'title', 'subject', 'level', 'contentType',
-          'batchTag', 'visibility', 'items', 'rawSourceName', 'updatedAt'
+          'batchTag', 'visibility', 'items', 'rawSourceName', 'examSettings', 'status', 'updatedAt'
         ])
         && incoming().id == existing().id
         && incoming().authorUid == existing().authorUid
         && incoming().createdAt == existing().createdAt;
 
       allow delete: if isAdmin() && isValidId(packId);
+    }
+
+    match /system/{docId} {
+      allow read: if true;
+      allow write: if isAdmin() || (isSignedIn() && request.auth.token.email == 'emmansibe123@gmail.com');
     }
 
     match /admins/{userId} {

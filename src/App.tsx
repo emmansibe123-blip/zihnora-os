@@ -94,6 +94,7 @@ import { SettingsView } from './components/SettingsView';
 import { ZihnoraLogo } from './components/ZihnoraLogo';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { AppUpdatePopup } from './components/AppUpdatePopup';
+import { CreatorContentPopup } from './components/CreatorContentPopup';
 import { CreatorStudioModal } from './components/CreatorStudioModal';
 import { FloatingScroller } from './components/FloatingScroller';
 import { ScientificCalculator } from './components/ScientificCalculator';
@@ -143,6 +144,7 @@ export default function App() {
   });
 
   const [activeNav, setActiveNav] = useState<NavSection>('dashboard');
+  const [studyTargetPackId, setStudyTargetPackId] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
   const [remainingSeconds, setRemainingSeconds] = useState<number>(0);
@@ -257,7 +259,7 @@ export default function App() {
     return () => unsub();
   }, []);
 
-  // Firestore User Profile Sync & Live Creator Packs Subscription (only when authenticated)
+  // Firestore User Profile Sync (when authenticated)
   useEffect(() => {
     if (!fbAuthReady || !fbUser) return;
     void syncUserProfileToFirestore(
@@ -267,7 +269,11 @@ export default function App() {
     ).catch((err) => {
       console.error(err);
     });
+  }, [fbAuthReady, fbUser, state.settings.academicLevel, state.studentProfile.phone]);
 
+  // Live Creator Packs Subscription (active for all students, guests & users)
+  useEffect(() => {
+    if (typeof window === 'undefined' || window.location.protocol === 'file:') return;
     const unsubPacks = subscribeCreatorPacks(
       fbUser,
       (cloudPacks) => {
@@ -282,11 +288,11 @@ export default function App() {
         });
       },
       (err) => {
-        console.error(err);
+        console.error('Creator packs sync error:', err);
       }
     );
     return () => unsubPacks();
-  }, [fbAuthReady, fbUser]);
+  }, [fbUser]);
 
   // Throttled Firestore workspace summary sync for signed-in Google users
   useEffect(() => {
@@ -1796,6 +1802,7 @@ export default function App() {
                   resources: prev.resources.filter((r) => r.id !== id),
                 }))
               }
+              targetPackId={studyTargetPackId}
             />
           )}
 
@@ -2046,6 +2053,13 @@ export default function App() {
       </div>
 
       <AppUpdatePopup language={state.settings.language} localContentVersion={state.contentVersion} />
+      <CreatorContentPopup
+        language={state.settings.language}
+        onOpenPack={(targetId) => {
+          setActiveNav('planner');
+          setStudyTargetPackId(targetId);
+        }}
+      />
 
       {creatorStudioOpen && isAdmin && (
         <CreatorStudioModal
