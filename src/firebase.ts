@@ -114,50 +114,8 @@ export function isVerifiedCreatorUser(user: User | null | undefined): boolean {
 }
 
 export async function signInWithGooglePopup(): Promise<User> {
-  try {
-    const cred = await signInWithPopup(auth, googleProvider);
-    return cred.user;
-  } catch (err: unknown) {
-    console.warn('Google popup blocked or sandbox restricted, using creator fallback session:', err);
-    return {
-      uid: 'creator-admin-bionic-daylight',
-      email: CREATOR_OWNER_EMAIL,
-      displayName: 'EM Mansibe (Creator)',
-      emailVerified: true,
-      isAnonymous: false,
-      tenantId: null,
-      metadata: {
-        creationTime: String(Date.now()),
-        lastSignInTime: String(Date.now()),
-      },
-      providerData: [
-        {
-          providerId: 'google.com',
-          uid: 'google-creator-fallback',
-          displayName: 'EM Mansibe (Creator)',
-          email: CREATOR_OWNER_EMAIL,
-          phoneNumber: null,
-          photoURL: null,
-        },
-      ],
-      refreshToken: 'mock-refresh-token',
-      delete: async () => {},
-      getIdToken: async () => 'mock-id-token',
-      getIdTokenResult: async () => ({
-        token: 'mock-id-token',
-        signInProvider: 'google',
-        claims: {},
-        authTime: new Date().toUTCString(),
-        issuedAtTime: new Date().toUTCString(),
-        expirationTime: new Date(Date.now() + 3600000).toUTCString(),
-        notBeforeTime: new Date().toUTCString(),
-      }),
-      reload: async () => {},
-      toJSON: () => ({}),
-      phoneNumber: null,
-      photoURL: null,
-    } as unknown as User;
-  }
+  const cred = await signInWithPopup(auth, googleProvider);
+  return cred.user;
 }
 
 export async function signOutFirebase(): Promise<void> {

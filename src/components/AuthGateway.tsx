@@ -125,25 +125,28 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
     setError(null);
     setGoogleBusy(true);
     try {
-      const email = 'emmansibe123@gmail.com';
+      const fbUser = await signInWithGooglePopup();
+      const email = fbUser.email || '';
+      const isCreator = email.toLowerCase().trim() === 'emmansibe123@gmail.com';
       const googleAccount: LocalAccount = {
-        id: 'creator-admin-google',
-        username: 'creator',
+        id: fbUser.uid,
+        username: email.split('@')[0] || 'google_user',
         contact: email,
         email,
-        fullName: 'EM Mansibe (Creator)',
+        fullName: fbUser.displayName || (isCreator ? 'EM Mansibe (Creator)' : 'Google Scholar'),
         passwordHash: '',
         createdAt: Date.now(),
-        avatarDataUrl: null,
-        role: 'admin',
+        avatarDataUrl: fbUser.photoURL || null,
+        role: isCreator ? 'admin' : 'user',
         authProvider: 'google',
       };
       onAuthenticated(googleAccount, false);
-    } catch {
+    } catch (err: unknown) {
+      console.error('Google login error:', err);
       setError(
         isBn
-          ? 'Google লগইন সম্পন্ন করা যায়নি।'
-          : 'Could not complete Google Sign-In.'
+          ? 'Google লগইন সম্পন্ন করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।'
+          : 'Could not complete Google Sign-In. Please try again.'
       );
     } finally {
       setGoogleBusy(false);

@@ -83,6 +83,16 @@ body {
   border-radius: 20px;
 }
 
+@media (max-width: 768px) {
+  .fm-card {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  button, input, select, textarea {
+    touch-action: manipulation;
+  }
+}
+
 .fm-kpi-card {
   transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.18s;
 }
