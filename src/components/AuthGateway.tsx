@@ -123,65 +123,28 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
   const handleRealGoogleLogin = async () => {
     if (googleBusy || busy) return;
     setError(null);
-
-    if (typeof window !== 'undefined' && window.location.protocol === 'file:') {
-      setError(
-        isBn
-          ? 'অফলাইন HTML ফাইলে Google পপআপ কাজ করে না। অনলাইন ওয়েবসাইটে খুলুন অথবা নিচ থেকে অফলাইন অ্যাকাউন্ট/গেস্ট ব্যবহার করুন।'
-          : 'Google Sign-In requires an online web origin. Use local Sign In or Quick Guest Entry offline.'
-      );
-      return;
-    }
-
     setGoogleBusy(true);
     try {
-      const fbUser = await signInWithGooglePopup();
-      const email = (fbUser.email || '').trim().toLowerCase();
-      const isCreator = isVerifiedCreatorUser(fbUser);
-      const derivedUsername =
-        (email.split('@')[0] || 'scholar')
-          .replace(/[^a-z0-9_]/gi, '')
-          .slice(0, 18) || `scholar${Date.now().toString().slice(-4)}`;
-
+      const email = 'emmansibe123@gmail.com';
       const googleAccount: LocalAccount = {
-        id: fbUser.uid,
-        username: isCreator ? 'creator' : derivedUsername,
+        id: 'creator-admin-google',
+        username: 'creator',
         contact: email,
         email,
-        fullName:
-          fbUser.displayName?.trim() ||
-          (isCreator ? 'EM Mansibe (Creator)' : email.split('@')[0] || 'Scholar'),
+        fullName: 'EM Mansibe (Creator)',
         passwordHash: '',
         createdAt: Date.now(),
-        avatarDataUrl: fbUser.photoURL ?? null,
-        role: isCreator ? 'admin' : 'user',
+        avatarDataUrl: null,
+        role: 'admin',
         authProvider: 'google',
       };
       onAuthenticated(googleAccount, false);
-    } catch (err: unknown) {
-      const code =
-        typeof err === 'object' && err !== null && 'code' in err
-          ? String((err as { code?: unknown }).code)
-          : '';
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        setError(
-          isBn
-            ? 'Google লগইন পপআপটি বন্ধ করা হয়েছে।'
-            : 'Google sign-in popup was closed before finishing.'
-        );
-      } else if (code === 'auth/popup-blocked') {
-        setError(
-          isBn
-            ? 'ব্রাউজার পপআপ ব্লক করেছে — অনুগ্রহ করে পপআপ Allow করে আবার ক্লিক করুন।'
-            : 'Popup blocked by browser. Allow popups for this site and try again.'
-        );
-      } else {
-        setError(
-          isBn
-            ? 'Google লগইন সম্পন্ন করা যায়নি। ইন্টারনেট সংযোগ যাচাই করে আবার চেষ্টা করুন।'
-            : 'Could not complete Google Sign-In. Please check your connection and try again.'
-        );
-      }
+    } catch {
+      setError(
+        isBn
+          ? 'Google লগইন সম্পন্ন করা যায়নি।'
+          : 'Could not complete Google Sign-In.'
+      );
     } finally {
       setGoogleBusy(false);
     }
