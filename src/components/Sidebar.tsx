@@ -27,6 +27,7 @@ import {
 import type { Language, NavSection } from '../types';
 import { ZihnoraLogo } from './ZihnoraLogo';
 import { PWAInstallButton } from './PWAInstallButton';
+import { auth, CREATOR_OWNER_EMAIL } from '../firebase';
 
 interface SidebarProps {
   activeNav: NavSection;
@@ -83,10 +84,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onCloseDesktop,
 }) => {
   const isBn = language === 'bn';
+  const currentEmail = auth.currentUser?.email?.toLowerCase().trim() || '';
+  const strictlyCreator =
+    isAdmin &&
+    (currentEmail === CREATOR_OWNER_EMAIL ||
+      ownerName.toLowerCase().includes('mansibe'));
+
   const brandTitle = appName?.trim() || 'ZIHNORA';
   const sidebarOwnerLabel =
     !ownerName || ownerName === 'Student Scholar' || ownerName === 'My ZIHNORA Space'
-      ? isBn ? 'নবাগত অভিযাত্রী' : 'Rising Explorer'
+      ? isBn
+        ? 'নবাগত অভিযাত্রী'
+        : 'Rising Explorer'
       : ownerName;
 
   const workspaceNav: { id: NavSection; label: string; icon: React.ReactNode }[] = [
@@ -103,7 +112,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'life', label: isBn ? 'জীবন ও অভ্যাস' : 'Life & Habits', icon: <HeartPulse className="w-4 h-4" /> },
     { id: 'entertain', label: isBn ? 'ব্রেইন রিচার্জ' : 'Mind Recharge', icon: <Gamepad2 className="w-4 h-4" /> },
     { id: 'profile', label: isBn ? 'স্টুডেন্ট প্রোফাইল' : 'Student Profile', icon: <User className="w-4 h-4" /> },
-    ...(isAdmin
+    ...(strictlyCreator
       ? [{ id: 'engine' as NavSection, label: isBn ? 'ইঞ্জিন ও রোডম্যাপ' : 'Engine & Roadmap', icon: <Cpu className="w-4 h-4" /> }]
       : []),
     { id: 'settings', label: isBn ? 'সেটিংস' : 'Preferences', icon: <SettingsIcon className="w-4 h-4" /> },
@@ -124,20 +133,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
       )}
 
       <aside
-        className={`no-print fixed md:sticky top-0 left-0 z-50 h-screen shrink-0 flex flex-col border-r transition-all duration-300 ease-in-out ${
-          mobileOpen ? 'translate-x-0 w-[268px] p-4' : '-translate-x-full w-0 p-0 md:translate-x-0'
-        } ${
-          desktopOpen
+        className={
+          'no-print fixed md:sticky top-0 left-0 z-50 h-screen shrink-0 flex flex-col border-r transition-all duration-300 ease-in-out ' +
+          (mobileOpen ? 'translate-x-0 w-[268px] p-4 ' : '-translate-x-full w-0 p-0 md:translate-x-0 ') +
+          (desktopOpen
             ? 'md:w-[268px] md:p-4 md:opacity-100 md:pointer-events-auto'
-            : 'md:w-0 md:p-0 md:border-r-0 md:opacity-0 md:pointer-events-none md:overflow-hidden'
-        }`}
+            : 'md:w-0 md:p-0 md:border-r-0 md:opacity-0 md:pointer-events-none md:overflow-hidden')
+        }
         style={{
           background: 'var(--fm-sidebar)',
           borderColor: 'var(--fm-line)',
           backdropFilter: 'blur(20px)',
         }}
       >
-        <div className="flex items-center justify-between gap-2 px-1 pb-3.5 border-b min-w-[230px]" style={{ borderColor: 'var(--fm-line)' }}>
+        <div
+          className="flex items-center justify-between gap-2 px-1 pb-3.5 border-b min-w-[230px]"
+          style={{ borderColor: 'var(--fm-line)' }}
+        >
           <div className="flex items-center gap-2.5 min-w-0">
             <ZihnoraLogo size={36} className="shrink-0" />
             <div className="min-w-0">
@@ -145,7 +157,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 {brandTitle}
               </div>
               <div
-                className={`text-[10px] font-semibold uppercase ${isBn ? 'tracking-normal' : 'tracking-[0.15em]'}`}
+                className={
+                  'text-[10px] font-semibold uppercase ' +
+                  (isBn ? 'tracking-normal' : 'tracking-[0.15em]')
+                }
                 style={{ color: 'var(--fm-cyan)' }}
               >
                 {isBn ? 'মেধা ও শৃঙ্খলার আলো' : 'YOUR SPACE · YOUR PACE'}
@@ -221,7 +236,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </button>
             </div>
             <div className="mt-0.5 text-[11px] tabular-nums" style={{ color: 'var(--fm-muted)' }}>
-              {isBn ? `আজ ${todayMinutes} মি. · ${streak} দিন` : `${todayMinutes}m today · ${streak}d streak`}
+              {isBn
+                ? 'আজ ' + todayMinutes + ' মি. · ' + streak + ' দিন'
+                : todayMinutes + 'm today · ' + streak + 'd streak'}
             </div>
           </div>
         </div>
@@ -230,7 +247,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <nav className="mt-4 flex-1 overflow-y-auto space-y-4 pr-0.5">
           <div>
             <div
-              className={`px-2.5 mb-1.5 text-[10px] font-bold uppercase ${isBn ? 'tracking-normal' : 'tracking-[0.15em]'}`}
+              className={
+                'px-2.5 mb-1.5 text-[10px] font-bold uppercase ' +
+                (isBn ? 'tracking-normal' : 'tracking-[0.15em]')
+              }
               style={{ color: 'var(--fm-muted)' }}
             >
               {isBn ? 'ওয়ার্কস্পেস' : 'WORKSPACE'}
@@ -247,7 +267,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     style={{
                       background: active ? 'var(--fm-accent-soft)' : 'transparent',
                       color: active ? 'var(--fm-accent)' : 'var(--fm-text)',
-                      fontWeight: active ? 700 : 500,
+                                            fontWeight: active ? 700 : 500,
                       border: active ? '1px solid var(--fm-line)' : '1px solid transparent',
                     }}
                   >
@@ -261,7 +281,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
           <div>
             <div
-              className={`px-2.5 mb-1.5 text-[10px] font-bold uppercase ${isBn ? 'tracking-normal' : 'tracking-[0.15em]'}`}
+              className={
+                'px-2.5 mb-1.5 text-[10px] font-bold uppercase ' +
+                (isBn ? 'tracking-normal' : 'tracking-[0.15em]')
+              }
               style={{ color: 'var(--fm-muted)' }}
             >
               {isBn ? 'দক্ষতা ও প্রোফাইল' : 'GROWTH & PROFILE'}
@@ -291,7 +314,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         </nav>
 
-        {/* Bottom quick actions (Download App lives ONLY here!) */}
+        {/* Bottom quick actions */}
         <div className="pt-3 border-t space-y-1.5" style={{ borderColor: 'var(--fm-line)' }}>
           <div className="grid grid-cols-2 gap-1.5">
             <button
@@ -316,10 +339,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </button>
           </div>
 
-          {/* ONLY App Download / Install button across the entire app */}
           <PWAInstallButton language={language} />
 
-          {isAdmin && (
+          {strictlyCreator && (
             <button
               type="button"
               onClick={() => {
@@ -341,7 +363,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               className="fm-btn-secondary flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs cursor-pointer whitespace-nowrap"
             >
               {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-              <span>{soundEnabled ? (isBn ? 'সাউন্ড' : 'Sound') : (isBn ? 'মিউট' : 'Muted')}</span>
+              <span>{soundEnabled ? (isBn ? 'সাউন্ড' : 'Sound') : isBn ? 'মিউট' : 'Muted'}</span>
             </button>
             <button
               type="button"
@@ -353,8 +375,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </button>
           </div>
 
-          <div className={`grid gap-1.5 ${isAdmin ? 'grid-cols-2' : 'grid-cols-1'}`}>
-            {isAdmin && (
+          <div className={'grid gap-1.5 ' + (strictlyCreator ? 'grid-cols-2' : 'grid-cols-1')}>
+            {strictlyCreator && (
               <button
                 type="button"
                 onClick={onExportAppBackup}
@@ -372,8 +394,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
               style={{ color: 'var(--fm-gold)' }}
               title={
                 onlyMeEnabled
-                  ? isBn ? 'এখনই স্ক্রিন লক করুন' : 'Lock workspace now'
-                  : isBn ? 'পাসকোড লক সেট ও চালু করুন' : 'Set passcode & lock workspace'
+                  ? isBn
+                    ? 'এখনই স্ক্রিন লক করুন'
+                    : 'Lock workspace now'
+                  : isBn
+                    ? 'পাসকোড লক সেট ও চালু করুন'
+                    : 'Set passcode & lock workspace'
               }
             >
               <Lock className="w-3.5 h-3.5" />
