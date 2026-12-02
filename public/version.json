@@ -1,7 +1,7 @@
 {
-  "version": "5.0.4",
+  "version": "5.0.5",
   "releaseDate": "2026-12-02",
   "channel": "production",
-  "notesBn": "v5.0.4 — ১০০+ MCQ অটো-কনভার্ট পার্সিং ফিক্স এবং ক্যাশ অটো-রিফ্রেশ।",
-  "notesEn": "v5.0.4 — 100+ MCQ Bulk Parsing Fix and Instant Auto-Refresh."
+  "notesBn": "v5.0.5 — সঠিক উত্তর ডিটেকশন ও ১০০+ MCQ নির্ভুল পার্সিং ফিক্স।",
+  "notesEn": "v5.0.5 — Precise Answer Detection & 100+ MCQ Bulk Parsing Fix."
 }

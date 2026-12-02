@@ -128,19 +128,21 @@ export function extractMcqOptionsFromText(rawText: string): {
   const normalized = String(rawText || '').replace(/\r\n/g, '\n');
   const lines = normalized.split('\n').map((l) => l.trim()).filter(Boolean);
 
-  let correctIndex = 0;
+  let rawAnsVal = '';
   let explanation = '';
   const bodyLines: string[] = [];
 
   for (const line of lines) {
-    if (/^(ans|answer|উত্তর|সঠিক(?:\s*উত্তর)?)\s*[:\-]/i.test(line)) {
-      const val = line.split(/[:\-]/).slice(1).join(':').trim().toUpperCase();
-      if (/^[\(\[]?(B|খ|2|২)/.test(val)) correctIndex = 1;
-      else if (/^[\(\[]?(C|গ|3|৩)/.test(val)) correctIndex = 2;
-      else if (/^[\(\[]?(D|ঘ|4|৪)/.test(val)) correctIndex = 3;
-      else if (/^[\(\[]?(A|ক|1|১)/.test(val)) correctIndex = 0;
-    } else if (/^(exp|explanation|ব্যাখ্যা)\s*[:\-]/i.test(line)) {
-      explanation = line.split(/[:\-]/).slice(1).join(':').trim();
+    if (/^[\[\(]?\s*(?:ans|answer|উত্তর|সঠিক(?:\s*উত্তর)?)\s*[:\-\]]/i.test(line)) {
+      rawAnsVal = line
+        .replace(/^[\[\(]?\s*(?:ans|answer|উত্তর|সঠিক(?:\s*উত্তর)?)\s*[:\-\]]\s*/i, '')
+        .replace(/[\]\)]$/, '')
+        .trim();
+    } else if (/^[\[\(]?\s*(?:exp|explanation|ব্যাখ্যা)\s*[:\-\]]/i.test(line)) {
+      explanation = line
+        .replace(/^[\[\(]?\s*(?:exp|explanation|ব্যাখ্যা)\s*[:\-\]]\s*/i, '')
+        .replace(/[\]\)]$/, '')
+        .trim();
     } else {
       bodyLines.push(line);
     }
@@ -178,7 +180,6 @@ export function extractMcqOptionsFromText(rawText: string): {
     }
 
     const last = markers[markers.length - 1];
-    // If "1." was actually the question number before "(ক)" or "A)", restart marker sequence
     if (slot === 0 && markers.length === 1) {
       markers[0] = {
         index: match.index,
@@ -200,39 +201,72 @@ export function extractMcqOptionsFromText(rawText: string): {
     }
   }
 
+  let questionPrefix = '';
+  let options: string[] = [];
+
   if (markers.length >= 2) {
-    const questionPrefix = bodyJoined.slice(0, markers[0].index).trim();
-    const extracted = markers.map((mk, idx) => {
-      const nextStart = idx + 1 < markers.length ? markers[idx + 1].index : bodyJoined.length;
-      return bodyJoined
-        .slice(mk.endIndex, nextStart)
-        .replace(/\n+/g, ' ')
-        .trim();
-    });
-    return {
-      questionPrefix,
-      options: extracted.filter(Boolean),
-      correctIndex,
-      explanation,
-    };
+    questionPrefix = bodyJoined.slice(0, markers[0].index).trim();
+    options = markers
+      .map((mk, idx) => {
+        const nextStart = idx + 1 < markers.length ? markers[idx + 1].index : bodyJoined.length;
+        return bodyJoined
+          .slice(mk.endIndex, nextStart)
+          .replace(/\n+/g, ' ')
+          .trim();
+      })
+      .filter(Boolean);
+  } else {
+    // Fallback: line-by-line option prefix matching
+    const lineOptRegex = /^[\(\[]?([A-Da-dক-ঘ1-4])[\)\]\.\:\-]\s*(.+)$/;
+    const lineOpts: string[] = [];
+    const qLines: string[] = [];
+    for (const line of bodyLines) {
+      const m = line.match(lineOptRegex);
+      if (m && lineOpts.length < 4) {
+        lineOpts.push(m[2].trim());
+      } else if (lineOpts.length === 0) {
+        qLines.push(line);
+      }
+    }
+    questionPrefix = qLines.join(' ').trim();
+    options = lineOpts;
   }
 
-  // Fallback: line-by-line option prefix matching
-  const lineOptRegex = /^[\(\[]?([A-Da-dক-ঘ1-4])[\)\]\.\:\-]\s*(.+)$/;
-  const lineOpts: string[] = [];
-  const qLines: string[] = [];
-  for (const line of bodyLines) {
-    const m = line.match(lineOptRegex);
-    if (m && lineOpts.length < 4) {
-      lineOpts.push(m[2].trim());
-    } else if (lineOpts.length === 0) {
-      qLines.push(line);
+  // Robust answer slot resolution (letters, numbers, or matching option text)
+  let correctIndex = 0;
+  if (rawAnsVal) {
+    const valUpper = rawAnsVal.trim().toUpperCase();
+    if (/^[\(\[]?(B|খ|2|২)[\)\]\.\:\-\s]|^[\(\[]?(B|খ|2|২)$/i.test(valUpper)) {
+      correctIndex = 1;
+    } else if (/^[\(\[]?(C|গ|3|৩)[\)\]\.\:\-\s]|^[\(\[]?(C|গ|3|৩)$/i.test(valUpper)) {
+      correctIndex = 2;
+    } else if (/^[\(\[]?(D|ঘ|4|৪)[\)\]\.\:\-\s]|^[\(\[]?(D|ঘ|4|৪)$/i.test(valUpper)) {
+      correctIndex = 3;
+    } else if (/^[\(\[]?(A|ক|1|১)[\)\]\.\:\-\s]|^[\(\[]?(A|ক|1|১)$/i.test(valUpper)) {
+      correctIndex = 0;
+    } else if (/[\(\[]\s*([খB2২])\s*[\)\]]/i.test(rawAnsVal)) {
+      correctIndex = 1;
+    } else if (/[\(\[]\s*([গC3৩])\s*[\)\]]/i.test(rawAnsVal)) {
+      correctIndex = 2;
+    } else if (/[\(\[]\s*([ঘD4৪])\s*[\)\]]/i.test(rawAnsVal)) {
+      correctIndex = 3;
+    } else if (/[\(\[]\s*([কA1১])\s*[\)\]]/i.test(rawAnsVal)) {
+      correctIndex = 0;
+    } else if (options.length > 0) {
+      const cleanVal = stripLeadingOptionMarker(rawAnsVal).toLowerCase();
+      for (let i = 0; i < options.length; i++) {
+        const optClean = stripLeadingOptionMarker(options[i]).toLowerCase();
+        if (optClean === cleanVal || (cleanVal.length >= 2 && optClean.includes(cleanVal))) {
+          correctIndex = i;
+          break;
+        }
+      }
     }
   }
 
   return {
-    questionPrefix: qLines.join(' ').trim(),
-    options: lineOpts,
+    questionPrefix,
+    options,
     correctIndex,
     explanation,
   };
