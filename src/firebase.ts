@@ -200,7 +200,7 @@ export async function syncUserProfileToFirestore(
   academicLevel: AcademicLevel,
   phone?: string
 ): Promise<void> {
-  if (!user.emailVerified || !user.email) return;
+  if (!user.email) return;
 
   const publicPath = `users/${user.uid}`;
   const publicRef = doc(db, 'users', user.uid);
@@ -575,7 +575,7 @@ export async function recordStudentAttendanceLogin(
   fullName?: string
 ): Promise<void> {
   if (typeof window === 'undefined' || window.location.protocol === 'file:') return;
-  if (!user.emailVerified || !user.email) return;
+  if (!user.email) return;
 
   const path = `studentAttendance/${user.uid}`;
   const ref = doc(db, 'studentAttendance', user.uid);
@@ -622,7 +622,7 @@ export async function recordStudentAttendanceLogin(
 
 export async function recordStudentAttendanceLogout(user: User): Promise<void> {
   if (typeof window === 'undefined' || window.location.protocol === 'file:') return;
-  if (!user.emailVerified || !user.email) return;
+  if (!user.email) return;
 
   const path = `studentAttendance/${user.uid}`;
   const ref = doc(db, 'studentAttendance', user.uid);
@@ -742,7 +742,7 @@ export async function submitExamResultToFirestore(
   if (typeof window === 'undefined' || window.location.protocol === 'file:') {
     return { savedToCloud: false };
   }
-  if (!user || !user.emailVerified || !user.email) {
+  if (!user || !user.email) {
     return { savedToCloud: false };
   }
 

@@ -301,7 +301,7 @@ export default function App() {
     ).catch((err) => {
       console.error(err);
     });
-    if (fbUser.emailVerified && loginTrackedUidRef.current !== fbUser.uid) {
+    if (fbUser.email && loginTrackedUidRef.current !== fbUser.uid) {
       loginTrackedUidRef.current = fbUser.uid;
       void recordStudentAttendanceLogin(
         fbUser,
