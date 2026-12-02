@@ -23,25 +23,46 @@ export function optionsResponse(): Response {
   });
 }
 
+function parseApiKeyList(raw?: string): string[] {
+  if (!raw) return [];
+  return raw
+    .split(/[\r\n,;]+/)
+    .map((part) => part.trim().replace(/^["']|["']$/g, ''))
+    .filter((key) => Boolean(key && key !== 'MY_GEMINI_API_KEY'));
+}
+
+export function getGeminiApiKeys(): string[] {
+  const seen = new Set<string>();
+  const addKeys = (raw?: string) => {
+    for (const k of parseApiKeyList(raw)) {
+      if (!seen.has(k)) seen.add(k);
+    }
+  };
+
+  addKeys(process.env.GEMINI_API_KEY);
+  addKeys(process.env.GEMINI_API_KEYS);
+  for (let i = 1; i <= 10; i++) {
+    addKeys(process.env[`GEMINI_API_KEY_${i}`]);
+  }
+  return Array.from(seen);
+}
+
 export function isGeminiConfigured(): boolean {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  return Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY');
+  return getGeminiApiKeys().length > 0;
 }
 
 export function getHealthPayload() {
+  const keys = getGeminiApiKeys();
   return {
     ok: true,
-    aiConfigured: isGeminiConfigured(),
+    aiConfigured: keys.length > 0,
+    keyCount: keys.length,
     model: 'gemini-4-hydrogen',
     mode: process.env.VERCEL ? 'vercel-serverless' : 'netlify-serverless',
   };
 }
 
-export function getGeminiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
-    return null;
-  }
+export function createGeminiClient(apiKey: string): GoogleGenAI {
   return new GoogleGenAI({
     apiKey,
     httpOptions: {
@@ -50,6 +71,14 @@ export function getGeminiClient(): GoogleGenAI | null {
       },
     },
   });
+}
+
+export function getGeminiClient(): GoogleGenAI | null {
+  const keys = getGeminiApiKeys();
+  if (keys.length === 0) {
+    return null;
+  }
+  return createGeminiClient(keys[0]);
 }
 
 export type AssistMode = 'explain' | 'notes' | 'mcq' | 'strategy' | 'cq' | 'flashcards';
@@ -152,6 +181,19 @@ function isTransientDemandError(err: unknown): boolean {
   );
 }
 
+function isKeyOrQuotaError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return (
+    msg.includes('429') ||
+    msg.includes('RESOURCE_EXHAUSTED') ||
+    msg.toLowerCase().includes('quota') ||
+    msg.includes('403') ||
+    msg.includes('PERMISSION_DENIED') ||
+    msg.includes('API_KEY_INVALID') ||
+    msg.includes('API key not valid')
+  );
+}
+
 async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -225,43 +267,125 @@ function isDeepComprehensiveRequest(text: string): boolean {
   );
 }
 
+let rrKeyCursor = 0;
+const keyCooldownUntil = new Map<string, number>();
+
+function getOrderedCandidateKeys(keys: string[]): string[] {
+  if (keys.length <= 1) return keys;
+  const now = Date.now();
+  const rotated = keys.map((_, idx) => keys[(rrKeyCursor + idx) % keys.length]);
+  const healthy = rotated.filter((k) => (keyCooldownUntil.get(k) ?? 0) <= now);
+  const cooling = rotated.filter((k) => (keyCooldownUntil.get(k) ?? 0) > now);
+  return [...healthy, ...cooling];
+}
+
 async function runWithModelRetry<T>(
-  runner: (model: string, thinkingLevel: ThinkingLevel | null) => Promise<T>,
-  preferDepth: 'quick' | 'balanced' | 'deep' = 'balanced'
+  runner: (ai: GoogleGenAI, model: string, thinkingLevel: ThinkingLevel | null) => Promise<T>,
+  preferDepth: 'quick' | 'balanced' | 'deep' = 'balanced',
+  canRetry?: () => boolean
 ): Promise<T> {
+  const allKeys = getGeminiApiKeys();
+  if (allKeys.length === 0) {
+    throw new Error('GEMINI_API_KEY is not configured');
+  }
+
+  const candidateKeys = getOrderedCandidateKeys(allKeys).slice(0, 6);
   const isVercel = Boolean(process.env.VERCEL);
   const isNetlify = Boolean(process.env.NETLIFY);
 
-  const primaryThinking =
-    isNetlify
-      ? ThinkingLevel.LOW
-      : preferDepth === 'deep'
-        ? ThinkingLevel.MEDIUM
-        : ThinkingLevel.LOW;
+  const primaryThinking = isNetlify
+    ? ThinkingLevel.LOW
+    : preferDepth === 'deep'
+      ? ThinkingLevel.MEDIUM
+      : ThinkingLevel.LOW;
 
-  if (preferDepth === 'deep') {
-    if (isVercel || !isNetlify) {
+  const primaryTimeout =
+    preferDepth === 'deep'
+      ? isNetlify
+        ? 6500
+        : 26000
+      : isNetlify
+        ? 2800
+        : 16000;
+  const fallbackTimeout =
+    preferDepth === 'deep'
+      ? isNetlify
+        ? 9200
+        : 30000
+      : isNetlify
+        ? 6800
+        : 25000;
+
+  let lastError: unknown = null;
+  const transientFallbackKeys: string[] = [];
+
+  if (!(isNetlify && preferDepth === 'deep')) {
+    for (const key of candidateKeys) {
+      const ai = createGeminiClient(key);
       try {
-        return await withTimeout(runner('gemini-4-hydrogen', primaryThinking), 26000);
+        const result = await withTimeout(
+          runner(ai, 'gemini-4-hydrogen', primaryThinking),
+          primaryTimeout
+        );
+        const usedIdx = allKeys.indexOf(key);
+        if (usedIdx >= 0) {
+          rrKeyCursor = (usedIdx + 1) % allKeys.length;
+        }
+        return result;
       } catch (err) {
-        if (!isTransientDemandError(err) && !String(err).includes('MODEL_TIMEOUT')) {
+        if (canRetry && !canRetry()) {
           throw err;
         }
-        return await withTimeout(runner('gemini-3.1-flash-lite', null), 30000);
+        lastError = err;
+        if (isKeyOrQuotaError(err)) {
+          keyCooldownUntil.set(key, Date.now() + 60_000);
+          continue;
+        }
+        if (isTransientDemandError(err) || String(err).includes('MODEL_TIMEOUT')) {
+          transientFallbackKeys.push(key);
+          continue;
+        }
+        throw err;
       }
     }
-    return await withTimeout(runner('gemini-3.1-flash-lite', null), 9200);
+  } else {
+    transientFallbackKeys.push(...candidateKeys);
   }
-  const primaryTimeout = isNetlify ? 2800 : 16000;
-  const fallbackTimeout = isNetlify ? 6800 : 25000;
-  try {
-    return await withTimeout(runner('gemini-4-hydrogen', primaryThinking), primaryTimeout);
-  } catch (err) {
-    if (!isTransientDemandError(err) && !String(err).includes('MODEL_TIMEOUT')) {
-      throw err;
+
+  const fallbackPool =
+    transientFallbackKeys.length > 0 ? transientFallbackKeys : candidateKeys.slice(0, 1);
+
+  for (const key of fallbackPool) {
+    if (canRetry && !canRetry()) {
+      throw lastError ?? new Error('Stream interrupted');
     }
-    return await withTimeout(runner('gemini-3.1-flash-lite', null), fallbackTimeout);
+    const ai = createGeminiClient(key);
+    try {
+      const result = await withTimeout(
+        runner(ai, 'gemini-3.1-flash-lite', null),
+        fallbackTimeout
+      );
+      const usedIdx = allKeys.indexOf(key);
+      if (usedIdx >= 0) {
+        rrKeyCursor = (usedIdx + 1) % allKeys.length;
+      }
+      return result;
+    } catch (err) {
+      lastError = err;
+      if (canRetry && !canRetry()) {
+        throw err;
+      }
+      if (isKeyOrQuotaError(err)) {
+        keyCooldownUntil.set(key, Date.now() + 60_000);
+        continue;
+      }
+      if (!isTransientDemandError(err) && !String(err).includes('MODEL_TIMEOUT')) {
+        throw err;
+      }
+    }
   }
+
+  throw lastError ?? new Error('Gemini request failed across configured API keys.');
 }
 
 const ZIHNORA_IDENTITY_RULE =
@@ -273,8 +397,7 @@ const CLEAN_FORMAT_RULE =
 export async function processAssistPayload(
   body: AssistRequestBody
 ): Promise<{ status: number; data: unknown }> {
-  const ai = getGeminiClient();
-  if (!ai) {
+  if (!isGeminiConfigured()) {
     return {
       status: 503,
       data: {
@@ -317,7 +440,7 @@ export async function processAssistPayload(
       const contents = imagePart ? [imagePart, { text: promptText }] : promptText;
 
       const response = await runWithModelRetry(
-        (model, thinkingLevel) =>
+        (ai, model, thinkingLevel) =>
           ai.models.generateContent({
             model,
             contents,
@@ -368,7 +491,7 @@ export async function processAssistPayload(
       const contents = imagePart ? [imagePart, { text: promptText }] : promptText;
 
       const response = await runWithModelRetry(
-        (model, thinkingLevel) =>
+        (ai, model, thinkingLevel) =>
           ai.models.generateContent({
             model,
             contents,
@@ -435,7 +558,7 @@ export async function processAssistPayload(
     const contents = imagePart ? [imagePart, { text: promptText }] : promptText;
 
     const response = await runWithModelRetry(
-      (model, thinkingLevel) =>
+      (ai, model, thinkingLevel) =>
         ai.models.generateContent({
           model,
           contents,
@@ -507,8 +630,7 @@ function buildChatContext(body: ChatRequestBody) {
 export async function processChatPayload(
   body: ChatRequestBody
 ): Promise<{ status: number; data: unknown }> {
-  const ai = getGeminiClient();
-  if (!ai) {
+  if (!isGeminiConfigured()) {
     return {
       status: 503,
       data: {
@@ -529,7 +651,7 @@ export async function processChatPayload(
 
   try {
     const response = await runWithModelRetry(
-      async (model, thinkingLevel) => {
+      async (ai, model, thinkingLevel) => {
         if (formattedHistory.length > 0 && !imagePart) {
           const chat = ai.chats.create({
             model,
@@ -568,8 +690,7 @@ export async function streamChatPayload(
   body: ChatRequestBody,
   onChunk: (deltaText: string) => void
 ): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
-  const ai = getGeminiClient();
-  if (!ai) {
+  if (!isGeminiConfigured()) {
     return {
       ok: false,
       status: 503,
@@ -586,10 +707,11 @@ export async function streamChatPayload(
   }
 
   const currentParts = imagePart ? [imagePart, { text: message }] : [{ text: message }];
+  let emittedAnyChunk = false;
 
   try {
     await runWithModelRetry(
-      async (model, thinkingLevel) => {
+      async (ai, model, thinkingLevel) => {
         const stream =
           formattedHistory.length > 0 && !imagePart
             ? await ai.chats
@@ -618,11 +740,15 @@ export async function streamChatPayload(
 
         for await (const chunk of stream) {
           const piece = chunk.text ?? '';
-          if (piece) onChunk(piece);
+          if (piece) {
+            emittedAnyChunk = true;
+            onChunk(piece);
+          }
         }
         return true;
       },
-      deep ? 'deep' : 'balanced'
+      deep ? 'deep' : 'balanced',
+      () => !emittedAnyChunk
     );
     return { ok: true };
   } catch (err: unknown) {
