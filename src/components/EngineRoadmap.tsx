@@ -37,9 +37,9 @@ export const EngineRoadmap: React.FC<EngineRoadmapProps> = ({ state, onNavigate 
   const poolStats = useMemo(() => getChallengePoolStats(), []);
 
   // Creator Publisher State
-  const [pubVersion, setPubVersion] = useState('5.0.3');
-  const [pubNotesBn, setPubNotesBn] = useState('নতুন আপডেট ও পারফরম্যান্স ফিক্স');
-  const [pubNotesEn, setPubNotesEn] = useState('Latest update with performance enhancements & bug fixes');
+  const [pubVersion, setPubVersion] = useState('5.0.4');
+  const [pubNotesBn, setPubNotesBn] = useState('১০০+ MCQ অটো-কনভার্ট পার্সিং ফিক্স ও ক্যাশ অটো-রিফ্রেশ');
+  const [pubNotesEn, setPubNotesEn] = useState('100+ MCQ bulk auto-convert parsing fix & instant cache auto-refresh');
   const [pubBusy, setPubBusy] = useState(false);
   const [pubSuccess, setPubSuccess] = useState<string | null>(null);
 

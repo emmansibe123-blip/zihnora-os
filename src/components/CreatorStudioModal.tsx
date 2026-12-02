@@ -238,6 +238,47 @@ export function extractMcqOptionsFromText(rawText: string): {
   };
 }
 
+export function splitRawQuestions(text: string): string[] {
+  const clean = String(text || '').replace(/\r\n/g, '\n').trim();
+  if (!clean) return [];
+
+  // 1. Numbered questions: 1. or ১. or Q1. or 1) or ১) or (1) or (১)
+  const qNumRegex = /(?:^|\n)\s*(?:Q?\d{1,4}|[০-৯]{1,4})[\.\)]\s+/gi;
+  const matches = [...clean.matchAll(qNumRegex)];
+  if (matches.length > 1) {
+    const blocks: string[] = [];
+    for (let i = 0; i < matches.length; i++) {
+      const matchStart = matches[i].index! + (clean[matches[i].index!] === '\n' ? 1 : 0);
+      const nextMatchStart = i + 1 < matches.length ? matches[i + 1].index! : clean.length;
+      const chunk = clean.slice(matchStart, nextMatchStart).trim();
+      if (chunk) blocks.push(chunk);
+    }
+    if (blocks.length > 1) return blocks;
+  }
+
+  // 2. Blank line blocks (double newlines) with nested question splitting
+  const blankLineBlocks = clean.split(/\n\s*\n+/).map((b) => b.trim()).filter(Boolean);
+  if (blankLineBlocks.length > 1) {
+    const allSubBlocks: string[] = [];
+    for (const blk of blankLineBlocks) {
+      const subMatches = [...blk.matchAll(qNumRegex)];
+      if (subMatches.length > 1) {
+        for (let i = 0; i < subMatches.length; i++) {
+          const mStart = subMatches[i].index! + (blk[subMatches[i].index!] === '\n' ? 1 : 0);
+          const mEnd = i + 1 < subMatches.length ? subMatches[i + 1].index! : blk.length;
+          const chunk = blk.slice(mStart, mEnd).trim();
+          if (chunk) allSubBlocks.push(chunk);
+        }
+      } else {
+        allSubBlocks.push(blk);
+      }
+    }
+    if (allSubBlocks.length > 1) return allSubBlocks;
+  }
+
+  return blankLineBlocks.length > 0 ? blankLineBlocks : [clean];
+}
+
 // Smart parser for Text, Markdown, CSV, and JSON with LaTeX preservation
 export function parseRawContentToItems(
   rawText: string,
@@ -318,18 +359,8 @@ export function parseRawContentToItems(
     if (csvItems.length > 0) return csvItems;
   }
 
-  // 3. Smart Block Parser (TXT / Markdown / PDF text)
-  let rawBlocks = clean.split(/\n\s*\n+/).map((b) => b.trim()).filter(Boolean);
-
-  if (rawBlocks.length <= 1 && clean.length > 60) {
-    const splitByNum = clean
-      .split(/(?:^|\n)(?=(?:Q?\d{1,3}|[১-৯০]{1,3})[\.\)]\s+|\(\d{1,3}\))/i)
-      .map((b) => b.trim())
-      .filter(Boolean);
-    if (splitByNum.length > 1) {
-      rawBlocks = splitByNum;
-    }
-  }
+  // 3. Smart Question & Block Parser (TXT / Markdown / PDF text)
+  const rawBlocks = splitRawQuestions(clean);
 
   if (targetType === 'note') {
     return rawBlocks.map((blk, idx) => {
@@ -354,12 +385,12 @@ export function parseRawContentToItems(
 
       const parsedMcq = extractMcqOptionsFromText(blk);
       let qText = parsedMcq.questionPrefix
-        .replace(/^(\d+[\.\)]|[১-৯]+[\.\)]|Q\d*[:\.])\s*/i, '')
+        .replace(/^(\d+[\.\)]|[০-৯0-9]+[\.\)]|Q\d*[:\.])\s*/i, '')
         .trim();
 
       if (!qText && blkLines[0]) {
         qText = blkLines[0]
-          .replace(/^(\d+[\.\)]|[১-৯]+[\.\)]|Q\d*[:\.])\s*/i, '')
+          .replace(/^(\d+[\.\)]|[০-৯0-9]+[\.\)]|Q\d*[:\.])\s*/i, '')
           .trim();
       }
 

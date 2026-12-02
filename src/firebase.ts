@@ -523,7 +523,7 @@ export function subscribeAppManifest(
       if (docSnap.exists()) {
         const d = docSnap.data();
         onManifest({
-          version: String(d.version || '5.0.3'),
+          version: String(d.version || '5.0.4'),
           notesBn: String(d.notesBn || ''),
           notesEn: String(d.notesEn || ''),
           updatedAt: tsToMillis(d.updatedAt),

@@ -1,7 +1,7 @@
 {
-  "version": "5.0.3",
+  "version": "5.0.4",
   "releaseDate": "2026-12-02",
   "channel": "production",
-  "notesBn": "v5.0.3 — ক্রিয়েটর পপআপ ও আপডেট নোটিফিকেশন ফিক্স এবং মাল্টি-কি AI সাপোর্ট চালু করা হয়েছে।",
-  "notesEn": "v5.0.3 — Popup & update stability fixes and multi-key AI failover enabled."
+  "notesBn": "v5.0.4 — ১০০+ MCQ অটো-কনভার্ট পার্সিং ফিক্স এবং ক্যাশ অটো-রিফ্রেশ।",
+  "notesEn": "v5.0.4 — 100+ MCQ Bulk Parsing Fix and Instant Auto-Refresh."
 }
