@@ -66,6 +66,10 @@ import {
   getResourceFileFromIDB,
   saveResourceFileToIDB,
 } from '../utils/idb';
+import {
+  extractMcqOptionsFromText,
+  stripLeadingOptionMarker,
+} from './CreatorStudioModal';
 
 interface StudyPlannerProps {
   state: FocusmateState;
@@ -233,6 +237,14 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
   const [activePackId, setActivePackId] = useState<string | null>(null);
   const [packMcqAnswers, setPackMcqAnswers] = useState<Record<string, number>>({});
   const [openPackAnswerIds, setOpenPackAnswerIds] = useState<Record<string, boolean>>({});
+
+  const visibleCreatorPacks = useMemo(
+    () =>
+      state.creatorPacks.filter(
+        (p) => state.settings.userRole === 'admin' || p.status !== 'draft'
+      ),
+    [state.creatorPacks, state.settings.userRole]
+  );
 
   const notify = (msg: string) => {
     setPlanNotice(msg);
@@ -760,7 +772,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                           onChange={(e) => setEditTitle(e.target.value)}
                           className="fm-input w-full px-3 py-2 text-xs"
                         />
-                        <div className="grid grid-cols-3 gap-2">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                           <select
                             value={editSubject}
                             onChange={(e) => setEditSubject(e.target.value)}
@@ -900,7 +912,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                   placeholder={isBn ? 'পরীক্ষার নাম (যেমন: মেডিকেল মডেল টেস্ট)' : 'Exam title (e.g., Medical Mock Test)'}
                   className="fm-input w-full px-3.5 py-2 text-xs"
                 />
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <select
                     value={examSubject}
                     onChange={(e) => setExamSubject(e.target.value)}
@@ -2002,7 +2014,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
             </div>
 
             {/* Creator Published Packs & Batch Interactive Viewer */}
-            {state.creatorPacks.length > 0 && (
+            {visibleCreatorPacks.length > 0 && (
               <div className="fm-card p-6 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="font-display text-base font-extrabold flex items-center gap-2">
@@ -2010,12 +2022,12 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                     <span>{isBn ? 'ক্রিয়েটর ও ব্যাচ কন্টেন্ট প্যাক' : 'Creator & Batch Study Packs'}</span>
                   </h2>
                   <span className="text-[11px] font-mono-num" style={{ color: 'var(--fm-muted)' }}>
-                    {state.creatorPacks.length} {isBn ? 'প্যাক' : 'packs'}
+                    {visibleCreatorPacks.length} {isBn ? 'প্যাক' : 'packs'}
                   </span>
                 </div>
 
                 <div className="space-y-3">
-                  {state.creatorPacks.map((pack: CreatorContentPack) => {
+                  {visibleCreatorPacks.map((pack: CreatorContentPack) => {
                     const matchedBatchMeta = getAllBatches().find(
                       (b) => b.code === pack.batchTag || b.tag === pack.batchTag
                     );
@@ -2030,6 +2042,61 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                         state.settings.unlockedBatches.includes(matchedBatchMeta.tag)
                       ));
                     const isOpen = activePackId === pack.id;
+
+                    const resolvedPackItems = pack.items.map((item) => {
+                      let mcqOpts: string[] = [];
+                      let correctIndex = typeof item.correctIndex === 'number' ? item.correctIndex : 0;
+                      let explanationText = item.explanation || '';
+                      let displayQuestion = item.question;
+
+                      const hasInlineOrStructuredOpts =
+                        item.type === 'mcq' ||
+                        pack.contentType === 'mcq' ||
+                        (Array.isArray(item.options) && item.options.length >= 2) ||
+                        /[\(\[]?[A-Da-dক-ঘ1-4][\)\]\.\:\-]\s+/.test(`${item.question}\n${item.answer}`);
+
+                      if (hasInlineOrStructuredOpts) {
+                        if (Array.isArray(item.options) && item.options.length >= 2) {
+                          mcqOpts = item.options.map(stripLeadingOptionMarker).filter(Boolean);
+                        } else {
+                          const parsed = extractMcqOptionsFromText(`${item.question || ''}\n${item.answer || ''}`);
+                          mcqOpts = parsed.options.map(stripLeadingOptionMarker).filter(Boolean);
+                          if (parsed.questionPrefix && parsed.options.length >= 2) {
+                            displayQuestion = parsed.questionPrefix;
+                          }
+                          if (typeof item.correctIndex !== 'number') {
+                            correctIndex = parsed.correctIndex;
+                          }
+                          if (!explanationText && parsed.explanation) {
+                            explanationText = parsed.explanation;
+                          }
+                        }
+
+                        if (mcqOpts.length >= 2) {
+                          while (mcqOpts.length < 4) {
+                            mcqOpts.push('—');
+                          }
+                          mcqOpts = mcqOpts.slice(0, 4);
+                        }
+                      }
+
+                      return {
+                        item,
+                        displayQuestion,
+                        mcqOpts,
+                        correctIndex,
+                        explanationText,
+                        hasOptions: mcqOpts.length >= 2,
+                      };
+                    });
+
+                    const totalMcqCount = resolvedPackItems.filter((r) => r.hasOptions).length;
+                    const answeredMcqCount = resolvedPackItems.filter(
+                      (r) => r.hasOptions && packMcqAnswers[r.item.id] !== undefined
+                    ).length;
+                    const correctMcqCount = resolvedPackItems.filter(
+                      (r) => r.hasOptions && packMcqAnswers[r.item.id] === r.correctIndex
+                    ).length;
 
                     return (
                       <div
@@ -2063,52 +2130,26 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
 
                         {isOpen && !batchLocked && (
                           <div className="space-y-3.5 pt-2 border-t" style={{ borderColor: 'var(--fm-line)' }}>
-                            {pack.items.map((item, qIdx) => {
+                            {totalMcqCount > 0 && (
+                              <div
+                                className="px-3 py-2 rounded-lg border flex flex-wrap items-center justify-between gap-2 text-xs font-bold"
+                                style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
+                              >
+                                <span style={{ color: 'var(--fm-cyan)' }}>
+                                  {isBn
+                                    ? `উত্তর দিয়েছেন: ${answeredMcqCount}/${totalMcqCount}`
+                                    : `Answered: ${answeredMcqCount}/${totalMcqCount}`}
+                                </span>
+                                <span style={{ color: 'var(--fm-green)' }}>
+                                  {isBn
+                                    ? `সঠিক: ${correctMcqCount} টি`
+                                    : `Score: ${correctMcqCount}/${totalMcqCount}`}
+                                </span>
+                              </div>
+                            )}
+                            {resolvedPackItems.map(({ item, displayQuestion, mcqOpts, correctIndex, explanationText, hasOptions }, qIdx) => {
                               const ansPicked = packMcqAnswers[item.id];
                               const showSol = Boolean(openPackAnswerIds[item.id]);
-                              
-                              // Check if it's MCQ or can be resolved as MCQ
-                              const isMcqType = item.type === 'mcq' || (item.options && item.options.length > 0) || /[\(\[]?[A-Da-dক-ঘ1-4][\)\]\.\:\-]/.test(`${item.question}\n${item.answer}`);
-                              
-                              let mcqOpts: string[] = [];
-                              let correctIndex = typeof item.correctIndex === 'number' ? item.correctIndex : 0;
-                              let explanationText = item.explanation || '';
-
-                              if (isMcqType) {
-                                if (item.options && item.options.length >= 2) {
-                                  mcqOpts = [...item.options];
-                                } else {
-                                  // Auto-extract options from text/answer
-                                  const combined = `${item.question || ''}\n${item.answer || ''}`.replace(/\r\n/g, '\n');
-                                  const optRegex = /(?:^|\s|\n)(?:\(|\[)?([A-Da-dক-ঘ1-4])(?:\)|\]|\.|\:|\-)\s*([^\n\(\[A-Da-dক-ঘ]+)/g;
-                                  const matches = Array.from(combined.matchAll(optRegex));
-                                  if (matches.length >= 2) {
-                                    mcqOpts = matches.slice(0, 4).map((m) => m[2].trim());
-                                  } else {
-                                    const lines = combined.split('\n').map((l) => l.trim()).filter(Boolean);
-                                    const extracted: string[] = [];
-                                    lines.forEach((line) => {
-                                      const m = line.match(/^[\(\[]?([A-Da-dক-ঘ1-4])[\)\]\.\:\-]\s*(.+)$/);
-                                      if (m) extracted.push(m[2].trim());
-                                    });
-                                    if (extracted.length >= 2) {
-                                      mcqOpts = extracted.slice(0, 4);
-                                    }
-                                  }
-
-                                  const ansLower = (item.answer || '').toLowerCase();
-                                  if (ansLower.includes('b') || ansLower.includes('খ') || ansLower.includes('2')) correctIndex = 1;
-                                  else if (ansLower.includes('c') || ansLower.includes('গ') || ansLower.includes('3')) correctIndex = 2;
-                                  else if (ansLower.includes('d') || ansLower.includes('ঘ') || ansLower.includes('4')) correctIndex = 3;
-                                  else if (ansLower.includes('a') || ansLower.includes('ক') || ansLower.includes('1')) correctIndex = 0;
-                                }
-
-                                while (mcqOpts.length > 0 && mcqOpts.length < 4) {
-                                  mcqOpts.push('—');
-                                }
-                              }
-
-                              const hasOptions = isMcqType && mcqOpts.length >= 2;
 
                               return (
                                 <div key={item.id} className="p-3.5 rounded-xl border space-y-3" style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}>
@@ -2116,7 +2157,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                     <span className="shrink-0 px-2 py-0.5 rounded font-mono text-[11px]" style={{ background: 'var(--fm-input)', color: 'var(--fm-cyan)' }}>
                                       {qIdx + 1}
                                     </span>
-                                    <span>{item.question}</span>
+                                    <span>{displayQuestion}</span>
                                   </div>
 
                                   {hasOptions ? (

@@ -68,7 +68,11 @@ export function loadCustomBatches(): BatchCatalogItem[] {
     const raw = localStorage.getItem(CUSTOM_BATCHES_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) return parsed;
+      if (Array.isArray(parsed)) {
+        return parsed.filter(
+          (b: BatchCatalogItem) => b?.code?.toUpperCase() !== 'ZHN-ACS26'
+        );
+      }
     }
   } catch {}
   return [];
@@ -409,7 +413,9 @@ export function mergeWithDefaults(parsed: Partial<FocusmateState>): FocusmateSta
     ...DEFAULT_SETTINGS,
     ...(parsed.settings ?? {}),
     unlockedBatches: Array.isArray(parsed.settings?.unlockedBatches)
-      ? parsed.settings.unlockedBatches
+      ? parsed.settings.unlockedBatches.filter(
+          (code) => String(code).trim().toUpperCase() !== 'ZHN-ACS26'
+        )
       : [],
     userRole: parsed.settings?.userRole === 'admin' ? 'admin' : 'user',
     academicLevel: parsed.settings?.academicLevel ?? (parsed.settings?.academicMode === 'medical' ? 'admission' : 'hsc'),

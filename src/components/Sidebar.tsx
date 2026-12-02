@@ -27,7 +27,6 @@ import {
 import type { Language, NavSection } from '../types';
 import { ZihnoraLogo } from './ZihnoraLogo';
 import { PWAInstallButton } from './PWAInstallButton';
-import { auth, CREATOR_OWNER_EMAIL } from '../firebase';
 
 interface SidebarProps {
   activeNav: NavSection;
@@ -84,11 +83,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onCloseDesktop,
 }) => {
   const isBn = language === 'bn';
-  const currentEmail = auth.currentUser?.email?.toLowerCase().trim() || '';
-  const strictlyCreator =
-    isAdmin &&
-    (currentEmail === CREATOR_OWNER_EMAIL ||
-      ownerName.toLowerCase().includes('mansibe'));
+  const strictlyCreator = isAdmin;
 
   const brandTitle = appName?.trim() || 'ZIHNORA';
   const sidebarOwnerLabel =

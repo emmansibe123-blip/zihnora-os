@@ -48,6 +48,109 @@ interface CreatorStudioModalProps {
 
 const API_BASE = (import.meta.env?.VITE_API_BASE_URL || '').replace(/\/+$/, '');
 
+export function stripLeadingOptionMarker(opt: string): string {
+  return String(opt || '')
+    .replace(/^[\(\[]?[A-Da-dক-ঘ1-4][\)\]\.\:\-]\s*/, '')
+    .trim();
+}
+
+function resolveOptionSlot(marker: string): number {
+  const m = marker.trim().toLowerCase();
+  if (m === 'b' || m === 'খ' || m === '2' || m === '২') return 1;
+  if (m === 'c' || m === 'গ' || m === '3' || m === '৩') return 2;
+  if (m === 'd' || m === 'ঘ' || m === '4' || m === '৪') return 3;
+  return 0;
+}
+
+export function extractMcqOptionsFromText(rawText: string): {
+  questionPrefix: string;
+  options: string[];
+  correctIndex: number;
+  explanation: string;
+} {
+  const normalized = String(rawText || '').replace(/\r\n/g, '\n');
+  const lines = normalized.split('\n').map((l) => l.trim()).filter(Boolean);
+
+  let correctIndex = 0;
+  let explanation = '';
+  const bodyLines: string[] = [];
+
+  for (const line of lines) {
+    if (/^(ans|answer|উত্তর|সঠিক(?:\s*উত্তর)?)\s*[:\-]/i.test(line)) {
+      const val = line.split(/[:\-]/).slice(1).join(':').trim().toUpperCase();
+      if (/^[\(\[]?(B|খ|2|২)/.test(val)) correctIndex = 1;
+      else if (/^[\(\[]?(C|গ|3|৩)/.test(val)) correctIndex = 2;
+      else if (/^[\(\[]?(D|ঘ|4|৪)/.test(val)) correctIndex = 3;
+      else if (/^[\(\[]?(A|ক|1|১)/.test(val)) correctIndex = 0;
+    } else if (/^(exp|explanation|ব্যাখ্যা)\s*[:\-]/i.test(line)) {
+      explanation = line.split(/[:\-]/).slice(1).join(':').trim();
+    } else {
+      bodyLines.push(line);
+    }
+  }
+
+  const bodyJoined = bodyLines.join('\n');
+
+  // Scan option markers cleanly without truncating on internal letters inside option text
+  const markerRegex = /(?:^|[\s\n])[\(\[]?([A-Da-dক-ঘ1-4])(?:\)|\]|\.(?!\d)|\:(?!\d)|\-)\s+/g;
+  const markers: Array<{ index: number; endIndex: number; slot: number }> = [];
+  let match: RegExpExecArray | null;
+  while ((match = markerRegex.exec(bodyJoined)) !== null) {
+    const slot = resolveOptionSlot(match[1]);
+    // Keep sequential A->B->C->D markers (allow duplicate start only if resetting before 2 matches)
+    if (markers.length === 0 && slot !== 0) {
+      // Allow starting only at A/ক/1 to avoid matching random "2. " question numbers inside text
+      continue;
+    }
+    const lastSlot = markers.length > 0 ? markers[markers.length - 1].slot : -1;
+    if (slot === lastSlot + 1 || (markers.length === 0 && slot === 0)) {
+      markers.push({
+        index: match.index,
+        endIndex: match.index + match[0].length,
+        slot,
+      });
+      if (markers.length === 4) break;
+    }
+  }
+
+  if (markers.length >= 2) {
+    const questionPrefix = bodyJoined.slice(0, markers[0].index).trim();
+    const extracted = markers.map((mk, idx) => {
+      const nextStart = idx + 1 < markers.length ? markers[idx + 1].index : bodyJoined.length;
+      return bodyJoined
+        .slice(mk.endIndex, nextStart)
+        .replace(/\n+/g, ' ')
+        .trim();
+    });
+    return {
+      questionPrefix,
+      options: extracted.filter(Boolean),
+      correctIndex,
+      explanation,
+    };
+  }
+
+  // Fallback: line-by-line option prefix matching
+  const lineOptRegex = /^[\(\[]?([A-Da-dক-ঘ1-4])[\)\]\.\:\-]\s*(.+)$/;
+  const lineOpts: string[] = [];
+  const qLines: string[] = [];
+  for (const line of bodyLines) {
+    const m = line.match(lineOptRegex);
+    if (m && lineOpts.length < 4) {
+      lineOpts.push(m[2].trim());
+    } else if (lineOpts.length === 0) {
+      qLines.push(line);
+    }
+  }
+
+  return {
+    questionPrefix: qLines.join(' ').trim(),
+    options: lineOpts,
+    correctIndex,
+    explanation,
+  };
+}
+
 // Smart parser for Text, Markdown, CSV, and JSON with LaTeX preservation
 export function parseRawContentToItems(
   rawText: string,
@@ -70,14 +173,17 @@ export function parseRawContentToItems(
       if (arr && arr.length > 0) {
         return arr.map((row: Record<string, unknown>, idx: number) => {
           let opts: string[] | undefined = Array.isArray(row.options)
-            ? row.options.map(String)
+            ? row.options.map((o) => stripLeadingOptionMarker(String(o)))
             : undefined;
-          let correctIndex = typeof row.correctIndex === 'number' ? row.correctIndex : 0;
+          const correctIndex = typeof row.correctIndex === 'number' ? row.correctIndex : 0;
           const ans = String(row.answer || row.solution || row.content || '');
 
           if (targetType === 'mcq' && (!opts || opts.length < 2)) {
-            // Try extracting options if buried in answer or question
-            opts = ['Option A', 'Option B', 'Option C', 'Option D'];
+            const extracted = extractMcqOptionsFromText(`${String(row.question || '')}\n${ans}`);
+            opts =
+              extracted.options.length >= 2
+                ? extracted.options
+                : ['Option A', 'Option B', 'Option C', 'Option D'];
           }
 
           return {
@@ -110,7 +216,7 @@ export function parseRawContentToItems(
         if (rawAns === 'B' || rawAns === '1' || rawAns === 'খ') correctIndex = 1;
         else if (rawAns === 'C' || rawAns === '2' || rawAns === 'গ') correctIndex = 2;
         else if (rawAns === 'D' || rawAns === '3' || rawAns === 'ঘ') correctIndex = 3;
-        const options = cols.slice(1, 5);
+        const options = cols.slice(1, 5).map(stripLeadingOptionMarker);
         csvItems.push({
           id: `citem-${Date.now()}-${i}`,
           type: 'mcq',
@@ -125,13 +231,14 @@ export function parseRawContentToItems(
     if (csvItems.length > 0) return csvItems;
   }
 
-  // 3. Smart Block Parser (TXT / Markdown)
-  // Split by double line breaks or question number patterns (e.g., "1.", "Q1:", "১.")
+  // 3. Smart Block Parser (TXT / Markdown / PDF text)
   let rawBlocks = clean.split(/\n\s*\n+/).map((b) => b.trim()).filter(Boolean);
 
-  // If there are no double linebreaks, try splitting by question numbering: "\n(?=\d+[\.\)]|\(\d+\)|Q\d+[:\.])"
   if (rawBlocks.length <= 1 && clean.length > 60) {
-    const splitByNum = clean.split(/\n(?=(?:Q?\d+|[১-৯]+)[\.\)]|\(\d+\))/i).map((b) => b.trim()).filter(Boolean);
+    const splitByNum = clean
+      .split(/\n(?=(?:Q?\d+|[১-৯]+)[\.\)]|\(\d+\))/i)
+      .map((b) => b.trim())
+      .filter(Boolean);
     if (splitByNum.length > 1) {
       rawBlocks = splitByNum;
     }
@@ -158,79 +265,42 @@ export function parseRawContentToItems(
       const blkLines = blk.split('\n').map((l) => l.trim()).filter(Boolean);
       if (blkLines.length === 0) return;
 
-      // Extract Question Text from top lines
-      let qText = '';
-      const contentLines: string[] = [];
-      const optionPrefixRegex = /^[\(\[]?([A-Da-dক-ঘ1-4])[\)\]\.\:\-]\s*(.+)$/;
-
-      for (let i = 0; i < blkLines.length; i++) {
-        const line = blkLines[i];
-        if (!qText && !optionPrefixRegex.test(line) && !/^(ans|answer|উত্তর|সঠিক|exp|explanation|ব্যাখ্যা)[:\-]/i.test(line)) {
-          qText = line.replace(/^(\d+[\.\)]|[১-৯]+[\.\)]|Q\d*[:\.])\s*/i, '').trim();
-        } else {
-          contentLines.push(line);
-        }
-      }
+      const parsedMcq = extractMcqOptionsFromText(blk);
+      let qText = parsedMcq.questionPrefix
+        .replace(/^(\d+[\.\)]|[১-৯]+[\.\)]|Q\d*[:\.])\s*/i, '')
+        .trim();
 
       if (!qText && blkLines[0]) {
-        qText = blkLines[0].replace(/^(\d+[\.\)]|[১-৯]+[\.\)]|Q\d*[:\.])\s*/i, '').trim();
+        qText = blkLines[0]
+          .replace(/^(\d+[\.\)]|[১-৯]+[\.\)]|Q\d*[:\.])\s*/i, '')
+          .trim();
       }
 
-      const options: string[] = [];
-      let correctIndex = 0;
-      let explanation = '';
+      const options = parsedMcq.options.map(stripLeadingOptionMarker);
 
-      // Check for single-line multi-options: e.g. "A) opt1 B) opt2 C) opt3 D) opt4" or "(ক) opt1 (খ) opt2 ..."
-      const joinedContent = contentLines.join('\n');
-      const inlineOptRegex = /(?:\(|\[)?([A-Da-dক-ঘ1-4])(?:\)|\]|\.|\:|\-)\s*([^\n\(\[A-Da-dক-ঘ1-4]+)/g;
-      const inlineMatches = Array.from(joinedContent.matchAll(inlineOptRegex));
-
-      if (inlineMatches.length >= 4) {
-        for (let m = 0; m < 4; m++) {
-          options.push(inlineMatches[m][2].trim());
-        }
-      } else {
-        // Line-by-line option scanning
-        for (const line of contentLines) {
-          const m = line.match(optionPrefixRegex);
-          if (m && options.length < 4) {
-            options.push(m[2].trim());
-          } else if (/^(ans|answer|উত্তর|সঠিক)\s*[:\-]/i.test(line)) {
-            const val = line.split(/[:\-]/).slice(1).join(':').trim().toUpperCase();
-            if (val.startsWith('B') || val.startsWith('খ') || val === '2' || val === '২') correctIndex = 1;
-            else if (val.startsWith('C') || val.startsWith('গ') || val === '3' || val === '৩') correctIndex = 2;
-            else if (val.startsWith('D') || val.startsWith('ঘ') || val === '4' || val === '৪') correctIndex = 3;
-            else correctIndex = 0;
-          } else if (/^(exp|explanation|ব্যাখ্যা)\s*[:\-]/i.test(line)) {
-            explanation = line.split(/[:\-]/).slice(1).join(':').trim();
-          }
-        }
-      }
-
-      // If still fewer than 4 options, look at raw lines inside the block as fallback
-      if (options.length < 2 && contentLines.length >= 4) {
-        for (let i = 0; i < Math.min(4, contentLines.length); i++) {
-          const cleanedOpt = contentLines[i].replace(/^[\(\[]?[A-Da-dক-ঘ1-4][\)\]\.\:\-]\s*/, '').trim();
+      // Fallback if options weren't labeled with prefixes
+      if (options.length < 2 && blkLines.length >= 5) {
+        for (let i = 1; i <= 4; i++) {
+          const cleanedOpt = stripLeadingOptionMarker(blkLines[i]);
           if (cleanedOpt && !/^(ans|exp|উত্তর|ব্যাখ্যা)/i.test(cleanedOpt)) {
             options.push(cleanedOpt);
           }
         }
       }
 
-      // Pad options to 4 if at least 2 were found
       if (options.length >= 2) {
         while (options.length < 4) {
           options.push(options.length === 2 ? 'অপশন ৩' : 'অপশন ৪');
         }
-
+        const finalOpts = options.slice(0, 4);
         items.push({
           id: `citem-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
           type: 'mcq',
           question: qText || `Question ${idx + 1}`,
-          options,
-          correctIndex,
-          answer: options[correctIndex] || options[0],
-          explanation: explanation || undefined,
+          options: finalOpts,
+          correctIndex: parsedMcq.correctIndex,
+          answer: finalOpts[parsedMcq.correctIndex] || finalOpts[0],
+          explanation: parsedMcq.explanation || undefined,
         });
       }
     });
@@ -344,7 +414,36 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
     }
 
     try {
-      const txt = await file.text();
+      let txt = '';
+      if (file.name.toLowerCase().endsWith('.pdf')) {
+        const buf = await file.arrayBuffer();
+        const rawLatin = new TextDecoder('latin1').decode(buf);
+        const textChunks: string[] = [];
+        const tjRegex = /\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*Tj/g;
+        let m: RegExpExecArray | null;
+        while ((m = tjRegex.exec(rawLatin)) !== null) {
+          const decoded = m[1]
+            .replace(/\\n/g, '\n')
+            .replace(/\\r/g, ' ')
+            .replace(/\\t/g, ' ')
+            .replace(/\\\(/g, '(')
+            .replace(/\\\)/g, ')')
+            .replace(/\\\\/g, '\\');
+          if (decoded.trim()) textChunks.push(decoded);
+        }
+        txt = textChunks.join(' ').replace(/\s{2,}/g, ' ').trim();
+        if (txt.length < 25) {
+          setStatusMsg({
+            text: isBn
+              ? 'এই PDF-টি স্ক্যান করা ছবি বা কমপ্রেসড স্ট্রিম। অনুগ্রহ করে প্রশ্নগুলো কপি করে নিচে পেস্ট করুন অথবা .txt/.md/.csv/.json ফাইল আপলোড করুন।'
+              : 'This PDF uses compressed/scanned streams. Copy-paste the text below or upload .txt/.md/.csv/.json.',
+            type: 'error',
+          });
+          return;
+        }
+      } else {
+        txt = await file.text();
+      }
       setRawText(txt);
       const parsed = parseRawContentToItems(txt, contentType);
       setPreviewItems(parsed);
@@ -799,7 +898,7 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <div>
                 <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--fm-muted)' }}>
                   {isBn ? 'একাডেমিক স্তর' : 'Academic Level'}
@@ -857,10 +956,10 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <label className="fm-btn-secondary px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer">
                     <Upload className="w-3.5 h-3.5" style={{ color: 'var(--fm-cyan)' }} />
-                    <span>{isBn ? 'ফাইল আপলোড (.txt/.md/.csv/.json)' : 'Upload File (.txt/.md/.csv/.json)'}</span>
+                    <span>{isBn ? 'ফাইল আপলোড (.txt/.md/.csv/.json/.pdf)' : 'Upload (.txt/.md/.csv/.json/.pdf)'}</span>
                     <input
                       type="file"
-                      accept=".txt,.md,.csv,.json"
+                      accept=".txt,.md,.csv,.json,.pdf"
                       onChange={handleFileUpload}
                       className="hidden"
                     />

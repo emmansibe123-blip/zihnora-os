@@ -566,7 +566,7 @@ export const FocusRoom: React.FC<FocusRoomProps> = ({
               <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--fm-muted)' }}>
                 {isBn ? 'ফোকাস অ্যাম্বিয়েন্ট সাউন্ড' : 'Ambient Soundscape'}
               </label>
-              <div className="grid grid-cols-4 gap-1.5">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                 {(['off', 'rain', 'brown', 'drone'] as const).map((sound) => (
                   <button
                     key={sound}
@@ -735,7 +735,7 @@ export const FocusRoom: React.FC<FocusRoomProps> = ({
               placeholder={isBn ? 'শিডিউলের নাম (যেমন: ফজরের পর বায়োলজি)' : 'Block title (e.g., Fajr Biology Lock)'}
               className="fm-input w-full px-3 py-2 text-xs"
             />
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <div>
                 <label className="block text-[10px] mb-1" style={{ color: 'var(--fm-muted)' }}>
                   {isBn ? 'শুরু' : 'Start'}

@@ -1,6 +1,7 @@
 import { initializeApp } from 'firebase/app';
 import {
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
   signInWithPopup,
   signInWithRedirect,
@@ -109,13 +110,78 @@ export function isVerifiedCreatorUser(user: User | null | undefined): boolean {
   return Boolean(
     user &&
       user.email &&
+      user.emailVerified &&
       user.email.toLowerCase().trim() === CREATOR_OWNER_EMAIL
   );
 }
 
-export async function signInWithGooglePopup(): Promise<User> {
-  const cred = await signInWithPopup(auth, googleProvider);
-  return cred.user;
+export async function signInWithGooglePopup(): Promise<User | null> {
+  try {
+    const cred = await signInWithPopup(auth, googleProvider);
+    return cred.user;
+  } catch (error: unknown) {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code || '')
+        : '';
+    if (
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment' ||
+      code === 'auth/cancelled-popup-request'
+    ) {
+      await signInWithRedirect(auth, googleProvider);
+      return null;
+    }
+    throw error;
+  }
+}
+
+export async function consumeGoogleRedirectResult(): Promise<User | null> {
+  if (typeof window === 'undefined' || window.location.protocol === 'file:') {
+    return null;
+  }
+  try {
+    const res = await getRedirectResult(auth);
+    return res?.user ?? null;
+  } catch (error) {
+    console.warn('Google redirect result check failed:', error);
+    return null;
+  }
+}
+
+export function getGoogleAuthErrorMessage(err: unknown, isBn: boolean): string {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code || '')
+      : '';
+  const hostname =
+    typeof window !== 'undefined' && window.location?.hostname
+      ? window.location.hostname
+      : 'this domain';
+
+  if (code === 'auth/unauthorized-domain') {
+    return isBn
+      ? `এই ডোমেইনটি (${hostname}) Firebase Console > Authentication > Settings > Authorized Domains-এ যুক্ত করা নেই। ডোমেইনটি যোগ করলে Google লগইন সাথে সাথে কাজ করবে।`
+      : `Domain "${hostname}" is not added to Firebase Console > Authentication > Settings > Authorized Domains. Add it to enable Google Sign-In here.`;
+  }
+  if (code === 'auth/popup-closed-by-user') {
+    return isBn
+      ? 'Google সাইন-ইন পপআপটি সম্পূর্ণ হওয়ার আগেই বন্ধ হয়ে গেছে। আবার চেষ্টা করুন।'
+      : 'Google sign-in popup was closed before completing. Please try again.';
+  }
+  if (code === 'auth/popup-blocked') {
+    return isBn
+      ? 'ব্রাউজার পপআপ ব্লক করেছে। পপআপ অনুমতি দিন অথবা রিডাইরেক্টের মাধ্যমে আবার চেষ্টা করুন।'
+      : 'Popup was blocked by your browser. Please allow popups or try again.';
+  }
+  if (code === 'auth/network-request-failed') {
+    return isBn
+      ? 'ইন্টারনেট সংযোগ বিচ্ছিন্ন বা দুর্বল। নেটওয়ার্ক চেক করে আবার চেষ্টা করুন।'
+      : 'Network error during Google Sign-In. Please check your internet connection.';
+  }
+  return isBn
+    ? 'Google লগইন সম্পন্ন করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।'
+    : 'Could not complete Google Sign-In. Please try again.';
 }
 
 export async function signOutFirebase(): Promise<void> {
@@ -276,19 +342,21 @@ export async function publishCreatorPackToFirestore(
       await updateDoc(packRef, commonFields);
     }
 
-    // Auto-broadcast new content notification alert to all students
-    void publishContentAlertToFirestore(
-      {
-        packId: safePackId,
-        title: pack.title.trim() || 'New Study Pack',
-        subject: pack.subject.trim() || 'General',
-        batchTag: normalizedBatch,
-        contentType: pack.contentType,
-        itemCount: sanitizedItems.length,
-        timestamp: Date.now(),
-      },
-      user
-    );
+    // Auto-broadcast new content notification alert to all students (published packs only)
+    if ((pack.status || 'published') !== 'draft') {
+      void publishContentAlertToFirestore(
+        {
+          packId: safePackId,
+          title: pack.title.trim() || 'New Study Pack',
+          subject: pack.subject.trim() || 'General',
+          batchTag: normalizedBatch,
+          contentType: pack.contentType,
+          itemCount: sanitizedItems.length,
+          timestamp: Date.now(),
+        },
+        user
+      );
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }

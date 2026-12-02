@@ -1058,7 +1058,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
                         </div>
                       )}
                       <div
-                        className="max-w-[85%] rounded-2xl px-4 py-3 text-xs sm:text-sm leading-relaxed border"
+                        className="max-w-[92%] sm:max-w-[85%] rounded-2xl px-3.5 sm:px-4 py-3 text-xs sm:text-sm leading-relaxed border"
                         style={{
                           background:
                             msg.role === 'user' ? 'var(--fm-accent-soft)' : 'var(--fm-surface)',
@@ -1211,6 +1211,38 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
                 </button>
               </div>
             )}
+
+            <div className="flex flex-wrap gap-1.5">
+              {(isBn
+                ? [
+                    { label: 'সহজ ভাষায় বুঝিয়ে দাও', prompt: `আগের টপিক বা ${subject}-এর মূল ধারণা একদম সহজ বাংলা ভাষায় বাস্তব উদাহরণসহ বুঝিয়ে দাও।` },
+                    { label: 'এই টপিক থেকে ১০টি MCQ দাও', prompt: `এই টপিক থেকে ১০টি বোর্ড ও অ্যাডমিশন স্ট্যান্ডার্ড MCQ প্রশ্ন (৪টি অপশন, সঠিক উত্তর ও সংক্ষিপ্ত ব্যাখ্যাসহ) দাও।` },
+                    { label: 'সৃজনশীল (CQ) জ্ঞান ও অনুধাবন প্রশ্ন দাও', prompt: `এই টপিক থেকে গুরুত্বপূর্ণ সৃজনশীল (CQ) ক-জ্ঞানমূলক ও খ-অনুধাবনমূলক প্রশ্ন উত্তরসহ দাও।` },
+                    { label: 'মনে রাখার শর্টকাট টেকনিক বলো', prompt: `এই টপিক ও সূত্রগুলো দ্রুত মনে রাখার স্মার্ট শর্টকাট টেকনিক ও মেমরি হ্যাক বলো।` },
+                  ]
+                : [
+                    { label: 'Explain in simple language', prompt: `Explain the current ${subject} topic in simple, intuitive language with everyday examples.` },
+                    { label: 'Give 10 MCQs from this topic', prompt: `Generate 10 Board & Admission level MCQs on this topic with 4 options, answers, and brief explanations.` },
+                    { label: 'Give CQ knowledge & comprehension Qs', prompt: `Give high-yield Creative Question (CQ) Knowledge & Comprehension questions with model answers.` },
+                    { label: 'Share memory shortcut techniques', prompt: `Share smart memory shortcuts, mnemonics, and exam tricks to remember this topic.` },
+                  ]
+              ).map((chip) => (
+                <button
+                  key={chip.label}
+                  type="button"
+                  disabled={loading}
+                  onClick={() => handleSendChat(chip.prompt)}
+                  className="px-2.5 py-1.5 rounded-xl border text-[11px] font-bold cursor-pointer transition-opacity hover:opacity-90 disabled:opacity-50"
+                  style={{
+                    background: 'var(--fm-input)',
+                    borderColor: 'var(--fm-line)',
+                    color: 'var(--fm-cyan)',
+                  }}
+                >
+                  ✦ {chip.label}
+                </button>
+              ))}
+            </div>
 
             <form
               onSubmit={(e) => {

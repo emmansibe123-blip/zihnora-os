@@ -1,11 +1,39 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowRight, BookOpen, Sparkles, X } from 'lucide-react';
 import type { Language } from '../types';
-import { type CreatorContentAlert, subscribeContentAlert } from '../firebase';
+import {
+  auth,
+  type CreatorContentAlert,
+  subscribeContentAlert,
+  subscribeCreatorPacks,
+} from '../firebase';
 
 interface CreatorContentPopupProps {
   language: Language;
   onOpenPack: (packId: string) => void;
+}
+
+const SEEN_PACKS_KEY = 'zihnora_seen_creator_packs';
+
+function readSeenMap(): Record<string, number> | null {
+  try {
+    const raw = localStorage.getItem(SEEN_PACKS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, number>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeSeenPack(packId: string, stamp: number) {
+  try {
+    const cur = readSeenMap() ?? {};
+    cur[packId] = Math.max(cur[packId] || 0, stamp);
+    localStorage.setItem(SEEN_PACKS_KEY, JSON.stringify(cur));
+  } catch {
+    // ignore storage quota errors
+  }
 }
 
 export const CreatorContentPopup: React.FC<CreatorContentPopupProps> = ({
@@ -17,31 +45,94 @@ export const CreatorContentPopup: React.FC<CreatorContentPopupProps> = ({
   const [dismissed, setDismissed] = useState(false);
 
   useEffect(() => {
-    const unsub = subscribeContentAlert((alert) => {
+    const unsubAlert = subscribeContentAlert((alert) => {
       if (!alert?.packId) return;
       const dismissedKey = `zihnora_dismissed_alert_${alert.packId}`;
-      if (localStorage.getItem(dismissedKey) === String(alert.timestamp)) {
+      const seenMap = readSeenMap();
+      const seenTs = seenMap?.[alert.packId] || 0;
+      if (
+        localStorage.getItem(dismissedKey) === String(alert.timestamp) ||
+        seenTs >= alert.timestamp
+      ) {
         return;
       }
       setActiveAlert(alert);
       setDismissed(false);
     });
 
-    return () => unsub();
+    const unsubPacks = subscribeCreatorPacks(
+      auth.currentUser,
+      (packs) => {
+        const published = packs
+          .filter((p) => p.status !== 'draft' && p.items.length > 0)
+          .sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
+        if (published.length === 0) return;
+
+        const existingMap = readSeenMap();
+        if (existingMap === null) {
+          // First session visit: mark older packs seen so only the newest published pack prompts once
+          const initialMap: Record<string, number> = {};
+          published.slice(1).forEach((p) => {
+            initialMap[p.id] = p.updatedAt || p.createdAt || Date.now();
+          });
+          try {
+            localStorage.setItem(SEEN_PACKS_KEY, JSON.stringify(initialMap));
+          } catch {}
+        }
+
+        const latestMap = readSeenMap() ?? {};
+        const unseen = published.find((p) => {
+          const stamp = p.updatedAt || p.createdAt || 0;
+          const dismissedKey = `zihnora_dismissed_alert_${p.id}`;
+          return (
+            stamp > (latestMap[p.id] || 0) &&
+            localStorage.getItem(dismissedKey) !== String(stamp)
+          );
+        });
+
+        if (unseen) {
+          const stamp = unseen.updatedAt || unseen.createdAt || Date.now();
+          setActiveAlert({
+            packId: unseen.id,
+            title: unseen.title,
+            subject: unseen.subject,
+            batchTag: unseen.batchTag,
+            contentType: unseen.contentType,
+            itemCount: unseen.items.length,
+            timestamp: stamp,
+          });
+          setDismissed(false);
+        }
+      },
+      () => {}
+    );
+
+    return () => {
+      unsubAlert();
+      unsubPacks();
+    };
   }, []);
 
   if (!activeAlert || dismissed) return null;
 
-  const handleDismiss = () => {
+  const markAlertSeen = () => {
     if (activeAlert?.packId) {
-      localStorage.setItem(`zihnora_dismissed_alert_${activeAlert.packId}`, String(activeAlert.timestamp));
+      localStorage.setItem(
+        `zihnora_dismissed_alert_${activeAlert.packId}`,
+        String(activeAlert.timestamp)
+      );
+      writeSeenPack(activeAlert.packId, activeAlert.timestamp);
     }
+  };
+
+  const handleDismiss = () => {
+    markAlertSeen();
     setDismissed(true);
   };
 
   const handlePracticeNow = () => {
+    markAlertSeen();
     if (activeAlert?.packId) {
-      localStorage.setItem(`zihnora_dismissed_alert_${activeAlert.packId}`, String(activeAlert.timestamp));
       onOpenPack(activeAlert.packId);
     }
     setDismissed(true);

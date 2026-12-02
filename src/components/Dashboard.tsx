@@ -75,6 +75,7 @@ import { StudyHeatmap } from './StudyHeatmap';
 
 interface DashboardProps {
   state: FocusmateState;
+  isAdmin?: boolean;
   onNavigate: (nav: NavSection) => void;
   onOpenSurah?: (surahNum: number) => void;
   onQuickStartFocus: (minutes?: number) => void;
@@ -154,6 +155,7 @@ const NextSalahCard: React.FC<{
 
 export const Dashboard: React.FC<DashboardProps> = ({
   state,
+  isAdmin: isAdminProp = false,
   onNavigate,
   onOpenSurah,
   onQuickStartFocus,
@@ -165,7 +167,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onOpenCreatorStudio,
 }) => {
   const isBn = state.settings.language === 'bn';
-  const isAdmin = state.settings.userRole === 'admin';
+  const isAdmin = Boolean(isAdminProp);
   const todayKey = getDateKey();
   const todayStats = state.days[todayKey] ?? createEmptyDay();
   const todaySalah = state.salahLogs[todayKey] ?? createEmptySalahLog();
@@ -653,7 +655,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           {/* Live Weather Card + Quick Actions */}
           <div className="flex flex-col sm:flex-row xl:flex-col items-stretch sm:items-center xl:items-end gap-3 shrink-0">
             <div
-              className="px-4 py-3 rounded-2xl border flex items-center justify-between gap-4 min-w-[240px]"
+              className="px-4 py-3 rounded-2xl border flex items-center justify-between gap-3 min-w-0 w-full sm:min-w-[240px] sm:w-auto"
               style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}
             >
               <div className="flex items-center gap-3 min-w-0">

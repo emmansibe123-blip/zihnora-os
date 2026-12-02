@@ -164,29 +164,25 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
     };
 
     const onVisibility = () => {
-      if (isOnlineClass || session.phase !== 'focus' || isPaused) return;
+      if (!session.strictScheduleMode || isOnlineClass || session.phase !== 'focus' || isPaused) return;
       if (document.hidden) {
         onTabLeave();
-        if (session.strictScheduleMode) {
-          playChime('violationAlarm', settings, true);
-          setViolationWarning(true);
-        }
+        playChime('violationAlarm', settings, true);
+        setViolationWarning(true);
       } else {
         onTabReturn();
       }
     };
 
     const onBlur = () => {
-      if (isOnlineClass || session.phase !== 'focus' || isPaused) return;
+      if (!session.strictScheduleMode || isOnlineClass || session.phase !== 'focus' || isPaused) return;
       onTabLeave();
-      if (session.strictScheduleMode) {
-        playChime('violationAlarm', settings, true);
-        setViolationWarning(true);
-      }
+      playChime('violationAlarm', settings, true);
+      setViolationWarning(true);
     };
 
     const onFocus = () => {
-      if (!isOnlineClass) onTabReturn();
+      if (session.strictScheduleMode && !isOnlineClass) onTabReturn();
     };
 
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
@@ -389,7 +385,7 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
       {/* Main Countdown Ring */}
       <div className="my-auto py-6 flex flex-col items-center justify-center text-center">
         <div
-          className="fm-focus-ring w-64 h-64 sm:w-80 sm:h-80 rounded-full p-3 flex items-center justify-center transition-all"
+          className="fm-focus-ring w-56 h-56 sm:w-80 sm:h-80 rounded-full p-3 flex items-center justify-center transition-all"
           style={
             {
               '--pct': `${progressPct}%`,

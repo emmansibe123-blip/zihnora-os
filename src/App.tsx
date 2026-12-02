@@ -38,6 +38,7 @@ import type {
   WellnessDayLog,
 } from './types';
 import {
+  CREATOR_ADMIN_LOCAL_HASH_KEY,
   STORAGE_KEY,
   addDaysToDateKey,
   calculateStreak,
@@ -102,6 +103,7 @@ import { DigitalScholarIdCard } from './components/DigitalScholarIdCard';
 import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
 import {
   auth,
+  consumeGoogleRedirectResult,
   deleteCreatorPackFromFirestore,
   isVerifiedCreatorUser,
   publishCreatorPackToFirestore,
@@ -159,6 +161,7 @@ export default function App() {
   const [creatorStudioOpen, setCreatorStudioOpen] = useState(false);
   const [fbUser, setFbUser] = useState<FirebaseUser | null>(null);
   const [fbAuthReady, setFbAuthReady] = useState(false);
+  const [activeAuthId, setActiveAuthId] = useState<string | null>(() => getActiveAuthUserId());
   const [quickLockModalOpen, setQuickLockModalOpen] = useState(false);
   const [quickPassInput, setQuickPassInput] = useState('');
   const [quickLockErr, setQuickLockErr] = useState<string | null>(null);
@@ -227,18 +230,44 @@ export default function App() {
     return () => window.clearTimeout(id);
   }, [state]);
 
-  // Firebase Auth listener (supports Google login & keeps verified Creator status across reloads)
+  // Firebase Auth listener + Google redirect completion check
   useEffect(() => {
     if (typeof window === 'undefined' || window.location.protocol === 'file:') {
       setFbAuthReady(true);
       return;
     }
+
+    void consumeGoogleRedirectResult().then((redirectUser) => {
+      if (redirectUser) {
+        const isCreator = isVerifiedCreatorUser(redirectUser);
+        setFbUser(redirectUser);
+        setActiveAuthUserId(redirectUser.uid);
+        setActiveAuthId(redirectUser.uid);
+        setAuthVisible(false);
+        setState((prev) => ({
+          ...prev,
+          settings: {
+            ...prev.settings,
+            ownerName: redirectUser.displayName || prev.settings.ownerName,
+            userRole: isCreator ? 'admin' : 'user',
+          },
+          studentProfile: {
+            ...prev.studentProfile,
+            fullName: redirectUser.displayName || prev.studentProfile.fullName,
+            email: redirectUser.email || prev.studentProfile.email,
+            avatarDataUrl: redirectUser.photoURL || prev.studentProfile.avatarDataUrl,
+          },
+        }));
+      }
+    });
+
     const unsub = onAuthStateChanged(auth, (user) => {
       setFbUser(user);
       setFbAuthReady(true);
       if (user) {
         const isCreator = isVerifiedCreatorUser(user);
         setActiveAuthUserId(user.uid);
+        setActiveAuthId(user.uid);
         setAuthVisible(false);
         setState((prev) => ({
           ...prev,
@@ -680,7 +709,7 @@ export default function App() {
       task: state.settings.language === 'bn' ? 'ডিপ ফোকাস ব্লক' : 'Deep Focus Block',
       focusMinutes: mins,
       mode: state.settings.defaultFocusMode,
-      strictScheduleMode: state.settings.defaultFocusMode !== 'online-class',
+      strictScheduleMode: false,
     });
   };
 
@@ -704,6 +733,7 @@ export default function App() {
     setState((prev) => {
       if (
         !prev.activeSession ||
+        !prev.activeSession.strictScheduleMode ||
         prev.activeSession.mode === 'online-class' ||
         prev.activeSession.phase !== 'focus' ||
         prev.activeSession.pausedAt !== null
@@ -883,12 +913,21 @@ export default function App() {
       saveLocalAccounts(nextAccounts);
     }
     setActiveAuthUserId(account.id);
+    setActiveAuthId(account.id);
+    const hasVerifiedCreatorHash =
+      account.id === 'creator-admin' &&
+      account.role === 'admin' &&
+      typeof window !== 'undefined' &&
+      Boolean(localStorage.getItem(CREATOR_ADMIN_LOCAL_HASH_KEY));
+    const resolvedCreatorRole =
+      (fbUser && isVerifiedCreatorUser(fbUser)) || hasVerifiedCreatorHash;
+
     setState((prev) => ({
       ...prev,
       settings: {
         ...prev.settings,
         ownerName: account.fullName,
-        userRole: account.role === 'admin' ? 'admin' : 'user',
+        userRole: resolvedCreatorRole ? 'admin' : 'user',
       },
       studentProfile: {
         ...prev.studentProfile,
@@ -910,13 +949,37 @@ export default function App() {
 
   const handleSignOut = useCallback(() => {
     setActiveAuthUserId(null);
-    updateSettings({ userRole: 'user' });
+    setActiveAuthId(null);
+    try {
+      localStorage.removeItem(CREATOR_ADMIN_LOCAL_HASH_KEY);
+    } catch {}
+    setState((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        userRole: 'user',
+        ownerName:
+          prev.settings.ownerName.toLowerCase().includes('mansibe') ||
+          prev.studentProfile.email?.toLowerCase().trim() === 'emmansibe123@gmail.com'
+            ? 'My ZIHNORA Space'
+            : prev.settings.ownerName,
+      },
+      studentProfile:
+        prev.studentProfile.email?.toLowerCase().trim() === 'emmansibe123@gmail.com'
+          ? {
+              ...prev.studentProfile,
+              fullName: 'Student Scholar',
+              email: '',
+              avatarDataUrl: null,
+            }
+          : prev.studentProfile,
+    }));
     setCreatorStudioOpen(false);
     setAuthVisible(true);
     if (typeof window !== 'undefined' && window.location.protocol !== 'file:') {
       void signOutFirebase().catch(() => {});
     }
-  }, [updateSettings]);
+  }, []);
 
   const handleLogManualStudy = useCallback((minutes: number, subj: string, label: string) => {
     const dateKey = getDateKey();
@@ -1011,6 +1074,24 @@ export default function App() {
 
   const handleContinueGuest = () => {
     setActiveAuthUserId('guest');
+    setActiveAuthId('guest');
+    try {
+      localStorage.removeItem(CREATOR_ADMIN_LOCAL_HASH_KEY);
+    } catch {}
+    setState((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        userRole: 'user',
+        ownerName: prev.settings.ownerName.toLowerCase().includes('mansibe')
+          ? 'My ZIHNORA Space'
+          : prev.settings.ownerName,
+      },
+      studentProfile:
+        prev.studentProfile.email?.toLowerCase().trim() === 'emmansibe123@gmail.com'
+          ? { ...prev.studentProfile, fullName: 'Student Scholar', email: '', avatarDataUrl: null }
+          : prev.studentProfile,
+    }));
     setActiveNav('dashboard');
     setAuthVisible(false);
     setWelcomeBanner(
@@ -1100,15 +1181,27 @@ export default function App() {
   const todayMinutes = state.days[todayKey]?.focusMinutes ?? 0;
   const streak = useMemo(() => calculateStreak(state.days), [state.days]);
   const isBn = state.settings.language === 'bn';
-  const isAdmin = state.settings.userRole === 'admin';
+  const hasLocalCreatorHash =
+    typeof window !== 'undefined' && Boolean(localStorage.getItem(CREATOR_ADMIN_LOCAL_HASH_KEY));
+  const isAdmin = fbUser
+    ? isVerifiedCreatorUser(fbUser)
+    : activeAuthId === 'creator-admin' &&
+      hasLocalCreatorHash &&
+      state.settings.userRole === 'admin';
   const brandTitle = state.settings.customAppName?.trim() || 'ZIHNORA';
 
-  // Route guard for Creator-only views
+  // Enforce verified creator role & guard Creator-only views
   useEffect(() => {
+    if (fbAuthReady && !isAdmin && state.settings.userRole === 'admin') {
+      updateSettings({ userRole: 'user' });
+    }
     if (!isAdmin && activeNav === 'engine') {
       setActiveNav('dashboard');
     }
-  }, [isAdmin, activeNav]);
+    if (!isAdmin && creatorStudioOpen) {
+      setCreatorStudioOpen(false);
+    }
+  }, [fbAuthReady, isAdmin, state.settings.userRole, activeNav, creatorStudioOpen, updateSettings]);
 
   if (authVisible) {
     return (
@@ -1398,6 +1491,7 @@ export default function App() {
           {activeNav === 'dashboard' && (
             <Dashboard
               state={state}
+              isAdmin={isAdmin}
               onNavigate={setActiveNav}
               onOpenSurah={(surahNum) => {
                 setSalahDeepTarget({ tab: 'audio', surahNum });

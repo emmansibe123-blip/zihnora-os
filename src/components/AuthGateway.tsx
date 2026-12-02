@@ -10,7 +10,6 @@ import {
   ShieldCheck,
   User,
   UserPlus,
-  X,
 } from 'lucide-react';
 import type { Language, LocalAccount } from '../types';
 import { ZihnoraLogo } from './ZihnoraLogo';
@@ -20,6 +19,7 @@ import {
   hashPasscode,
 } from '../utils/storage';
 import {
+  getGoogleAuthErrorMessage,
   isVerifiedCreatorUser,
   signInWithGooglePopup,
 } from '../firebase';
@@ -55,12 +55,6 @@ const GoogleLogoSvg: React.FC = () => (
   </svg>
 );
 
-const AppleLogoSvg: React.FC = () => (
-  <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className="shrink-0">
-    <path d="M16.365 1.43c0 1.14-.493 2.27-1.177 3.08-.744.9-1.99 1.57-2.987 1.57-.12 0-.23-.02-.3-.03-.01-.06-.04-.22-.04-.39 0-1.15.572-2.27 1.206-2.98.804-.94 2.142-1.64 3.248-1.68.03.13.05.28.05.43Zm4.565 15.71c-.03.07-.463 1.58-1.518 3.12-.945 1.34-1.94 2.71-3.43 2.71-1.517 0-1.9-.88-3.63-.88-1.698 0-2.302.91-3.67.91-1.377 0-2.332-1.26-3.428-2.8-1.287-1.82-2.323-4.63-2.323-7.28 0-4.28 2.797-6.55 5.552-6.55 1.448 0 2.675.95 3.6.95.865 0 2.222-1.01 3.902-1.01.613 0 2.886.06 4.374 2.19-.13.09-2.383 1.37-2.383 4.19 0 3.26 2.854 4.42 2.955 4.45Z" />
-  </svg>
-);
-
 export const AuthGateway: React.FC<AuthGatewayProps> = ({
   language,
   accounts,
@@ -73,7 +67,11 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
     accounts.length === 0 ? 'signup' : 'login'
   );
   const [fullName, setFullName] = useState('');
-  const [username, setUsername] = useState(accounts[0]?.username ?? '');
+  const [username, setUsername] = useState(
+    accounts.length > 0 && !RESERVED_CREATOR_HANDLES.has(accounts[0]?.username?.toLowerCase() ?? '')
+      ? accounts[0].username
+      : ''
+  );
   const [contact, setContact] = useState('');
   const [password, setPassword] = useState('');
   const [creatorPasscode, setCreatorPasscode] = useState('');
@@ -114,11 +112,25 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // Social quick sign-in modal state (Apple offline fallback) — strictly standard user role
-  const [socialProvider, setSocialProvider] = useState<'apple' | null>(null);
-  const [socialName, setSocialName] = useState('');
-  const [socialEmail, setSocialEmail] = useState('');
   const [googleBusy, setGoogleBusy] = useState(false);
+
+  const handleSwitchMode = (nextMode: 'login' | 'signup' | 'creator') => {
+    setMode(nextMode);
+    setError(null);
+    setPassword('');
+    setCreatorPasscode('');
+    if (nextMode === 'signup') {
+      setFullName('');
+      setUsername('');
+      setContact('');
+      setAvatarDataUrl(null);
+    } else if (nextMode === 'login') {
+      const firstRegular = accounts.find(
+        (a) => !RESERVED_CREATOR_HANDLES.has(a.username.toLowerCase())
+      );
+      setUsername(firstRegular?.username ?? '');
+    }
+  };
 
   const handleRealGoogleLogin = async () => {
     if (googleBusy || busy) return;
@@ -126,8 +138,12 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
     setGoogleBusy(true);
     try {
       const fbUser = await signInWithGooglePopup();
+      if (!fbUser) {
+        // Browser is redirecting to Google Sign-In page
+        return;
+      }
       const email = fbUser.email || '';
-      const isCreator = email.toLowerCase().trim() === 'emmansibe123@gmail.com';
+      const isCreator = isVerifiedCreatorUser(fbUser);
       const googleAccount: LocalAccount = {
         id: fbUser.uid,
         username: email.split('@')[0] || 'google_user',
@@ -143,11 +159,7 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
       onAuthenticated(googleAccount, false);
     } catch (err: unknown) {
       console.error('Google login error:', err);
-      setError(
-        isBn
-          ? 'Google লগইন সম্পন্ন করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।'
-          : 'Could not complete Google Sign-In. Please try again.'
-      );
+      setError(getGoogleAuthErrorMessage(err, isBn));
     } finally {
       setGoogleBusy(false);
     }
@@ -332,51 +344,6 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
     }
   };
 
-  const handleSocialConfirm = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!socialProvider) return;
-    const cleanEmail = socialEmail.trim().toLowerCase();
-    const cleanName = socialName.trim();
-    if (!cleanName || !cleanEmail.includes('@')) {
-      setError(
-        isBn
-          ? 'সঠিক নাম ও ইমেইল ঠিকানা লিখুন।'
-          : 'Please enter your valid name and email address.'
-      );
-      return;
-    }
-
-    // Social quick-connect is ALWAYS restricted to standard 'user' role (never grants admin)
-    const existing = accounts.find(
-      (a) =>
-        (a.email && a.email.toLowerCase() === cleanEmail) ||
-        a.contact.toLowerCase() === cleanEmail
-    );
-    if (existing) {
-      onAuthenticated(
-        { ...existing, authProvider: socialProvider, role: 'user' },
-        false
-      );
-      return;
-    }
-
-    const derivedUsername = cleanEmail.split('@')[0].replace(/[^a-z0-9_]/gi, '').slice(0, 18) || `scholar${Date.now().toString().slice(-4)}`;
-    const newAccount: LocalAccount = {
-      id: `usr-${socialProvider}-${Date.now()}`,
-      username: derivedUsername,
-      contact: cleanEmail,
-      email: cleanEmail,
-      fullName: cleanName,
-      passwordHash: await hashPasscode(`${socialProvider}::${cleanEmail}::${Date.now()}`),
-      createdAt: Date.now(),
-      avatarDataUrl: null,
-      role: 'user',
-      authProvider: socialProvider,
-    };
-    setSocialProvider(null);
-    onAuthenticated(newAccount, true);
-  };
-
   return (
     <div className="relative min-h-screen w-full overflow-x-hidden flex flex-col items-center justify-center gap-5 p-4 sm:p-8 fm-holo-grid">
       {/* Orbital Holographic Background Layers */}
@@ -455,36 +422,21 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
 
         {/* Right Interactive Auth Form */}
         <div className="lg:col-span-7 p-6 sm:p-9 flex flex-col justify-center">
-          {/* Quick Google (Firebase Auth) & Apple Sign In Buttons */}
-          <div className="space-y-2.5 mb-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                disabled={googleBusy || busy}
-                onClick={handleRealGoogleLogin}
-                className="w-full py-2.5 px-3.5 rounded-xl border bg-white text-slate-900 font-semibold text-xs sm:text-sm flex items-center justify-center gap-2.5 cursor-pointer hover:bg-slate-100 transition-colors shadow-xs whitespace-nowrap disabled:opacity-60"
-              >
-                <GoogleLogoSvg />
-                <span>
-                  {googleBusy
-                    ? isBn ? 'Google যাচাই হচ্ছে...' : 'Connecting Google...'
-                    : isBn ? 'Google দিয়ে লগইন' : 'Login with Google'}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                disabled={googleBusy || busy}
-                onClick={() => {
-                  setError(null);
-                  setSocialProvider('apple');
-                }}
-                className="w-full py-2.5 px-3.5 rounded-xl border bg-black text-white border-white/20 font-semibold text-xs sm:text-sm flex items-center justify-center gap-2.5 cursor-pointer hover:bg-neutral-900 transition-colors shadow-xs whitespace-nowrap disabled:opacity-60"
-              >
-                <AppleLogoSvg />
-                <span>{isBn ? 'Apple দিয়ে লগইন' : 'Login with Apple'}</span>
-              </button>
-            </div>
+          {/* Quick Google (Firebase Auth) Sign In Button */}
+          <div className="mb-4">
+            <button
+              type="button"
+              disabled={googleBusy || busy}
+              onClick={handleRealGoogleLogin}
+              className="w-full py-2.5 px-4 rounded-xl border bg-white text-slate-900 font-semibold text-xs sm:text-sm flex items-center justify-center gap-2.5 cursor-pointer hover:bg-slate-100 transition-colors shadow-xs whitespace-nowrap disabled:opacity-60"
+            >
+              <GoogleLogoSvg />
+              <span>
+                {googleBusy
+                  ? isBn ? 'Google যাচাই হচ্ছে...' : 'Connecting Google...'
+                  : isBn ? 'Google দিয়ে লগইন' : 'Login with Google'}
+              </span>
+            </button>
           </div>
 
           <div className="flex items-center gap-3 my-2">
@@ -512,10 +464,7 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
                 <button
                   key={tab.id}
                   type="button"
-                  onClick={() => {
-                    setMode(tab.id);
-                    setError(null);
-                  }}
+                  onClick={() => handleSwitchMode(tab.id)}
                   className="relative py-2 text-xs font-bold rounded-lg cursor-pointer transition-colors whitespace-nowrap"
                   style={{
                     background: active
@@ -541,6 +490,7 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
               exit={{ opacity: 0, y: -6 }}
               transition={{ duration: 0.2 }}
               onSubmit={handleSubmit}
+              autoComplete="off"
               className="space-y-4"
             >
               {mode === 'creator' ? (
@@ -569,6 +519,7 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
                         type={showPass ? 'text' : 'password'}
                         value={creatorPasscode}
                         onChange={(e) => setCreatorPasscode(e.target.value)}
+                        autoComplete="off"
                         placeholder="••••••"
                         className="fm-input w-full pl-9 pr-10 py-2.5 text-sm"
                       />
@@ -611,6 +562,7 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
                           type="text"
                           value={fullName}
                           onChange={(e) => setFullName(e.target.value)}
+                          autoComplete="off"
                           placeholder={isBn ? 'যেমন: মো. তানভীর আহমেদ' : 'e.g., Tanvir Ahmed'}
                           className="fm-input w-full px-3.5 py-2.5 text-sm"
                         />
@@ -630,8 +582,10 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
                         />
                         <input
                           type="text"
+                          name={mode === 'signup' ? 'zihnora-new-username' : 'username'}
                           value={username}
                           onChange={(e) => setUsername(e.target.value)}
+                          autoComplete={mode === 'signup' ? 'off' : 'username'}
                           placeholder={isBn ? 'যেমন: tanvir07' : 'e.g., scholar01'}
                           className="fm-input w-full pl-9 pr-3.5 py-2.5 text-sm"
                         />
@@ -645,8 +599,10 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
                         </label>
                         <input
                           type="text"
+                          name="zihnora-new-contact"
                           value={contact}
                           onChange={(e) => setContact(e.target.value)}
+                          autoComplete="off"
                           placeholder="name@example.com"
                           className="fm-input w-full px-3.5 py-2.5 text-sm"
                         />
@@ -665,8 +621,10 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
                       />
                       <input
                         type={showPass ? 'text' : 'password'}
+                        name={mode === 'signup' ? 'zihnora-new-password' : 'password'}
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
+                        autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
                         placeholder="••••••"
                         className="fm-input w-full pl-9 pr-10 py-2.5 text-sm"
                       />
@@ -757,76 +715,6 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
           </div>
         </div>
       </motion.div>
-
-      {/* Apple Quick Profile Modal */}
-      {socialProvider && (
-        <div
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setSocialProvider(null)}
-        >
-          <form
-            onSubmit={handleSocialConfirm}
-            onClick={(e) => e.stopPropagation()}
-            className="fm-card w-full max-w-sm p-6 space-y-4"
-            style={{ background: 'var(--fm-surface)' }}
-          >
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2.5 font-display text-base font-extrabold">
-                <AppleLogoSvg />
-                <span>
-                  {isBn ? 'Apple ID সংযোগ' : 'Continue with Apple'}
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSocialProvider(null)}
-                className="p-1 rounded-lg cursor-pointer"
-                style={{ color: 'var(--fm-muted)' }}
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <p className="text-xs leading-relaxed" style={{ color: 'var(--fm-muted)' }}>
-              {isBn
-                ? 'আপনার নাম ও ইমেইল দিন — আপনার ডিভাইসে দ্রুত প্রোফাইল তৈরি ও লিঙ্ক হয়ে যাবে।'
-                : 'Confirm your display name and email to bind your Scholar profile instantly.'}
-            </p>
-
-            <div>
-              <label className="block text-xs font-semibold mb-1" style={{ color: 'var(--fm-muted)' }}>
-                {isBn ? 'আপনার নাম' : 'Display Name'}
-              </label>
-              <input
-                type="text"
-                value={socialName}
-                onChange={(e) => setSocialName(e.target.value)}
-                placeholder={isBn ? 'যেমন: মো. তানভীর' : 'e.g., Tanvir Ahmed'}
-                className="fm-input w-full px-3 py-2 text-sm"
-                required
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold mb-1" style={{ color: 'var(--fm-muted)' }}>
-                Apple ID Email
-              </label>
-              <input
-                type="email"
-                value={socialEmail}
-                onChange={(e) => setSocialEmail(e.target.value)}
-                placeholder="name@icloud.com"
-                className="fm-input w-full px-3 py-2 text-sm"
-                required
-              />
-            </div>
-
-            <button type="submit" className="fm-btn-primary w-full py-2.5 text-xs font-bold cursor-pointer">
-              {isBn ? 'নিশ্চিত ও প্রবেশ করুন' : 'Confirm & Continue'}
-            </button>
-          </form>
-        </div>
-      )}
 
       <footer
         className="relative z-10 text-center text-[11px] tracking-wide px-4 space-y-1"
