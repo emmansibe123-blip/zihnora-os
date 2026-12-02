@@ -137,7 +137,7 @@ export const AppUpdatePopup: React.FC<AppUpdatePopupProps> = ({ language }) => {
       }
       if ('serviceWorker' in navigator) {
         const regs = await navigator.serviceWorker.getRegistrations();
-        await Promise.all(regs.map((r) => r.update()));
+        await Promise.all(regs.map((r) => r.unregister()));
       }
     } catch {
       // Proceed to reload anyway

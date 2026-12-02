@@ -1,6 +1,14 @@
 <!doctype html>
 <html lang="en">
   <head>
+    <script>
+      try {
+        const host = window.location.hostname;
+        if (host.endsWith('vercel.app') && host !== 'zihnora-os.vercel.app' && !host.startsWith('zihnora-os.')) {
+          window.location.replace('https://zihnora-os.vercel.app' + window.location.pathname + window.location.search + window.location.hash);
+        }
+      } catch (e) {}
+    </script>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#080d18" />

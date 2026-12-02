@@ -14,14 +14,15 @@ if (import.meta.env?.DEV && typeof navigator !== 'undefined' && 'serviceWorker' 
 
 const updateSW = registerSW({
   immediate: true,
+  onRegisteredSW(swUrl, r) {
+    if (r) {
+      window.setInterval(() => {
+        void r.update();
+      }, 30000);
+    }
+  },
   onNeedRefresh() {
-    window.dispatchEvent(
-      new CustomEvent('zihnora:sw-update', {
-        detail: {
-          reload: () => updateSW(true),
-        },
-      })
-    );
+    updateSW(true);
   },
 });
 
