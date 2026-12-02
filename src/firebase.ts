@@ -383,10 +383,10 @@ export async function deleteCreatorPackFromFirestore(
   }
 }
 
-function tsToMillis(val: unknown): number {
+function tsToMillis(val: unknown, fallback = 0): number {
   if (val instanceof Timestamp) return val.toMillis();
   if (typeof val === 'number') return val;
-  return Date.now();
+  return fallback;
 }
 
 export function subscribeCreatorPacks(
@@ -523,7 +523,7 @@ export function subscribeAppManifest(
       if (docSnap.exists()) {
         const d = docSnap.data();
         onManifest({
-          version: String(d.version || '5.0.2'),
+          version: String(d.version || '5.0.3'),
           notesBn: String(d.notesBn || ''),
           notesEn: String(d.notesEn || ''),
           updatedAt: tsToMillis(d.updatedAt),

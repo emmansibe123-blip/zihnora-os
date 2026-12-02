@@ -15,6 +15,9 @@ interface VersionManifest {
   notesEn?: string;
 }
 
+const DISMISSED_UPDATE_KEY = 'zihnora_dismissed_update_version';
+const INSTALLED_VERSION_KEY = 'zihnora_installed_version';
+
 export const AppUpdatePopup: React.FC<AppUpdatePopupProps> = ({ language }) => {
   const isBn = language === 'bn';
   const [updateAvailable, setUpdateAvailable] = useState(false);
@@ -24,6 +27,18 @@ export const AppUpdatePopup: React.FC<AppUpdatePopupProps> = ({ language }) => {
   const [dismissed, setDismissed] = useState(false);
   const [updatingNow, setUpdatingNow] = useState(false);
 
+  const shouldShowForVersion = useCallback((incoming: string): boolean => {
+    if (!incoming || incoming === ZIHNORA_VERSION) return false;
+    try {
+      if (localStorage.getItem(DISMISSED_UPDATE_KEY) === incoming) return false;
+      const installed = localStorage.getItem(INSTALLED_VERSION_KEY);
+      if (installed === incoming) return false;
+    } catch {
+      // ignore storage access issues
+    }
+    return true;
+  }, []);
+
   const checkVersionJson = useCallback(async () => {
     if (typeof window === 'undefined' || window.location.protocol === 'file:') return;
     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
@@ -32,8 +47,13 @@ export const AppUpdatePopup: React.FC<AppUpdatePopupProps> = ({ language }) => {
       if (!res.ok) return;
       const manifest = (await res.json()) as VersionManifest;
       const incoming = typeof manifest.version === 'string' ? manifest.version.trim() : '';
-      const installed = localStorage.getItem('zihnora_installed_version') || ZIHNORA_VERSION;
-      if (incoming && incoming !== installed) {
+      if (incoming === ZIHNORA_VERSION) {
+        try {
+          localStorage.setItem(INSTALLED_VERSION_KEY, ZIHNORA_VERSION);
+        } catch {}
+        return;
+      }
+      if (shouldShowForVersion(incoming)) {
         setRemoteVersion(incoming);
         setReleaseNotes(isBn ? manifest.notesBn ?? null : manifest.notesEn ?? null);
         setUpdateAvailable(true);
@@ -42,9 +62,13 @@ export const AppUpdatePopup: React.FC<AppUpdatePopupProps> = ({ language }) => {
     } catch {
       // Offline or unreachable — skip silently
     }
-  }, [isBn]);
+  }, [isBn, shouldShowForVersion]);
 
   useEffect(() => {
+    try {
+      localStorage.setItem(INSTALLED_VERSION_KEY, ZIHNORA_VERSION);
+    } catch {}
+
     const swHandler = (event: Event) => {
       const detail = (event as CustomEvent<{ reload?: () => void }>).detail;
       if (detail?.reload) {
@@ -59,8 +83,7 @@ export const AppUpdatePopup: React.FC<AppUpdatePopupProps> = ({ language }) => {
 
     const unsubManifest = subscribeAppManifest((manifest) => {
       const incoming = typeof manifest.version === 'string' ? manifest.version.trim() : '';
-      const installed = localStorage.getItem('zihnora_installed_version') || ZIHNORA_VERSION;
-      if (incoming && incoming !== installed) {
+      if (shouldShowForVersion(incoming)) {
         setRemoteVersion(incoming);
         setReleaseNotes(isBn ? manifest.notesBn || null : manifest.notesEn || null);
         setUpdateAvailable(true);
@@ -85,13 +108,23 @@ export const AppUpdatePopup: React.FC<AppUpdatePopupProps> = ({ language }) => {
       window.clearInterval(intervalId);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [checkVersionJson, isBn]);
+  }, [checkVersionJson, isBn, shouldShowForVersion]);
+
+  const handleDismiss = () => {
+    if (remoteVersion) {
+      try {
+        localStorage.setItem(DISMISSED_UPDATE_KEY, remoteVersion);
+      } catch {}
+    }
+    setDismissed(true);
+  };
 
   const handleApplyUpdate = async () => {
     setUpdatingNow(true);
     try {
       if (remoteVersion) {
-        localStorage.setItem('zihnora_installed_version', remoteVersion);
+        localStorage.setItem(INSTALLED_VERSION_KEY, remoteVersion);
+        localStorage.setItem(DISMISSED_UPDATE_KEY, remoteVersion);
       }
       if (typeof caches !== 'undefined') {
         const cacheKeys = await caches.keys();
@@ -144,7 +177,7 @@ export const AppUpdatePopup: React.FC<AppUpdatePopupProps> = ({ language }) => {
         </div>
         <button
           type="button"
-          onClick={() => setDismissed(true)}
+          onClick={handleDismiss}
           className="p-1 rounded-lg cursor-pointer hover:opacity-80"
           style={{ color: 'var(--fm-muted)' }}
           aria-label="Dismiss update popup"
@@ -176,7 +209,7 @@ export const AppUpdatePopup: React.FC<AppUpdatePopupProps> = ({ language }) => {
         </button>
         <button
           type="button"
-          onClick={() => setDismissed(true)}
+          onClick={handleDismiss}
           className="fm-btn-secondary py-2 px-3 text-xs cursor-pointer whitespace-nowrap"
         >
           {isBn ? 'পরে' : 'Later'}

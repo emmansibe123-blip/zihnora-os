@@ -362,15 +362,94 @@ export const Dashboard: React.FC<DashboardProps> = ({
       minute: '2-digit',
       hour12: true,
     });
-    let hijri = '';
+
+    const HIJRI_MONTHS_BN = [
+      'মহররম',
+      'সফর',
+      'রবিউল আউয়াল',
+      'রবিউস সানি',
+      'জমাদিউল আউয়াল',
+      'জমাদিউস সানি',
+      'রজব',
+      'শাবান',
+      'রমজান',
+      'শাওয়াল',
+      'জিলকদ',
+      'জিলহজ',
+    ];
+    const HIJRI_MONTHS_EN = [
+      'Muharram',
+      'Safar',
+      'Rabi al-Awwal',
+      'Rabi al-Thani',
+      'Jumada al-Awwal',
+      'Jumada al-Thani',
+      'Rajab',
+      'Shaban',
+      'Ramadan',
+      'Shawwal',
+      'Dhul Qadah',
+      'Dhul Hijjah',
+    ];
+    const toBnDigits = (num: number) =>
+      String(num).replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[Number(d)] ?? d);
+
+    let hDay = 0;
+    let hMonth = 0;
+    let hYear = 0;
+
     try {
-      hijri = new Intl.DateTimeFormat(
-        isBn ? 'bn-BD-u-ca-islamic-umalqura' : 'en-US-u-ca-islamic-umalqura',
-        { day: 'numeric', month: 'long', year: 'numeric' }
-      ).format(now);
+      const parts = new Intl.DateTimeFormat('en-u-ca-islamic-umalqura', {
+        day: 'numeric',
+        month: 'numeric',
+        year: 'numeric',
+      }).formatToParts(now);
+      const dVal = Number(parts.find((p) => p.type === 'day')?.value || 0);
+      const mVal = Number(parts.find((p) => p.type === 'month')?.value || 0);
+      const yVal = Number(parts.find((p) => p.type === 'year')?.value || 0);
+      const eraVal = (parts.find((p) => p.type === 'era')?.value || '').toUpperCase();
+      if (yVal >= 1300 && yVal <= 1700 && mVal >= 1 && mVal <= 12 && dVal >= 1 && dVal <= 30 && eraVal !== 'BC') {
+        hDay = dVal;
+        hMonth = mVal;
+        hYear = yVal;
+      }
     } catch {
-      hijri = '';
+      // Fall through to tabular Islamic calendar calculation
     }
+
+    if (!hYear) {
+      // Deterministic Kuwaiti tabular Islamic algorithm fallback (never produces BC/wrong month)
+      const gY = now.getFullYear();
+      const gM = now.getMonth() + 1;
+      const gD = now.getDate();
+      const mAdj = gM < 3 ? gM + 12 : gM;
+      const yAdj = gM < 3 ? gY - 1 : gY;
+      const a = Math.floor(yAdj / 100);
+      const b = 2 - a + Math.floor(a / 4);
+      const jd = Math.floor(365.25 * (yAdj + 4716)) + Math.floor(30.6001 * (mAdj + 1)) + gD + b - 1524;
+      const l = jd - 1948440 + 10632;
+      const n = Math.floor((l - 1) / 10631);
+      const l2 = l - 10631 * n + 354;
+      const j =
+        Math.floor((10985 - l2) / 5316) * Math.floor((50 * l2) / 17719) +
+        Math.floor(l2 / 5670) * Math.floor((43 * l2) / 15238);
+      const l3 =
+        l2 -
+        Math.floor((30 - j) / 15) * Math.floor((17719 * j) / 50) -
+        Math.floor(j / 16) * Math.floor((15238 * j) / 43) +
+        29;
+      hMonth = Math.floor((24 * l3) / 709);
+      hDay = l3 - Math.floor((709 * hMonth) / 24);
+      hYear = 30 * n + j - 30;
+    }
+
+    const hijri =
+      hMonth >= 1 && hMonth <= 12
+        ? isBn
+          ? `${toBnDigits(hDay)} ${HIJRI_MONTHS_BN[hMonth - 1]}, ${toBnDigits(hYear)} হিজরি`
+          : `${hDay} ${HIJRI_MONTHS_EN[hMonth - 1]}, ${hYear} AH`
+        : '';
+
     return { gregorian, timeStr, hijri };
   }, [isBn, now]);
 

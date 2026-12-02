@@ -1,7 +1,7 @@
 {
-  "version": "5.0.2",
-  "releaseDate": "2026-12-01",
+  "version": "5.0.3",
+  "releaseDate": "2026-12-02",
   "channel": "production",
-  "notesBn": "v5.0.2 — Google লগইন ফিক্স, ক্রিয়েটর যাচাইকরণ উন্নতকরণ এবং ইনস্ট্যান্ট আপডেট পপআপ সিস্টেম সক্রিয় করা হয়েছে।",
-  "notesEn": "v5.0.2 — Google login fixes, robust Creator verification & instant update popup trigger."
+  "notesBn": "v5.0.3 — ক্রিয়েটর পপআপ ও আপডেট নোটিফিকেশন ফিক্স এবং মাল্টি-কি AI সাপোর্ট চালু করা হয়েছে।",
+  "notesEn": "v5.0.3 — Popup & update stability fixes and multi-key AI failover enabled."
 }

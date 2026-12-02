@@ -39,10 +39,23 @@ export function getGeminiApiKeys(): string[] {
     }
   };
 
-  addKeys(process.env.GEMINI_API_KEY);
-  addKeys(process.env.GEMINI_API_KEYS);
-  for (let i = 1; i <= 10; i++) {
-    addKeys(process.env[`GEMINI_API_KEY_${i}`]);
+  // Case-insensitive env lookup so names like Gemini_API_Key_3 / Gemini_API_Key_4 work on Linux/Vercel
+  const envEntries = Object.entries(process.env);
+  for (const [name, val] of envEntries) {
+    if (name.toUpperCase() === 'GEMINI_API_KEY') addKeys(val);
+  }
+  for (const [name, val] of envEntries) {
+    if (name.toUpperCase() === 'GEMINI_API_KEYS') addKeys(val);
+  }
+  const numbered = envEntries
+    .map(([name, val]) => {
+      const m = /^GEMINI_API_KEY_(\d+)$/i.exec(name.trim());
+      return m ? { idx: Number(m[1]), val } : null;
+    })
+    .filter((item): item is { idx: number; val: string | undefined } => item !== null)
+    .sort((a, b) => a.idx - b.idx);
+  for (const entry of numbered) {
+    addKeys(entry.val);
   }
   return Array.from(seen);
 }

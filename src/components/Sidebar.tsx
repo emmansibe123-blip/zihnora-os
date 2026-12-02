@@ -129,14 +129,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       <aside
         className={
-          'no-print fm-blur-panel fixed md:sticky top-0 left-0 z-50 h-screen shrink-0 flex flex-col border-r transition-all duration-300 ease-in-out ' +
-          (mobileOpen ? 'translate-x-0 w-[268px] p-4 ' : '-translate-x-full w-0 p-0 md:translate-x-0 ') +
+          'no-print fm-blur-panel fixed md:sticky top-0 left-0 z-50 h-screen shrink-0 flex flex-col border-r transition-all duration-300 ease-in-out w-[268px] p-4 ' +
+          (mobileOpen
+            ? 'translate-x-0 opacity-100 pointer-events-auto visible overflow-y-auto '
+            : '-translate-x-full opacity-0 pointer-events-none invisible overflow-hidden ') +
           (desktopOpen
-            ? 'md:w-[268px] md:p-4 md:opacity-100 md:pointer-events-auto'
-            : 'md:w-0 md:p-0 md:border-r-0 md:opacity-0 md:pointer-events-none md:overflow-hidden')
+            ? 'md:visible md:translate-x-0 md:w-[268px] md:p-4 md:opacity-100 md:pointer-events-auto md:overflow-visible '
+            : 'md:translate-x-0 md:w-0 md:p-0 md:border-r-0 md:opacity-0 md:pointer-events-none md:overflow-hidden')
         }
         style={{
-          background: 'var(--fm-sidebar)',
+          background: mobileOpen ? 'var(--fm-surface)' : 'var(--fm-sidebar)',
           borderColor: 'var(--fm-line)',
         }}
       >

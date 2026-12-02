@@ -95,7 +95,7 @@ import { SettingsView } from './components/SettingsView';
 import { ZihnoraLogo } from './components/ZihnoraLogo';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { AppUpdatePopup } from './components/AppUpdatePopup';
-import { CreatorContentPopup } from './components/CreatorContentPopup';
+import { CreatorContentPopup, markCreatorPackSeen } from './components/CreatorContentPopup';
 import { CreatorStudioModal } from './components/CreatorStudioModal';
 import { FloatingScroller } from './components/FloatingScroller';
 import { ScientificCalculator } from './components/ScientificCalculator';
@@ -1038,6 +1038,7 @@ export default function App() {
 
   const handleSaveCreatorPack = useCallback(
     (pack: CreatorContentPack) => {
+      markCreatorPackSeen(pack.id, pack.updatedAt || Date.now());
       setState((prev) => {
         const exists = prev.creatorPacks.some((p) => p.id === pack.id);
         return {
@@ -2170,6 +2171,7 @@ export default function App() {
       <AppUpdatePopup language={state.settings.language} localContentVersion={state.contentVersion} />
       <CreatorContentPopup
         language={state.settings.language}
+        isAdmin={isAdmin}
         onOpenPack={(targetId) => {
           setActiveNav('planner');
           setStudyTargetPackId(targetId);

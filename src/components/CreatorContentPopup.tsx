@@ -10,10 +10,13 @@ import {
 
 interface CreatorContentPopupProps {
   language: Language;
+  isAdmin?: boolean;
   onOpenPack: (packId: string) => void;
 }
 
 const SEEN_PACKS_KEY = 'zihnora_seen_creator_packs';
+// 60-second tolerance absorbs client Date.now() vs Firestore serverTimestamp() clock skew
+const CLOCK_SKEW_TOLERANCE_MS = 60_000;
 
 function readSeenMap(): Record<string, number> | null {
   try {
@@ -26,18 +29,37 @@ function readSeenMap(): Record<string, number> | null {
   }
 }
 
-function writeSeenPack(packId: string, stamp: number) {
+export function markCreatorPackSeen(packId: string, stamp = Date.now()) {
+  if (!packId) return;
+  const safeStamp = Math.max(stamp, Date.now());
   try {
     const cur = readSeenMap() ?? {};
-    cur[packId] = Math.max(cur[packId] || 0, stamp);
+    cur[packId] = Math.max(cur[packId] || 0, safeStamp);
     localStorage.setItem(SEEN_PACKS_KEY, JSON.stringify(cur));
+    localStorage.setItem(`zihnora_dismissed_alert_${packId}`, String(safeStamp));
   } catch {
     // ignore storage quota errors
   }
 }
 
+function isPackAlreadySeen(packId: string, stamp: number): boolean {
+  if (!packId || stamp <= 0) return true;
+  const seenMap = readSeenMap();
+  const seenTs = seenMap?.[packId] || 0;
+  let dismissedTs = 0;
+  try {
+    dismissedTs = Number(localStorage.getItem(`zihnora_dismissed_alert_${packId}`) || '0') || 0;
+  } catch {
+    dismissedTs = 0;
+  }
+  const watermark = Math.max(seenTs, dismissedTs);
+  if (watermark <= 0) return false;
+  return stamp <= watermark + CLOCK_SKEW_TOLERANCE_MS;
+}
+
 export const CreatorContentPopup: React.FC<CreatorContentPopupProps> = ({
   language,
+  isAdmin = false,
   onOpenPack,
 }) => {
   const isBn = language === 'bn';
@@ -45,15 +67,14 @@ export const CreatorContentPopup: React.FC<CreatorContentPopupProps> = ({
   const [dismissed, setDismissed] = useState(false);
 
   useEffect(() => {
+    if (isAdmin) {
+      setActiveAlert(null);
+      return;
+    }
+
     const unsubAlert = subscribeContentAlert((alert) => {
       if (!alert?.packId) return;
-      const dismissedKey = `zihnora_dismissed_alert_${alert.packId}`;
-      const seenMap = readSeenMap();
-      const seenTs = seenMap?.[alert.packId] || 0;
-      if (
-        localStorage.getItem(dismissedKey) === String(alert.timestamp) ||
-        seenTs >= alert.timestamp
-      ) {
+      if (isPackAlreadySeen(alert.packId, alert.timestamp)) {
         return;
       }
       setActiveAlert(alert);
@@ -70,28 +91,27 @@ export const CreatorContentPopup: React.FC<CreatorContentPopupProps> = ({
 
         const existingMap = readSeenMap();
         if (existingMap === null) {
-          // First session visit: mark older packs seen so only the newest published pack prompts once
+          // First visit on this browser: mark all older packs seen; if newest is older than 24h, mark it seen too
           const initialMap: Record<string, number> = {};
-          published.slice(1).forEach((p) => {
-            initialMap[p.id] = p.updatedAt || p.createdAt || Date.now();
+          const now = Date.now();
+          published.forEach((p, idx) => {
+            const stamp = p.updatedAt || p.createdAt || 0;
+            if (idx > 0 || (stamp > 0 && now - stamp > 24 * 60 * 60 * 1000)) {
+              initialMap[p.id] = Math.max(stamp, now);
+            }
           });
           try {
             localStorage.setItem(SEEN_PACKS_KEY, JSON.stringify(initialMap));
           } catch {}
         }
 
-        const latestMap = readSeenMap() ?? {};
         const unseen = published.find((p) => {
           const stamp = p.updatedAt || p.createdAt || 0;
-          const dismissedKey = `zihnora_dismissed_alert_${p.id}`;
-          return (
-            stamp > (latestMap[p.id] || 0) &&
-            localStorage.getItem(dismissedKey) !== String(stamp)
-          );
+          return stamp > 0 && !isPackAlreadySeen(p.id, stamp);
         });
 
         if (unseen) {
-          const stamp = unseen.updatedAt || unseen.createdAt || Date.now();
+          const stamp = unseen.updatedAt || unseen.createdAt || 0;
           setActiveAlert({
             packId: unseen.id,
             title: unseen.title,
@@ -111,17 +131,13 @@ export const CreatorContentPopup: React.FC<CreatorContentPopupProps> = ({
       unsubAlert();
       unsubPacks();
     };
-  }, []);
+  }, [isAdmin]);
 
-  if (!activeAlert || dismissed) return null;
+  if (isAdmin || !activeAlert || dismissed) return null;
 
   const markAlertSeen = () => {
     if (activeAlert?.packId) {
-      localStorage.setItem(
-        `zihnora_dismissed_alert_${activeAlert.packId}`,
-        String(activeAlert.timestamp)
-      );
-      writeSeenPack(activeAlert.packId, activeAlert.timestamp);
+      markCreatorPackSeen(activeAlert.packId, activeAlert.timestamp);
     }
   };
 
