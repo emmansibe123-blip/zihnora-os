@@ -533,3 +533,392 @@ export function subscribeAppManifest(
     () => {}
   );
 }
+
+// =========================================================================
+// Privacy-Masked Gmail & Local Date Helpers
+// =========================================================================
+export function maskGmailAddress(email: string | null | undefined): string {
+  const raw = String(email || '').trim().toLowerCase();
+  if (!raw || !raw.includes('@')) return 'stu***@zihnora.app';
+  const [localPart, domain] = raw.split('@');
+  if (!localPart || !domain) return 'stu***@zihnora.app';
+  if (localPart.length <= 2) {
+    return `${localPart[0]}***@${domain}`;
+  }
+  const visibleLen = localPart.length >= 7 ? 4 : 3;
+  return `${localPart.slice(0, visibleLen)}***@${domain}`;
+}
+
+export function getLocalDateKey(d = new Date()): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+// =========================================================================
+// Automatic Student Attendance & Login/Logout Tracking
+// =========================================================================
+export interface StudentAttendanceRecord {
+  uid: string;
+  fullName: string;
+  maskedEmail: string;
+  loginCount: number;
+  logoutCount: number;
+  lastSeenDate: string;
+  status: 'login' | 'logout';
+  lastActiveAt: number;
+}
+
+export async function recordStudentAttendanceLogin(
+  user: User,
+  fullName?: string
+): Promise<void> {
+  if (typeof window === 'undefined' || window.location.protocol === 'file:') return;
+  if (!user.emailVerified || !user.email) return;
+
+  const path = `studentAttendance/${user.uid}`;
+  const ref = doc(db, 'studentAttendance', user.uid);
+  const safeName =
+    (fullName || user.displayName || user.email.split('@')[0] || 'Scholar')
+      .trim()
+      .slice(0, 120) || 'Scholar';
+  const maskedEmail = maskGmailAddress(user.email);
+  const todayKey = getLocalDateKey();
+
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        uid: user.uid,
+        fullName: safeName,
+        maskedEmail,
+        loginCount: 1,
+        logoutCount: 0,
+        lastSeenDate: todayKey,
+        status: 'login',
+        lastActiveAt: serverTimestamp(),
+      });
+    } else {
+      const d = snap.data();
+      const prevLogins =
+        typeof d.loginCount === 'number' && Number.isFinite(d.loginCount) ? d.loginCount : 0;
+      const prevLogouts =
+        typeof d.logoutCount === 'number' && Number.isFinite(d.logoutCount) ? d.logoutCount : 0;
+      await updateDoc(ref, {
+        fullName: safeName,
+        maskedEmail,
+        loginCount: Math.min(1_000_000, prevLogins + 1),
+        logoutCount: Math.min(1_000_000, prevLogouts),
+        lastSeenDate: todayKey,
+        status: 'login',
+        lastActiveAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function recordStudentAttendanceLogout(user: User): Promise<void> {
+  if (typeof window === 'undefined' || window.location.protocol === 'file:') return;
+  if (!user.emailVerified || !user.email) return;
+
+  const path = `studentAttendance/${user.uid}`;
+  const ref = doc(db, 'studentAttendance', user.uid);
+  const maskedEmail = maskGmailAddress(user.email);
+  const safeName =
+    (user.displayName || user.email.split('@')[0] || 'Scholar').trim().slice(0, 120) || 'Scholar';
+  const todayKey = getLocalDateKey();
+
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        uid: user.uid,
+        fullName: safeName,
+        maskedEmail,
+        loginCount: 1,
+        logoutCount: 1,
+        lastSeenDate: todayKey,
+        status: 'logout',
+        lastActiveAt: serverTimestamp(),
+      });
+    } else {
+      const d = snap.data();
+      const prevLogins =
+        typeof d.loginCount === 'number' && Number.isFinite(d.loginCount) ? d.loginCount : 0;
+      const prevLogouts =
+        typeof d.logoutCount === 'number' && Number.isFinite(d.logoutCount) ? d.logoutCount : 0;
+      await updateDoc(ref, {
+        fullName: String(d.fullName || safeName).slice(0, 120),
+        maskedEmail,
+        loginCount: Math.min(1_000_000, prevLogins),
+        logoutCount: Math.min(1_000_000, prevLogouts + 1),
+        lastSeenDate: todayKey,
+        status: 'logout',
+        lastActiveAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function subscribeStudentAttendance(
+  user: User | null,
+  onRows: (rows: StudentAttendanceRecord[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  if (typeof window === 'undefined' || window.location.protocol === 'file:') {
+    return () => {};
+  }
+  if (!isVerifiedCreatorUser(user)) {
+    return () => {};
+  }
+
+  return onSnapshot(
+    collection(db, 'studentAttendance'),
+    (snapshot) => {
+      const rows: StudentAttendanceRecord[] = snapshot.docs.map((docSnap) => {
+        const d = docSnap.data();
+        return {
+          uid: String(d.uid || docSnap.id),
+          fullName: String(d.fullName || 'Scholar'),
+          maskedEmail: String(d.maskedEmail || 'stu***@gmail.com'),
+          loginCount: Number(d.loginCount) || 0,
+          logoutCount: Number(d.logoutCount) || 0,
+          lastSeenDate: String(d.lastSeenDate || ''),
+          status: d.status === 'logout' ? 'logout' : 'login',
+          lastActiveAt: tsToMillis(d.lastActiveAt),
+        };
+      });
+      rows.sort((a, b) => b.lastActiveAt - a.lastActiveAt);
+      onRows(rows);
+    },
+    (error) => {
+      if (onError) onError(error);
+      else handleFirestoreError(error, OperationType.LIST, 'studentAttendance');
+    }
+  );
+}
+
+// =========================================================================
+// Live Exam Results & Creator Merit List
+// =========================================================================
+export interface ExamResultRecord {
+  id: string;
+  uid: string;
+  studentName: string;
+  maskedEmail: string;
+  packId: string;
+  examTitle: string;
+  subject: string;
+  score: number;
+  maxScore: number;
+  correctCount: number;
+  wrongCount: number;
+  totalQuestions: number;
+  percentage: number;
+  durationSeconds: number;
+  submittedAt: number;
+}
+
+export async function submitExamResultToFirestore(
+  payload: {
+    packId: string;
+    examTitle: string;
+    subject: string;
+    score: number;
+    maxScore: number;
+    correctCount: number;
+    wrongCount: number;
+    totalQuestions: number;
+    durationSeconds: number;
+    studentName?: string;
+  },
+  user: User | null
+): Promise<{ savedToCloud: boolean; resultId?: string }> {
+  if (typeof window === 'undefined' || window.location.protocol === 'file:') {
+    return { savedToCloud: false };
+  }
+  if (!user || !user.emailVerified || !user.email) {
+    return { savedToCloud: false };
+  }
+
+  const safeResultId = `res-${user.uid.slice(0, 16)}-${Date.now()}-${Math.random()
+    .toString(36)
+    .slice(2, 6)}`.replace(/[^a-zA-Z0-9_-]/g, '-');
+  const path = `examResults/${safeResultId}`;
+
+  const safeMax = Math.max(0.5, Math.min(10_000, Number(payload.maxScore) || 1));
+  const safeScore = Math.round(Math.max(-1000, Math.min(10_000, Number(payload.score) || 0)) * 100) / 100;
+  const rawPct = (safeScore / safeMax) * 100;
+  const clampedPct = Math.round(Math.max(0, Math.min(100, rawPct)) * 100) / 100;
+  const safeName =
+    (payload.studentName || user.displayName || user.email.split('@')[0] || 'Scholar')
+      .trim()
+      .slice(0, 120) || 'Scholar';
+
+  try {
+    await setDoc(doc(db, 'examResults', safeResultId), {
+      id: safeResultId,
+      uid: user.uid,
+      studentName: safeName,
+      maskedEmail: maskGmailAddress(user.email),
+      packId: String(payload.packId || 'pack').slice(0, 128),
+      examTitle: String(payload.examTitle || 'Creator Exam').trim().slice(0, 180) || 'Creator Exam',
+      subject: String(payload.subject || 'General').trim().slice(0, 80) || 'General',
+      score: safeScore,
+      maxScore: Math.round(safeMax * 100) / 100,
+      correctCount: Math.max(0, Math.min(500, Math.round(payload.correctCount || 0))),
+      wrongCount: Math.max(0, Math.min(500, Math.round(payload.wrongCount || 0))),
+      totalQuestions: Math.max(1, Math.min(500, Math.round(payload.totalQuestions || 1))),
+      percentage: clampedPct,
+      durationSeconds: Math.max(0, Math.min(86400, Math.round(payload.durationSeconds || 0))),
+      submittedAt: serverTimestamp(),
+    });
+    return { savedToCloud: true, resultId: safeResultId };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function subscribeExamResults(
+  user: User | null,
+  onRows: (rows: ExamResultRecord[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  if (typeof window === 'undefined' || window.location.protocol === 'file:') {
+    return () => {};
+  }
+  if (!isVerifiedCreatorUser(user)) {
+    return () => {};
+  }
+
+  return onSnapshot(
+    collection(db, 'examResults'),
+    (snapshot) => {
+      const rows: ExamResultRecord[] = snapshot.docs.map((docSnap) => {
+        const d = docSnap.data();
+        return {
+          id: String(d.id || docSnap.id),
+          uid: String(d.uid || ''),
+          studentName: String(d.studentName || 'Scholar'),
+          maskedEmail: String(d.maskedEmail || 'stu***@gmail.com'),
+          packId: String(d.packId || ''),
+          examTitle: String(d.examTitle || 'Creator Exam'),
+          subject: String(d.subject || 'General'),
+          score: Number(d.score) || 0,
+          maxScore: Number(d.maxScore) || 1,
+          correctCount: Number(d.correctCount) || 0,
+          wrongCount: Number(d.wrongCount) || 0,
+          totalQuestions: Number(d.totalQuestions) || 1,
+          percentage: Number(d.percentage) || 0,
+          durationSeconds: Number(d.durationSeconds) || 0,
+          submittedAt: tsToMillis(d.submittedAt),
+        };
+      });
+      rows.sort((a, b) => {
+        if (b.percentage !== a.percentage) return b.percentage - a.percentage;
+        if (b.score !== a.score) return b.score - a.score;
+        if (a.durationSeconds !== b.durationSeconds) return a.durationSeconds - b.durationSeconds;
+        return b.submittedAt - a.submittedAt;
+      });
+      onRows(rows);
+    },
+    (error) => {
+      if (onError) onError(error);
+      else handleFirestoreError(error, OperationType.LIST, 'examResults');
+    }
+  );
+}
+
+// =========================================================================
+// Creator Live Announcement Banner
+// =========================================================================
+export type AnnouncementPriority = 'urgent' | 'exam' | 'info';
+
+export interface LiveAnnouncement {
+  id: string;
+  title: string;
+  message: string;
+  priority: AnnouncementPriority;
+  active: boolean;
+  updatedAt: number;
+}
+
+export async function publishLiveAnnouncementToFirestore(
+  payload: {
+    title: string;
+    message: string;
+    priority: AnnouncementPriority;
+    active: boolean;
+  },
+  user: User
+): Promise<void> {
+  if (!isVerifiedCreatorUser(user)) return;
+  const path = 'announcements/live';
+  const ref = doc(db, 'announcements', 'live');
+  const safeTitle = payload.title.trim().slice(0, 160) || 'ZIHNORA Notice';
+  const safeMsg = payload.message.trim().slice(0, 1200);
+  const safePriority: AnnouncementPriority =
+    payload.priority === 'urgent' || payload.priority === 'exam' ? payload.priority : 'info';
+
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        id: 'live',
+        title: safeTitle,
+        message: safeMsg,
+        priority: safePriority,
+        active: Boolean(payload.active),
+        authorUid: user.uid,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, {
+        title: safeTitle,
+        message: safeMsg,
+        priority: safePriority,
+        active: Boolean(payload.active),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function subscribeLiveAnnouncement(
+  onNotice: (notice: LiveAnnouncement | null) => void
+): () => void {
+  if (typeof window === 'undefined' || window.location.protocol === 'file:') {
+    return () => {};
+  }
+  const ref = doc(db, 'announcements', 'live');
+  return onSnapshot(
+    ref,
+    (docSnap) => {
+      if (!docSnap.exists()) {
+        onNotice(null);
+        return;
+      }
+      const d = docSnap.data();
+      onNotice({
+        id: String(d.id || 'live'),
+        title: String(d.title || 'ZIHNORA Notice'),
+        message: String(d.message || ''),
+        priority:
+          d.priority === 'urgent' || d.priority === 'exam'
+            ? (d.priority as AnnouncementPriority)
+            : 'info',
+        active: Boolean(d.active),
+        updatedAt: tsToMillis(d.updatedAt),
+      });
+    },
+    () => {}
+  );
+}
+

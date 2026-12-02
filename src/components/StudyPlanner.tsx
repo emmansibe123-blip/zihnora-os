@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import type { User as FirebaseUser } from 'firebase/auth';
 import {
   ArrowDown,
   ArrowRightCircle,
@@ -66,6 +67,7 @@ import {
   getResourceFileFromIDB,
   saveResourceFileToIDB,
 } from '../utils/idb';
+import { submitExamResultToFirestore } from '../firebase';
 import {
   extractMcqOptionsFromText,
   stripLeadingOptionMarker,
@@ -113,9 +115,72 @@ interface StudyPlannerProps {
   onAddResource: (res: Omit<StudyResource, 'id' | 'addedAt'>) => void;
   onDeleteResource: (id: string) => void;
   targetPackId?: string | null;
+  authUser?: FirebaseUser | null;
 }
 
 type PlannerTab = 'tasks' | 'syllabus' | 'flashcards' | 'notebook' | 'practice';
+
+function resolveCreatorPackItems(pack: CreatorContentPack, shuffleSeed: number) {
+  const examCfg = pack.examSettings;
+  return pack.items.map((item, itemIdx) => {
+    let mcqOpts: string[] = [];
+    let correctIndex = typeof item.correctIndex === 'number' ? item.correctIndex : 0;
+    let explanationText = item.explanation || '';
+    let displayQuestion = item.question;
+
+    const hasInlineOrStructuredOpts =
+      item.type === 'mcq' ||
+      pack.contentType === 'mcq' ||
+      (Array.isArray(item.options) && item.options.length >= 2) ||
+      /[\(\[]?[A-Da-dক-ঘ1-4][\)\]\.\:]\s*/.test(`${item.question}\n${item.answer}`);
+
+    if (hasInlineOrStructuredOpts) {
+      if (Array.isArray(item.options) && item.options.length >= 2) {
+        mcqOpts = item.options.map(stripLeadingOptionMarker).filter(Boolean);
+      } else {
+        const parsed = extractMcqOptionsFromText(`${item.question || ''}\n${item.answer || ''}`);
+        mcqOpts = parsed.options.map(stripLeadingOptionMarker).filter(Boolean);
+        if (parsed.questionPrefix && parsed.options.length >= 2) {
+          displayQuestion = parsed.questionPrefix;
+        }
+        if (typeof item.correctIndex !== 'number') {
+          correctIndex = parsed.correctIndex;
+        }
+        if (!explanationText && parsed.explanation) {
+          explanationText = parsed.explanation;
+        }
+      }
+
+      if (mcqOpts.length >= 2) {
+        while (mcqOpts.length < 4) {
+          mcqOpts.push('—');
+        }
+        mcqOpts = mcqOpts.slice(0, 4);
+
+        if (examCfg?.shuffleOptions) {
+          const indexed = mcqOpts.map((text, idx) => ({ text, origIdx: idx }));
+          const seedBase = shuffleSeed + itemIdx * 7 + pack.id.length;
+          for (let k = indexed.length - 1; k > 0; k--) {
+            const j = (seedBase + k * 13) % (k + 1);
+            [indexed[k], indexed[j]] = [indexed[j], indexed[k]];
+          }
+          mcqOpts = indexed.map((entry) => entry.text);
+          const movedIdx = indexed.findIndex((entry) => entry.origIdx === correctIndex);
+          if (movedIdx >= 0) correctIndex = movedIdx;
+        }
+      }
+    }
+
+    return {
+      item,
+      displayQuestion,
+      mcqOpts,
+      correctIndex,
+      explanationText,
+      hasOptions: mcqOpts.length >= 2,
+    };
+  });
+}
 
 export const StudyPlanner: React.FC<StudyPlannerProps> = ({
   state,
@@ -148,6 +213,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
   onAddResource,
   onDeleteResource,
   targetPackId,
+  authUser = null,
 }) => {
   const isBn = state.settings.language === 'bn';
   const todayKey = getDateKey();
@@ -237,6 +303,27 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
   const [activePackId, setActivePackId] = useState<string | null>(null);
   const [packMcqAnswers, setPackMcqAnswers] = useState<Record<string, number>>({});
   const [openPackAnswerIds, setOpenPackAnswerIds] = useState<Record<string, boolean>>({});
+  const [timedExamPackId, setTimedExamPackId] = useState<string | null>(null);
+  const [timedExamLeftSec, setTimedExamLeftSec] = useState<number>(0);
+  const [timedExamSubmitted, setTimedExamSubmitted] = useState<Record<string, boolean>>({});
+  const [shuffleSeed, setShuffleSeed] = useState<number>(1);
+  const [examStartedAtMs, setExamStartedAtMs] = useState<Record<string, number>>({});
+  const [examCloudStatus, setExamCloudStatus] = useState<
+    Record<string, 'saving' | 'saved' | 'local-only' | 'error'>
+  >({});
+  const submittedAttemptRef = useRef<Record<string, number>>({});
+
+  useEffect(() => {
+    if (!timedExamPackId || timedExamSubmitted[timedExamPackId]) return;
+    if (timedExamLeftSec <= 0) {
+      setTimedExamSubmitted((prev) => ({ ...prev, [timedExamPackId]: true }));
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setTimedExamLeftSec((s) => (s > 0 ? s - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [timedExamPackId, timedExamLeftSec, timedExamSubmitted]);
 
   const visibleCreatorPacks = useMemo(
     () =>
@@ -245,6 +332,86 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
       ),
     [state.creatorPacks, state.settings.userRole]
   );
+
+  // Auto-submit exam result to Firestore & MockTest history whenever a pack exam is finalized
+  useEffect(() => {
+    visibleCreatorPacks.forEach((pack) => {
+      if (!timedExamSubmitted[pack.id]) return;
+      const attemptKey = examStartedAtMs[pack.id] || 1;
+      if (submittedAttemptRef.current[pack.id] === attemptKey) return;
+
+      const resolved = resolveCreatorPackItems(pack, shuffleSeed);
+      const totalMcqCount = resolved.filter((r) => r.hasOptions).length;
+      if (totalMcqCount === 0) return;
+
+      submittedAttemptRef.current[pack.id] = attemptKey;
+
+      const marksPerQ = Number(pack.examSettings?.marksPerQuestion ?? 1) || 1;
+      const negPerQ = Number(pack.examSettings?.negativeMarks ?? 0) || 0;
+      const answeredMcqCount = resolved.filter(
+        (r) => r.hasOptions && packMcqAnswers[r.item.id] !== undefined
+      ).length;
+      const correctMcqCount = resolved.filter(
+        (r) => r.hasOptions && packMcqAnswers[r.item.id] === r.correctIndex
+      ).length;
+      const wrongMcqCount = Math.max(0, answeredMcqCount - correctMcqCount);
+      const netScore =
+        Math.round((correctMcqCount * marksPerQ - wrongMcqCount * negPerQ) * 100) / 100;
+      const maxScore = Math.round(totalMcqCount * marksPerQ * 100) / 100;
+      const spentSec = examStartedAtMs[pack.id]
+        ? Math.max(1, Math.round((Date.now() - examStartedAtMs[pack.id]) / 1000))
+        : Math.max(10, answeredMcqCount * 20);
+
+      onRecordMockTest({
+        title: pack.title,
+        mode: 'creator',
+        subject: pack.subject,
+        score: Math.max(0, netScore),
+        total: maxScore,
+        durationSeconds: spentSec,
+        date: todayKey,
+        weakTopics: wrongMcqCount > 0 ? [`${pack.subject}: ${pack.title}`] : [],
+      });
+
+      setExamCloudStatus((prev) => ({ ...prev, [pack.id]: 'saving' }));
+      void submitExamResultToFirestore(
+        {
+          packId: pack.id,
+          examTitle: pack.title,
+          subject: pack.subject,
+          score: netScore,
+          maxScore,
+          correctCount: correctMcqCount,
+          wrongCount: wrongMcqCount,
+          totalQuestions: totalMcqCount,
+          durationSeconds: spentSec,
+          studentName:
+            state.studentProfile.fullName || authUser?.displayName || state.settings.ownerName,
+        },
+        authUser
+      )
+        .then((res) => {
+          setExamCloudStatus((prev) => ({
+            ...prev,
+            [pack.id]: res.savedToCloud ? 'saved' : 'local-only',
+          }));
+        })
+        .catch(() => {
+          setExamCloudStatus((prev) => ({ ...prev, [pack.id]: 'error' }));
+        });
+    });
+  }, [
+    timedExamSubmitted,
+    visibleCreatorPacks,
+    examStartedAtMs,
+    shuffleSeed,
+    packMcqAnswers,
+    authUser,
+    state.studentProfile.fullName,
+    state.settings.ownerName,
+    todayKey,
+    onRecordMockTest,
+  ]);
 
   const notify = (msg: string) => {
     setPlanNotice(msg);
@@ -2042,53 +2209,14 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                         state.settings.unlockedBatches.includes(matchedBatchMeta.tag)
                       ));
                     const isOpen = activePackId === pack.id;
+                    const examCfg = pack.examSettings;
+                    const marksPerQ = Number(examCfg?.marksPerQuestion ?? 1) || 1;
+                    const negPerQ = Number(examCfg?.negativeMarks ?? 0) || 0;
+                    const durationMins = Number(examCfg?.durationMinutes ?? 15) || 15;
+                    const isTimedActive = timedExamPackId === pack.id;
+                    const isExamLocked = Boolean(timedExamSubmitted[pack.id]);
 
-                    const resolvedPackItems = pack.items.map((item) => {
-                      let mcqOpts: string[] = [];
-                      let correctIndex = typeof item.correctIndex === 'number' ? item.correctIndex : 0;
-                      let explanationText = item.explanation || '';
-                      let displayQuestion = item.question;
-
-                      const hasInlineOrStructuredOpts =
-                        item.type === 'mcq' ||
-                        pack.contentType === 'mcq' ||
-                        (Array.isArray(item.options) && item.options.length >= 2) ||
-                        /[\(\[]?[A-Da-dক-ঘ1-4][\)\]\.\:]\s*/.test(`${item.question}\n${item.answer}`);
-
-                      if (hasInlineOrStructuredOpts) {
-                        if (Array.isArray(item.options) && item.options.length >= 2) {
-                          mcqOpts = item.options.map(stripLeadingOptionMarker).filter(Boolean);
-                        } else {
-                          const parsed = extractMcqOptionsFromText(`${item.question || ''}\n${item.answer || ''}`);
-                          mcqOpts = parsed.options.map(stripLeadingOptionMarker).filter(Boolean);
-                          if (parsed.questionPrefix && parsed.options.length >= 2) {
-                            displayQuestion = parsed.questionPrefix;
-                          }
-                          if (typeof item.correctIndex !== 'number') {
-                            correctIndex = parsed.correctIndex;
-                          }
-                          if (!explanationText && parsed.explanation) {
-                            explanationText = parsed.explanation;
-                          }
-                        }
-
-                        if (mcqOpts.length >= 2) {
-                          while (mcqOpts.length < 4) {
-                            mcqOpts.push('—');
-                          }
-                          mcqOpts = mcqOpts.slice(0, 4);
-                        }
-                      }
-
-                      return {
-                        item,
-                        displayQuestion,
-                        mcqOpts,
-                        correctIndex,
-                        explanationText,
-                        hasOptions: mcqOpts.length >= 2,
-                      };
-                    });
+                    const resolvedPackItems = resolveCreatorPackItems(pack, shuffleSeed);
 
                     const totalMcqCount = resolvedPackItems.filter((r) => r.hasOptions).length;
                     const answeredMcqCount = resolvedPackItems.filter(
@@ -2097,6 +2225,13 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                     const correctMcqCount = resolvedPackItems.filter(
                       (r) => r.hasOptions && packMcqAnswers[r.item.id] === r.correctIndex
                     ).length;
+                    const wrongMcqCount = Math.max(0, answeredMcqCount - correctMcqCount);
+                    const netScore =
+                      Math.round((correctMcqCount * marksPerQ - wrongMcqCount * negPerQ) * 100) / 100;
+                    const maxPossibleScore = Math.round(totalMcqCount * marksPerQ * 100) / 100;
+                    const mm = String(Math.floor(timedExamLeftSec / 60)).padStart(2, '0');
+                    const ss = String(timedExamLeftSec % 60).padStart(2, '0');
+                    const cloudStatus = examCloudStatus[pack.id];
 
                     return (
                       <div
@@ -2110,6 +2245,9 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                             <div className="text-[11px]" style={{ color: 'var(--fm-cyan)' }}>
                               {pack.subject} · {pack.level.toUpperCase()} · {pack.contentType.toUpperCase()} ({pack.items.length})
                               {pack.batchTag ? ` · ${pack.batchTag}` : ''}
+                              {totalMcqCount > 0 && examCfg
+                                ? ` · ⏱ ${durationMins}m · +${marksPerQ}/-${negPerQ}`
+                                : ''}
                             </div>
                           </div>
                           {batchLocked ? (
@@ -2118,13 +2256,44 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                               {isBn ? 'ব্যাচ কোড প্রয়োজন' : 'Batch Locked'}
                             </span>
                           ) : (
-                            <button
-                              type="button"
-                              onClick={() => setActivePackId(isOpen ? null : pack.id)}
-                              className="fm-btn-secondary px-3 py-1.5 text-xs font-bold cursor-pointer"
-                            >
-                              {isOpen ? (isBn ? 'বন্ধ করুন' : 'Close') : (isBn ? 'অনুশীলন শুরু' : 'Open Pack')}
-                            </button>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {totalMcqCount > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const nowAttempt = Date.now();
+                                    delete submittedAttemptRef.current[pack.id];
+                                    setExamStartedAtMs((prev) => ({ ...prev, [pack.id]: nowAttempt }));
+                                    setExamCloudStatus((prev) => {
+                                      const next = { ...prev };
+                                      delete next[pack.id];
+                                      return next;
+                                    });
+                                    setActivePackId(pack.id);
+                                    setShuffleSeed((s) => s + 1);
+                                    setPackMcqAnswers((prev) => {
+                                      const next = { ...prev };
+                                      resolvedPackItems.forEach((r) => delete next[r.item.id]);
+                                      return next;
+                                    });
+                                    setTimedExamSubmitted((prev) => ({ ...prev, [pack.id]: false }));
+                                    setTimedExamLeftSec(durationMins * 60);
+                                    setTimedExamPackId(pack.id);
+                                  }}
+                                  className="fm-btn-primary px-2.5 py-1.5 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Clock className="w-3 h-3" />
+                                  <span>{isBn ? `পরীক্ষা শুরু (${durationMins}মি.)` : `Start Exam (${durationMins}m)`}</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => setActivePackId(isOpen ? null : pack.id)}
+                                className="fm-btn-secondary px-3 py-1.5 text-xs font-bold cursor-pointer"
+                              >
+                                {isOpen ? (isBn ? 'বন্ধ করুন' : 'Close') : (isBn ? 'অনুশীলন শুরু' : 'Open Pack')}
+                              </button>
+                            </div>
                           )}
                         </div>
 
@@ -2133,18 +2302,82 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                             {totalMcqCount > 0 && (
                               <div
                                 className="px-3 py-2 rounded-lg border flex flex-wrap items-center justify-between gap-2 text-xs font-bold"
-                                style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
+                                style={{
+                                  background: 'var(--fm-surface)',
+                                  borderColor: isTimedActive ? 'var(--fm-gold)' : 'var(--fm-line)',
+                                }}
                               >
                                 <span style={{ color: 'var(--fm-cyan)' }}>
                                   {isBn
-                                    ? `উত্তর দিয়েছেন: ${answeredMcqCount}/${totalMcqCount}`
-                                    : `Answered: ${answeredMcqCount}/${totalMcqCount}`}
+                                    ? `উত্তর: ${answeredMcqCount}/${totalMcqCount} · সঠিক: ${correctMcqCount} · ভুল: ${wrongMcqCount}`
+                                    : `Answered: ${answeredMcqCount}/${totalMcqCount} · Right: ${correctMcqCount} · Wrong: ${wrongMcqCount}`}
                                 </span>
-                                <span style={{ color: 'var(--fm-green)' }}>
-                                  {isBn
-                                    ? `সঠিক: ${correctMcqCount} টি`
-                                    : `Score: ${correctMcqCount}/${totalMcqCount}`}
-                                </span>
+                                <div className="flex flex-wrap items-center gap-2.5">
+                                  {isTimedActive && (
+                                    <span
+                                      className="font-mono-num px-2 py-0.5 rounded border"
+                                      style={{
+                                        borderColor: timedExamLeftSec <= 60 ? 'var(--fm-red)' : 'var(--fm-gold)',
+                                        color: timedExamLeftSec <= 60 ? 'var(--fm-red)' : 'var(--fm-gold)',
+                                      }}
+                                    >
+                                      ⏱ {isExamLocked ? (isBn ? 'সময় শেষ / সাবমিটেড' : 'Submitted') : `${mm}:${ss}`}
+                                    </span>
+                                  )}
+                                  <span style={{ color: 'var(--fm-green)' }}>
+                                    {isBn
+                                      ? `নিট নম্বর: ${netScore}/${maxPossibleScore}`
+                                      : `Net Score: ${netScore}/${maxPossibleScore}`}
+                                  </span>
+                                  {!isExamLocked && (isTimedActive || answeredMcqCount > 0) && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (!examStartedAtMs[pack.id]) {
+                                          setExamStartedAtMs((prev) => ({
+                                            ...prev,
+                                            [pack.id]: Date.now() - Math.max(10, answeredMcqCount * 15) * 1000,
+                                          }));
+                                        }
+                                        setTimedExamSubmitted((p) => ({ ...p, [pack.id]: true }));
+                                      }}
+                                      className="px-2.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[11px] font-bold cursor-pointer"
+                                    >
+                                      {isBn ? 'সাবমিট ও রেজাল্ট পাঠান' : 'Submit Result'}
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            )}
+                            {isExamLocked && cloudStatus && (
+                              <div
+                                className="px-3 py-2 rounded-lg border text-[11px] font-bold"
+                                style={{
+                                  background:
+                                    cloudStatus === 'saved'
+                                      ? 'rgba(78, 205, 196, 0.12)'
+                                      : 'rgba(232, 201, 138, 0.1)',
+                                  borderColor:
+                                    cloudStatus === 'saved' ? 'var(--fm-green)' : 'var(--fm-gold)',
+                                  color:
+                                    cloudStatus === 'saved' ? 'var(--fm-green)' : 'var(--fm-gold)',
+                                }}
+                              >
+                                {cloudStatus === 'saving'
+                                  ? isBn
+                                    ? 'মেধাতালিকায় রেজাল্ট পাঠানো হচ্ছে...'
+                                    : 'Submitting result to Merit List...'
+                                  : cloudStatus === 'saved'
+                                    ? isBn
+                                      ? '✓ রেজাল্ট সফলভাবে সাবমিট ও ক্রিয়েটর মেধাতালিকায় যুক্ত হয়েছে!'
+                                      : '✓ Result submitted to live Creator Merit List!'
+                                    : cloudStatus === 'local-only'
+                                      ? isBn
+                                        ? '✓ লোকাল রিপোর্টে স্কোর সেভ হয়েছে (লাইভ মেধাতালিকার জন্য Google লগইন করুন)।'
+                                        : '✓ Saved locally (sign in with Google to appear on live Merit List).'
+                                      : isBn
+                                        ? 'লোকাল স্কোর সেভ হয়েছে; ক্লাউড সিঙ্ক ব্যর্থ হয়েছে।'
+                                        : 'Saved locally; cloud sync unavailable.'}
                               </div>
                             )}
                             {resolvedPackItems.map(({ item, displayQuestion, mcqOpts, correctIndex, explanationText, hasOptions }, qIdx) => {
@@ -2166,13 +2399,14 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                         const picked = ansPicked === oi;
                                         const isCorrect = oi === correctIndex;
                                         const answered = ansPicked !== undefined;
+                                        const revealResult = answered || isExamLocked;
                                         const labelLetter = isBn ? ['(ক)', '(খ)', '(গ)', '(ঘ)'][oi] || `(${oi + 1})` : ['(A)', '(B)', '(C)', '(D)'][oi] || `(${oi + 1})`;
 
                                         let btnBg = 'var(--fm-input)';
                                         let btnBorder = 'var(--fm-line)';
                                         let btnColor = 'var(--fm-text)';
 
-                                        if (answered) {
+                                        if (revealResult) {
                                           if (isCorrect) {
                                             btnBg = 'rgba(78, 205, 196, 0.15)';
                                             btnBorder = 'var(--fm-green)';
@@ -2188,7 +2422,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                           <button
                                             key={`${item.id}-${oi}`}
                                             type="button"
-                                            disabled={answered}
+                                            disabled={answered || isExamLocked}
                                             onClick={() => setPackMcqAnswers((p) => ({ ...p, [item.id]: oi }))}
                                             className="px-3 py-2 rounded-lg border text-left text-xs font-medium flex items-center justify-between gap-2 transition-all cursor-pointer disabled:cursor-default"
                                             style={{ background: btnBg, borderColor: btnBorder, color: btnColor }}
@@ -2197,8 +2431,8 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                               <span className="font-bold shrink-0 opacity-80">{labelLetter}</span>
                                               <span className="break-words">{opt}</span>
                                             </span>
-                                            {answered && isCorrect && <CheckCircle2 className="w-4 h-4 shrink-0" style={{ color: 'var(--fm-green)' }} />}
-                                            {answered && picked && !isCorrect && <X className="w-4 h-4 shrink-0" style={{ color: 'var(--fm-red)' }} />}
+                                            {revealResult && isCorrect && <CheckCircle2 className="w-4 h-4 shrink-0" style={{ color: 'var(--fm-green)' }} />}
+                                            {revealResult && picked && !isCorrect && <X className="w-4 h-4 shrink-0" style={{ color: 'var(--fm-red)' }} />}
                                           </button>
                                         );
                                       })}
@@ -2227,7 +2461,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                       </span>
                                     </button>
 
-                                    {hasOptions && ansPicked !== undefined && (
+                                    {!isExamLocked && hasOptions && ansPicked !== undefined && (
                                       <button
                                         type="button"
                                         onClick={() => setPackMcqAnswers((p) => {

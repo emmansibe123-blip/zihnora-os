@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Bell, Command, Lock, Menu, MoonStar, PanelLeftOpen, Play, ShieldCheck, X } from 'lucide-react';
+import { ArrowLeft, Bell, Command, Lock, Menu, MoonStar, PanelLeftOpen, Play, ShieldCheck, X } from 'lucide-react';
 import type {
   AcademicLevel,
   AcademicMode,
@@ -107,6 +107,8 @@ import {
   deleteCreatorPackFromFirestore,
   isVerifiedCreatorUser,
   publishCreatorPackToFirestore,
+  recordStudentAttendanceLogin,
+  recordStudentAttendanceLogout,
   signOutFirebase,
   subscribeCreatorPacks,
   syncStudyWorkspaceSummary,
@@ -161,6 +163,7 @@ export default function App() {
   const [creatorStudioOpen, setCreatorStudioOpen] = useState(false);
   const [fbUser, setFbUser] = useState<FirebaseUser | null>(null);
   const [fbAuthReady, setFbAuthReady] = useState(false);
+  const loginTrackedUidRef = useRef<string | null>(null);
   const [activeAuthId, setActiveAuthId] = useState<string | null>(() => getActiveAuthUserId());
   const [quickLockModalOpen, setQuickLockModalOpen] = useState(false);
   const [quickPassInput, setQuickPassInput] = useState('');
@@ -288,7 +291,7 @@ export default function App() {
     return () => unsub();
   }, []);
 
-  // Firestore User Profile Sync (when authenticated)
+  // Firestore User Profile & Student Attendance Sync (when authenticated)
   useEffect(() => {
     if (!fbAuthReady || !fbUser) return;
     void syncUserProfileToFirestore(
@@ -298,7 +301,16 @@ export default function App() {
     ).catch((err) => {
       console.error(err);
     });
-  }, [fbAuthReady, fbUser, state.settings.academicLevel, state.studentProfile.phone]);
+    if (fbUser.emailVerified && loginTrackedUidRef.current !== fbUser.uid) {
+      loginTrackedUidRef.current = fbUser.uid;
+      void recordStudentAttendanceLogin(
+        fbUser,
+        fbUser.displayName || state.studentProfile.fullName
+      ).catch((err) => {
+        console.error('Attendance login track error:', err);
+      });
+    }
+  }, [fbAuthReady, fbUser, state.settings.academicLevel, state.studentProfile.phone, state.studentProfile.fullName]);
 
   // Live Creator Packs Subscription (active for all students, guests & users)
   useEffect(() => {
@@ -948,6 +960,8 @@ export default function App() {
   };
 
   const handleSignOut = useCallback(() => {
+    const currentFbUser = fbUser;
+    loginTrackedUidRef.current = null;
     setActiveAuthUserId(null);
     setActiveAuthId(null);
     try {
@@ -977,9 +991,17 @@ export default function App() {
     setCreatorStudioOpen(false);
     setAuthVisible(true);
     if (typeof window !== 'undefined' && window.location.protocol !== 'file:') {
-      void signOutFirebase().catch(() => {});
+      if (currentFbUser && currentFbUser.emailVerified) {
+        void recordStudentAttendanceLogout(currentFbUser)
+          .catch(() => {})
+          .finally(() => {
+            void signOutFirebase().catch(() => {});
+          });
+      } else {
+        void signOutFirebase().catch(() => {});
+      }
     }
-  }, []);
+  }, [fbUser]);
 
   const handleLogManualStudy = useCallback((minutes: number, subj: string, label: string) => {
     const dateKey = getDateKey();
@@ -1509,6 +1531,26 @@ export default function App() {
         )}
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1360px] w-full mx-auto">
+          {activeNav !== 'dashboard' && (
+            <div
+              className="no-print mb-4 flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl border shadow-xs"
+              style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
+            >
+              <button
+                type="button"
+                onClick={() => setActiveNav('dashboard')}
+                className="fm-btn-secondary px-3.5 py-1.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                style={{ color: 'var(--fm-accent)' }}
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>{isBn ? '← ড্যাশবোর্ডে ফিরুন' : '← Back to Dashboard'}</span>
+              </button>
+              <span className="text-xs font-extrabold uppercase tracking-wider" style={{ color: 'var(--fm-muted)' }}>
+                {activeNav}
+              </span>
+            </div>
+          )}
+
           {activeNav === 'dashboard' && (
             <Dashboard
               state={state}
@@ -1918,6 +1960,7 @@ export default function App() {
                 }))
               }
               targetPackId={studyTargetPackId}
+              authUser={fbUser}
             />
           )}
 
@@ -2172,6 +2215,7 @@ export default function App() {
       <CreatorContentPopup
         language={state.settings.language}
         isAdmin={isAdmin}
+        authReady={fbAuthReady}
         onOpenPack={(targetId) => {
           setActiveNav('planner');
           setStudyTargetPackId(targetId);
@@ -2182,6 +2226,8 @@ export default function App() {
         <CreatorStudioModal
           language={state.settings.language}
           packs={state.creatorPacks}
+          creatorUser={fbUser}
+          cloudSyncReady={Boolean(fbUser && isVerifiedCreatorUser(fbUser))}
           onSavePack={handleSaveCreatorPack}
           onDeletePack={handleDeleteCreatorPack}
           onClose={() => setCreatorStudioOpen(false)}

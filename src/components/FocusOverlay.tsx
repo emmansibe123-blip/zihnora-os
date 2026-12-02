@@ -675,7 +675,11 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
                   autoFocus
                   value={answer}
                   onChange={(e) => setAnswer(e.target.value)}
-                  placeholder={isBn ? 'আপনার উত্তর লিখুন...' : 'Type your answer...'}
+                  placeholder={
+                    isBn
+                      ? 'উত্তর লিখুন (বাংলা / English / Banglish)...'
+                      : 'Type your answer (English / বাংলা / Banglish)...'
+                  }
                   className="fm-input w-full px-4 py-3 text-sm"
                 />
 

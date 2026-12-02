@@ -185,6 +185,184 @@
         }
       },
       "required": ["uid", "email", "createdAt"]
+    },
+    "StudentAttendance": {
+      "title": "Student Attendance Record",
+      "description": "Automatic student login/logout attendance tracking with privacy-masked Gmail.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "maskedEmail": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "loginCount": {
+          "type": "integer"
+        },
+        "logoutCount": {
+          "type": "integer"
+        },
+        "lastSeenDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10
+        },
+        "status": {
+          "type": "string",
+          "enum": ["login", "logout"]
+        },
+        "lastActiveAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "fullName",
+        "maskedEmail",
+        "loginCount",
+        "logoutCount",
+        "lastSeenDate",
+        "status",
+        "lastActiveAt"
+      ]
+    },
+    "ExamResult": {
+      "title": "Live Exam Result",
+      "description": "Immutable student exam submission for the Creator Merit List and Result Sheet.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "maskedEmail": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "packId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "examTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "score": {
+          "type": "number"
+        },
+        "maxScore": {
+          "type": "number"
+        },
+        "correctCount": {
+          "type": "integer"
+        },
+        "wrongCount": {
+          "type": "integer"
+        },
+        "totalQuestions": {
+          "type": "integer"
+        },
+        "percentage": {
+          "type": "number"
+        },
+        "durationSeconds": {
+          "type": "integer"
+        },
+        "submittedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "uid",
+        "studentName",
+        "maskedEmail",
+        "packId",
+        "examTitle",
+        "subject",
+        "score",
+        "maxScore",
+        "correctCount",
+        "wrongCount",
+        "totalQuestions",
+        "percentage",
+        "durationSeconds",
+        "submittedAt"
+      ]
+    },
+    "Announcement": {
+      "title": "Creator Live Announcement",
+      "description": "Pinned real-time notice banner published by Creator Admin for all students.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 1200
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["urgent", "exam", "info"]
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "title", "message", "priority", "active", "authorUid", "updatedAt"]
     }
   },
   "firestore": {
@@ -203,6 +381,18 @@
     "/creatorPacks/{packId}": {
       "schema": { "$ref": "#/entities/CreatorPack" },
       "description": "Study packs published by the verified Creator admin using native Firestore maps and arrays."
+    },
+    "/studentAttendance/{userId}": {
+      "schema": { "$ref": "#/entities/StudentAttendance" },
+      "description": "Automatic student login/logout attendance tracking with privacy-masked Gmail."
+    },
+    "/examResults/{resultId}": {
+      "schema": { "$ref": "#/entities/ExamResult" },
+      "description": "Immutable student exam submissions for Creator merit list."
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Pinned live announcement banner managed by verified Creator admin."
     },
     "/admins/{userId}": {
       "schema": { "$ref": "#/entities/AdminMarker" },

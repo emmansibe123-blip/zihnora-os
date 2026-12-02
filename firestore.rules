@@ -51,6 +51,14 @@ service cloud.firestore {
       return vis in ['public', 'batch'];
     }
 
+    function isValidAttendanceStatus(st) {
+      return st in ['login', 'logout'];
+    }
+
+    function isValidAnnouncementPriority(pr) {
+      return pr in ['urgent', 'exam', 'info'];
+    }
+
     // 3. Entity Validators (called on every create & update)
     function isValidUserPublicProfile(data, userId) {
       return data.keys().hasAll(['uid', 'displayName', 'academicLevel', 'updatedAt'])
@@ -147,6 +155,114 @@ service cloud.firestore {
         && data.updatedAt == request.time;
     }
 
+    function isValidStudentAttendance(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'fullName', 'maskedEmail', 'loginCount', 'logoutCount',
+          'lastSeenDate', 'status', 'lastActiveAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'fullName', 'maskedEmail', 'loginCount', 'logoutCount',
+          'lastSeenDate', 'status', 'lastActiveAt'
+        ])
+        && data.uid is string
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.fullName is string
+        && data.fullName.size() >= 1
+        && data.fullName.size() <= 120
+        && data.maskedEmail is string
+        && data.maskedEmail.size() >= 3
+        && data.maskedEmail.size() <= 120
+        && data.loginCount is int
+        && data.loginCount >= 0
+        && data.loginCount <= 1000000
+        && data.logoutCount is int
+        && data.logoutCount >= 0
+        && data.logoutCount <= 1000000
+        && data.lastSeenDate is string
+        && data.lastSeenDate.size() == 10
+        && data.lastSeenDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.status is string
+        && isValidAttendanceStatus(data.status)
+        && data.lastActiveAt == request.time;
+    }
+
+    function isValidExamResult(data, resultId) {
+      return data.keys().hasAll([
+          'id', 'uid', 'studentName', 'maskedEmail', 'packId', 'examTitle', 'subject',
+          'score', 'maxScore', 'correctCount', 'wrongCount', 'totalQuestions',
+          'percentage', 'durationSeconds', 'submittedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'uid', 'studentName', 'maskedEmail', 'packId', 'examTitle', 'subject',
+          'score', 'maxScore', 'correctCount', 'wrongCount', 'totalQuestions',
+          'percentage', 'durationSeconds', 'submittedAt'
+        ])
+        && data.id is string
+        && data.id == resultId
+        && isValidId(data.id)
+        && data.uid is string
+        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && data.studentName is string
+        && data.studentName.size() >= 1
+        && data.studentName.size() <= 120
+        && data.maskedEmail is string
+        && data.maskedEmail.size() >= 3
+        && data.maskedEmail.size() <= 120
+        && data.packId is string
+        && data.packId.size() >= 1
+        && data.packId.size() <= 128
+        && data.examTitle is string
+        && data.examTitle.size() >= 1
+        && data.examTitle.size() <= 180
+        && data.subject is string
+        && data.subject.size() >= 1
+        && data.subject.size() <= 80
+        && data.score is number
+        && data.score >= -1000
+        && data.score <= 10000
+        && data.maxScore is number
+        && data.maxScore > 0
+        && data.maxScore <= 10000
+        && data.correctCount is int
+        && data.correctCount >= 0
+        && data.correctCount <= 500
+        && data.wrongCount is int
+        && data.wrongCount >= 0
+        && data.wrongCount <= 500
+        && data.totalQuestions is int
+        && data.totalQuestions >= 1
+        && data.totalQuestions <= 500
+        && data.percentage is number
+        && data.percentage >= 0
+        && data.percentage <= 100
+        && data.durationSeconds is int
+        && data.durationSeconds >= 0
+        && data.durationSeconds <= 86400
+        && data.submittedAt == request.time;
+    }
+
+    function isValidAnnouncement(data, announcementId) {
+      return data.keys().hasAll(['id', 'title', 'message', 'priority', 'active', 'authorUid', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'message', 'priority', 'active', 'authorUid', 'updatedAt'])
+        && data.id is string
+        && data.id == announcementId
+        && isValidId(data.id)
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 160
+        && data.message is string
+        && data.message.size() <= 1200
+        && data.priority is string
+        && isValidAnnouncementPriority(data.priority)
+        && data.active is bool
+        && data.authorUid is string
+        && data.authorUid == request.auth.uid
+        && isValidId(data.authorUid)
+        && data.updatedAt == request.time;
+    }
+
     // 4. Collection Rules
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
@@ -233,6 +349,60 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt;
 
       allow delete: if isAdmin() && isValidId(packId);
+    }
+
+    match /studentAttendance/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidStudentAttendance(incoming(), userId);
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidStudentAttendance(incoming(), userId)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'fullName', 'maskedEmail', 'loginCount', 'logoutCount',
+          'lastSeenDate', 'status', 'lastActiveAt'
+        ])
+        && incoming().uid == existing().uid;
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    match /examResults/{resultId} {
+      allow get: if isValidId(resultId) && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
+      allow list: if isAdmin();
+
+      allow create: if isVerifiedUser()
+        && isValidId(resultId)
+        && isValidExamResult(incoming(), resultId);
+
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(resultId);
+    }
+
+    match /announcements/{announcementId} {
+      allow get: if announcementId == 'live' || isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if isAdmin()
+        && isValidId(announcementId)
+        && isValidAnnouncement(incoming(), announcementId);
+
+      allow update: if isAdmin()
+        && isValidId(announcementId)
+        && isValidAnnouncement(incoming(), announcementId)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'message', 'priority', 'active', 'updatedAt'
+        ])
+        && incoming().id == existing().id
+        && incoming().authorUid == existing().authorUid;
+
+      allow delete: if isAdmin() && isValidId(announcementId);
     }
 
     match /system/{docId} {

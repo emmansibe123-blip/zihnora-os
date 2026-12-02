@@ -377,7 +377,11 @@ export const ChallengeArena: React.FC<ChallengeArenaProps> = ({
               type="text"
               value={answer}
               onChange={(e) => setAnswer(e.target.value)}
-              placeholder={isBn ? 'আপনার উত্তর লিখুন...' : 'Type your solution...'}
+              placeholder={
+                isBn
+                  ? 'উত্তর লিখুন (বাংলা / English / Banglish)...'
+                  : 'Type your solution (English / বাংলা / Banglish)...'
+              }
               className="fm-input w-full px-4 py-3 text-sm"
             />
 

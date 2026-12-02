@@ -122,20 +122,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
     <>
       {mobileOpen && (
         <div
-          className="fixed inset-0 z-40 bg-black/50 backdrop-blur-xs md:hidden"
+          className="fixed inset-0 z-[55] bg-black/60 backdrop-blur-xs md:hidden"
           onClick={onCloseMobile}
         />
       )}
 
       <aside
         className={
-          'no-print fm-blur-panel fixed md:sticky top-0 left-0 z-50 h-screen shrink-0 flex flex-col border-r transition-all duration-300 ease-in-out w-[268px] p-4 ' +
+          'no-print fixed md:sticky top-0 left-0 z-[60] md:z-40 h-[100dvh] md:h-screen shrink-0 flex-col border-r w-[268px] p-4 ' +
           (mobileOpen
-            ? 'translate-x-0 opacity-100 pointer-events-auto visible overflow-y-auto '
-            : '-translate-x-full opacity-0 pointer-events-none invisible overflow-hidden ') +
+            ? 'flex overflow-y-auto '
+            : 'max-md:hidden ') +
           (desktopOpen
-            ? 'md:visible md:translate-x-0 md:w-[268px] md:p-4 md:opacity-100 md:pointer-events-auto md:overflow-visible '
-            : 'md:translate-x-0 md:w-0 md:p-0 md:border-r-0 md:opacity-0 md:pointer-events-none md:overflow-hidden')
+            ? 'md:flex md:w-[268px] md:p-4 md:overflow-hidden '
+            : 'md:hidden ')
         }
         style={{
           background: mobileOpen ? 'var(--fm-surface)' : 'var(--fm-sidebar)',
@@ -194,7 +194,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {/* Owner Profile & Language Switcher */}
         <div
-          className="mt-3.5 p-2.5 rounded-xl border flex items-center gap-2.5"
+          className="mt-3.5 p-2.5 rounded-xl border flex items-center gap-2.5 shrink-0"
           style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
         >
           <button
@@ -240,7 +240,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         {/* Navigation */}
-        <nav className="mt-4 flex-1 overflow-y-auto space-y-4 pr-0.5">
+        <nav className="mt-4 flex-1 min-h-0 overflow-y-auto space-y-4 pr-0.5">
           <div>
             <div
               className={

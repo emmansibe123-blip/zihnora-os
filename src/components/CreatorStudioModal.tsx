@@ -1,10 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import type { User as FirebaseUser } from 'firebase/auth';
 import {
+  Award,
   BookOpen,
   Bot,
   Check,
   CheckCircle2,
+  ClipboardList,
   Copy,
+  Download,
   Edit3,
   Eye,
   FileDown,
@@ -13,6 +17,7 @@ import {
   Layers,
   Loader2,
   Lock,
+  Megaphone,
   Plus,
   RefreshCw,
   Search,
@@ -21,6 +26,7 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  Users,
   X,
 } from 'lucide-react';
 import type {
@@ -37,10 +43,61 @@ import {
   loadCustomBatches,
   saveCustomBatches,
 } from '../utils/storage';
+import {
+  getLocalDateKey,
+  publishLiveAnnouncementToFirestore,
+  subscribeExamResults,
+  subscribeLiveAnnouncement,
+  subscribeStudentAttendance,
+  type AnnouncementPriority,
+  type ExamResultRecord,
+  type LiveAnnouncement,
+  type StudentAttendanceRecord,
+} from '../firebase';
+
+function downloadUtf8Csv(filename: string, headers: string[], rows: Array<Array<string | number>>) {
+  const escapeCell = (val: string | number) => {
+    const str = String(val ?? '');
+    if (/[",\n\r]/.test(str)) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  };
+  const csvBody = [
+    headers.map(escapeCell).join(','),
+    ...rows.map((r) => r.map(escapeCell).join(',')),
+  ].join('\r\n');
+  const blob = new Blob(['\uFEFF' + csvBody], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function formatOrdinalRank(rank: number): string {
+  const mod100 = rank % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${rank}th`;
+  switch (rank % 10) {
+    case 1:
+      return `${rank}st`;
+    case 2:
+      return `${rank}nd`;
+    case 3:
+      return `${rank}rd`;
+    default:
+      return `${rank}th`;
+  }
+}
 
 interface CreatorStudioModalProps {
   language: Language;
   packs: CreatorContentPack[];
+  creatorUser?: FirebaseUser | null;
+  cloudSyncReady?: boolean;
   onSavePack: (pack: CreatorContentPack) => void;
   onDeletePack: (id: string) => void;
   onClose: () => void;
@@ -361,6 +418,8 @@ export function parseRawContentToItems(
 export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
   language,
   packs,
+  creatorUser = null,
+  cloudSyncReady = false,
   onSavePack,
   onDeletePack,
   onClose,
@@ -368,13 +427,30 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
   const isBn = language === 'bn';
 
   // Navigation tab in Creator Studio
-  const [studioTab, setStudioTab] = useState<'editor' | 'ai' | 'settings'>('editor');
+  const [studioTab, setStudioTab] = useState<
+    'editor' | 'ai' | 'settings' | 'attendance' | 'results' | 'notice'
+  >('editor');
   const [panelView, setPanelView] = useState<'packs' | 'batches'>('packs');
   const [packFilter, setPackFilter] = useState<'published' | 'draft'>('published');
   const [packSearch, setPackSearch] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  // Live Attendance Sheet, Exam Results & Notice Banner States
+  const [attendanceRows, setAttendanceRows] = useState<StudentAttendanceRecord[]>([]);
+  const [attendanceSearch, setAttendanceSearch] = useState('');
+  const [attendanceFilter, setAttendanceFilter] = useState<'all' | 'present' | 'absent'>('all');
+  const [examResults, setExamResults] = useState<ExamResultRecord[]>([]);
+  const [resultExamFilter, setResultExamFilter] = useState<string>('ALL');
+  const [resultSearch, setResultSearch] = useState('');
+  const [liveNotice, setLiveNotice] = useState<LiveAnnouncement | null>(null);
+  const [noticeTitle, setNoticeTitle] = useState('');
+  const [noticeMessage, setNoticeMessage] = useState('');
+  const [noticePriority, setNoticePriority] = useState<AnnouncementPriority>('exam');
+  const [noticeBusy, setNoticeBusy] = useState(false);
 
   // Editing Pack Fields
   const [packId, setPackId] = useState<string | null>(null);
+  const [editingCreatedAt, setEditingCreatedAt] = useState<number | null>(null);
   const [title, setTitle] = useState('');
   const [subject, setSubject] = useState('Physics');
   const [level, setLevel] = useState<AcademicLevel>('hsc');
@@ -384,6 +460,7 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
   const [sourceFileName, setSourceFileName] = useState<string>('');
   const [previewItems, setPreviewItems] = useState<CreatorQuestionItem[]>([]);
   const [statusMsg, setStatusMsg] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
+  const [ocrBusy, setOcrBusy] = useState(false);
 
   // Exam Settings
   const [examDuration, setExamDuration] = useState<number>(15);
@@ -412,6 +489,33 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
   useEffect(() => {
     setAllBatchesList(getAllBatches());
   }, [customBatchesList]);
+
+  // Real-time Attendance, Exam Results & Live Announcement subscriptions
+  useEffect(() => {
+    const unsubAtt = subscribeStudentAttendance(
+      creatorUser,
+      (rows) => setAttendanceRows(rows),
+      (err) => console.error('Attendance sync error:', err)
+    );
+    const unsubRes = subscribeExamResults(
+      creatorUser,
+      (rows) => setExamResults(rows),
+      (err) => console.error('Exam results sync error:', err)
+    );
+    const unsubNotice = subscribeLiveAnnouncement((notice) => {
+      setLiveNotice(notice);
+      if (notice) {
+        setNoticeTitle((prev) => (prev ? prev : notice.title));
+        setNoticeMessage((prev) => (prev ? prev : notice.message));
+        setNoticePriority(notice.priority);
+      }
+    });
+    return () => {
+      unsubAtt();
+      unsubRes();
+      unsubNotice();
+    };
+  }, [creatorUser]);
 
   // Handle parsing text into preview items
   const handleAutoConvert = () => {
@@ -488,6 +592,116 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
         text: isBn ? 'ফাইলটি পড়তে সমস্যা হয়েছে।' : 'Failed to read file content.',
         type: 'error',
       });
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  // Handle Image / Question Paper Photo Upload via AI Vision OCR
+  const handleImageUploadToPack = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setSourceFileName(file.name);
+    if (!title.trim()) {
+      setTitle(file.name.replace(/\.[^.]+$/, ''));
+    }
+
+    setOcrBusy(true);
+    setStatusMsg(null);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Failed to read image'));
+        reader.readAsDataURL(file);
+      });
+      const base64Data = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+      const mimeType = file.type || 'image/jpeg';
+
+      const res = await fetch(`${API_BASE}/api/ai/assist`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: contentType === 'mcq' ? 'mcq' : contentType === 'cq' ? 'cq' : 'notes',
+          subject,
+          academicLevel: level,
+          language: isBn ? 'bn' : 'en',
+          count: Math.min(20, Math.max(5, aiCount)),
+          image: { mimeType, data: base64Data },
+          prompt:
+            contentType === 'mcq'
+              ? 'Extract every MCQ visible in this question paper image accurately with all 4 options, correct answer index, and brief explanation.'
+              : contentType === 'cq'
+                ? 'Extract the creative questions (CQ stem + ক, খ, গ, ঘ) and model answers from this image.'
+                : 'Transcribe and structure the study notes or short questions from this image clearly.',
+        }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || `AI Vision returned ${res.status}`);
+      }
+
+      const rawQuestions = Array.isArray(data?.questions)
+        ? data.questions
+        : Array.isArray(data?.mcqs)
+          ? data.mcqs
+          : null;
+
+      if (contentType === 'mcq' && rawQuestions && rawQuestions.length > 0) {
+        const generatedItems: CreatorQuestionItem[] = rawQuestions.map((q: any, i: number) => {
+          const opts: string[] =
+            Array.isArray(q.options) && q.options.length >= 2
+              ? q.options.slice(0, 4)
+              : ['অপশন ক', 'অপশন খ', 'অপশন গ', 'অপশন ঘ'];
+          while (opts.length < 4) opts.push('—');
+          const correctIdx = typeof q.correctIndex === 'number' ? q.correctIndex : 0;
+          return {
+            id: `ocr-item-${Date.now()}-${i}`,
+            type: 'mcq',
+            question: q.question || `Question ${i + 1}`,
+            options: opts,
+            correctIndex: correctIdx,
+            answer: opts[correctIdx] || opts[0],
+            explanation: q.explanation || '',
+          };
+        });
+        setPreviewItems(generatedItems);
+        setRawText(
+          generatedItems
+            .map((item, idx) => {
+              const letter = ['A', 'B', 'C', 'D'][item.correctIndex ?? 0] || 'A';
+              return `${idx + 1}. ${item.question}\nA) ${item.options?.[0]}\nB) ${item.options?.[1]}\nC) ${item.options?.[2]}\nD) ${item.options?.[3]}\nAns: ${letter}\nExp: ${item.explanation || ''}`;
+            })
+            .join('\n\n')
+        );
+        setStatusMsg({
+          text: isBn
+            ? `ছবি থেকে ${generatedItems.length}টি MCQ অটো-এক্সট্র্যাক্ট হয়েছে!`
+            : `Extracted ${generatedItems.length} MCQs from photo!`,
+          type: 'success',
+        });
+      } else if (data?.text) {
+        const parsed = parseRawContentToItems(data.text, contentType);
+        setRawText(data.text);
+        setPreviewItems(parsed);
+        setStatusMsg({
+          text: isBn
+            ? `ছবি থেকে ${parsed.length}টি আইটেম সফলভাবে কনভার্ট হয়েছে!`
+            : `Extracted ${parsed.length} items from photo!`,
+          type: 'success',
+        });
+      } else {
+        throw new Error(isBn ? 'ছবি থেকে কোনো প্রশ্ন পাওয়া যায়নি।' : 'No questions could be extracted from the image.');
+      }
+    } catch (err) {
+      setStatusMsg({
+        text: err instanceof Error ? err.message : isBn ? 'ছবি প্রসেস করা যায়নি।' : 'Could not process image.',
+        type: 'error',
+      });
+    } finally {
+      setOcrBusy(false);
     }
   };
 
@@ -505,7 +719,11 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
     setStatusMsg(null);
 
     try {
-      const promptCombined = `${aiTopic.trim()}${aiCustomPrompt.trim() ? `. Focus: ${aiCustomPrompt.trim()}` : ''}`;
+      const typeDirective =
+        contentType === 'sq'
+          ? `Generate ${aiCount} crisp Bangladeshi board-standard Short Questions (SQ) with direct model answers separated by blank lines.`
+          : '';
+      const promptCombined = `${aiTopic.trim()}${aiCustomPrompt.trim() ? `. Focus: ${aiCustomPrompt.trim()}` : ''}${typeDirective ? `. ${typeDirective}` : ''}`;
       const res = await fetch(`${API_BASE}/api/ai/assist`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -519,11 +737,11 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
         }),
       });
 
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(`AI Server responded with ${res.status}`);
+        throw new Error(data?.error || `AI Server responded with ${res.status}`);
       }
 
-      const data = await res.json();
       const rawQuestions = Array.isArray(data?.questions)
         ? data.questions
         : Array.isArray(data?.mcqs)
@@ -571,18 +789,28 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
         const parsed = parseRawContentToItems(data.text, contentType);
         setRawText(data.text);
         setPreviewItems(parsed);
+        if (!title.trim()) {
+          setTitle(`${aiTopic.trim()} — ${contentType.toUpperCase()}`);
+        }
         setStudioTab('editor');
         setStatusMsg({
-          text: isBn ? 'AI থেকে কনটেন্ট প্রস্তুত করা হয়েছে!' : 'Content generated from AI!',
+          text: isBn
+            ? `AI থেকে ${parsed.length}টি ${contentType.toUpperCase()} কনটেন্ট প্রস্তুত হয়েছে!`
+            : `Generated ${parsed.length} ${contentType.toUpperCase()} items from AI!`,
           type: 'success',
         });
+      } else {
+        throw new Error(isBn ? 'AI থেকে কোনো কনটেন্ট পাওয়া যায়নি।' : 'AI returned empty content.');
       }
     } catch (err) {
       console.error(err);
       setStatusMsg({
-        text: isBn
-          ? 'AI সার্ভার থেকে প্রশ্ন জেনারেট করা যায়নি। নেটওয়ার্ক চেক করে আবার চেষ্টা করুন।'
-          : 'Could not generate questions via AI. Please check server connection.',
+        text:
+          err instanceof Error && err.message
+            ? err.message
+            : isBn
+              ? 'AI সার্ভার থেকে প্রশ্ন জেনারেট করা যায়নি। নেটওয়ার্ক চেক করে আবার চেষ্টা করুন।'
+              : 'Could not generate questions via AI. Please check server connection.',
         type: 'error',
       });
     } finally {
@@ -626,6 +854,26 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
     });
   };
 
+  const handleUpdateItemAnswer = (itemIndex: number, newAnswer: string) => {
+    setPreviewItems((prev) => {
+      const next = [...prev];
+      next[itemIndex] = { ...next[itemIndex], answer: newAnswer };
+      return next;
+    });
+  };
+
+  const handleUpdateItemSubQuestions = (itemIndex: number, rawLines: string) => {
+    setPreviewItems((prev) => {
+      const next = [...prev];
+      const lines = rawLines.split('\n').map((l) => l.trim()).filter(Boolean);
+      next[itemIndex] = {
+        ...next[itemIndex],
+        subQuestions: lines.length > 0 ? lines : undefined,
+      };
+      return next;
+    });
+  };
+
   const handleUpdateItemExplanation = (itemIndex: number, newExp: string) => {
     setPreviewItems((prev) => {
       const next = [...prev];
@@ -642,13 +890,27 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
     const newItem: CreatorQuestionItem = {
       id: `citem-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       type: contentType,
-      question: isBn ? 'নতুন প্রশ্ন লিখুন...' : 'Enter new question here...',
+      question:
+        contentType === 'note'
+          ? isBn ? 'নোটের শিরোনাম লিখুন...' : 'Enter note heading...'
+          : isBn ? 'নতুন প্রশ্ন লিখুন...' : 'Enter new question here...',
       options: contentType === 'mcq' ? ['অপশন ক', 'অপশন খ', 'অপশন গ', 'অপশন ঘ'] : undefined,
-      correctIndex: 0,
-      answer: '',
+      correctIndex: contentType === 'mcq' ? 0 : undefined,
+      subQuestions: contentType === 'cq' ? ['ক) ...', 'খ) ...', 'গ) ...', 'ঘ) ...'] : undefined,
+      answer: contentType === 'mcq' ? '' : isBn ? 'সঠিক উত্তর / নোটের বিবরণ লিখুন...' : 'Enter answer / note details...',
       explanation: '',
     };
     setPreviewItems((prev) => [...prev, newItem]);
+  };
+
+  const handleResetEditor = () => {
+    setPackId(null);
+    setEditingCreatedAt(null);
+    setTitle('');
+    setRawText('');
+    setSourceFileName('');
+    setPreviewItems([]);
+    setStatusMsg(null);
   };
 
   // Publish / Save Pack
@@ -671,8 +933,9 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
       shuffleOptions: examShuffle,
     };
 
+    const nowMs = Date.now();
     const pack: CreatorContentPack = {
-      id: packId || `pack-${Date.now()}`,
+      id: packId || `pack-${nowMs}`,
       title: title.trim(),
       subject: subject.trim() || 'General',
       level,
@@ -682,12 +945,13 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
       rawSourceName: sourceFileName || undefined,
       examSettings,
       status: finalStatus,
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
+      createdAt: editingCreatedAt || nowMs,
+      updatedAt: nowMs,
     };
 
     onSavePack(pack);
     setPackId(null);
+    setEditingCreatedAt(null);
     setTitle('');
     setRawText('');
     setSourceFileName('');
@@ -695,7 +959,9 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
     setStatusMsg({
       text: finalStatus === 'draft'
         ? (isBn ? 'ড্রাফট হিসেবে সংরক্ষণ করা হয়েছে!' : 'Saved as draft!')
-        : (isBn ? 'নতুন কনটেন্ট প্যাক সফলভাবে পাবলিশ হয়েছে এবং ইউজারের কাছে নোটিফিকেশন পৌঁছেছে!' : 'Published live & broadcast to all users!'),
+        : cloudSyncReady
+          ? (isBn ? 'নতুন কনটেন্ট প্যাক ক্লাউডে পাবলিশ হয়েছে এবং সকল স্টুডেন্টের কাছে পৌঁছে গেছে!' : 'Published live to cloud & broadcast to all students!')
+          : (isBn ? 'লোকাল স্টোরেজে সেভ হয়েছে! সব স্টুডেন্টের ফোনে পাঠাতে Creator Gmail দিয়ে Google লগইন করুন।' : 'Saved locally! Sign in with Creator Gmail to sync live to all students.'),
       type: 'success',
     });
   };
@@ -703,16 +969,28 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
   // Edit existing pack
   const handleEditPack = (p: CreatorContentPack) => {
     setPackId(p.id);
+    setEditingCreatedAt(p.createdAt || null);
     setTitle(p.title);
     setSubject(p.subject);
     setLevel(p.level);
     setBatchTag(p.batchTag);
     setContentType(p.contentType);
     setPreviewItems(p.items);
+    const restoredRaw = p.items
+      .map((item, idx) => {
+        if (item.type === 'mcq' && item.options && item.options.length > 0) {
+          const letter = ['A', 'B', 'C', 'D'][item.correctIndex ?? 0] || 'A';
+          return `${idx + 1}. ${item.question}\nA) ${item.options[0] || ''}\nB) ${item.options[1] || ''}\nC) ${item.options[2] || ''}\nD) ${item.options[3] || ''}\nAns: ${letter}${item.explanation ? `\nExp: ${item.explanation}` : ''}`;
+        }
+        const subs = item.subQuestions?.length ? `\n${item.subQuestions.join('\n')}` : '';
+        return `${idx + 1}. ${item.question}${subs}\n${item.answer || ''}`;
+      })
+      .join('\n\n');
+    setRawText(restoredRaw);
     if (p.examSettings) {
       setExamDuration(p.examSettings.durationMinutes || 15);
       setExamMarks(p.examSettings.marksPerQuestion || 1);
-      setExamNegative(p.examSettings.negativeMarks || 0.25);
+      setExamNegative(p.examSettings.negativeMarks ?? 0.25);
       setExamShuffle(Boolean(p.examSettings.shuffleOptions));
     }
     setPackStatus(p.status || 'published');
@@ -789,6 +1067,98 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
       .filter((p) => !q || p.title.toLowerCase().includes(q) || p.subject.toLowerCase().includes(q) || p.batchTag.toLowerCase().includes(q));
   }, [packs, packFilter, packSearch]);
 
+  const todayKey = getLocalDateKey();
+
+  const attendanceSummary = useMemo(() => {
+    const total = attendanceRows.length;
+    const present = attendanceRows.filter((r) => r.lastSeenDate === todayKey).length;
+    const absent = Math.max(0, total - present);
+    return { total, present, absent };
+  }, [attendanceRows, todayKey]);
+
+  const filteredAttendanceRows = useMemo(() => {
+    const q = attendanceSearch.trim().toLowerCase();
+    return attendanceRows.filter((r) => {
+      const isPresent = r.lastSeenDate === todayKey;
+      if (attendanceFilter === 'present' && !isPresent) return false;
+      if (attendanceFilter === 'absent' && isPresent) return false;
+      if (!q) return true;
+      return (
+        r.fullName.toLowerCase().includes(q) ||
+        r.maskedEmail.toLowerCase().includes(q)
+      );
+    });
+  }, [attendanceRows, attendanceFilter, attendanceSearch, todayKey]);
+
+  const distinctExamTitles = useMemo(() => {
+    return Array.from(new Set(examResults.map((r) => r.examTitle))).filter(Boolean);
+  }, [examResults]);
+
+  const filteredExamResults = useMemo(() => {
+    const q = resultSearch.trim().toLowerCase();
+    return examResults.filter((r) => {
+      if (resultExamFilter !== 'ALL' && r.examTitle !== resultExamFilter) return false;
+      if (!q) return true;
+      return (
+        r.studentName.toLowerCase().includes(q) ||
+        r.maskedEmail.toLowerCase().includes(q) ||
+        r.examTitle.toLowerCase().includes(q) ||
+        r.subject.toLowerCase().includes(q)
+      );
+    });
+  }, [examResults, resultExamFilter, resultSearch]);
+
+  const handlePublishNotice = async (active: boolean) => {
+    if (!creatorUser || !cloudSyncReady) {
+      setStatusMsg({
+        text: isBn
+          ? 'লাইভ নোটিশ পাঠাতে Creator Gmail দিয়ে Google লগইন থাকা প্রয়োজন।'
+          : 'Sign in with verified Creator Gmail to publish live notices.',
+        type: 'error',
+      });
+      return;
+    }
+    if (active && !noticeTitle.trim() && !noticeMessage.trim()) {
+      setStatusMsg({
+        text: isBn ? 'নোটিশের শিরোনাম বা বার্তা লিখুন।' : 'Enter a notice title or message.',
+        type: 'error',
+      });
+      return;
+    }
+    setNoticeBusy(true);
+    try {
+      await publishLiveAnnouncementToFirestore(
+        {
+          title: noticeTitle.trim() || (isBn ? 'ZIHNORA লাইভ নোটিশ' : 'ZIHNORA Live Notice'),
+          message: noticeMessage.trim(),
+          priority: noticePriority,
+          active,
+        },
+        creatorUser
+      );
+      setStatusMsg({
+        text: active
+          ? isBn
+            ? '📢 লাইভ নোটিশ সকল শিক্ষার্থীর ড্যাশবোর্ডে পাঠানো হয়েছে!'
+            : '📢 Live announcement pushed to all students!'
+          : isBn
+            ? 'লাইভ নোটিশটি বন্ধ করা হয়েছে।'
+            : 'Live announcement turned off.',
+        type: 'success',
+      });
+    } catch {
+      setStatusMsg({
+        text: isBn ? 'নোটিশ পাঠাতে সমস্যা হয়েছে।' : 'Failed to update live announcement.',
+        type: 'error',
+      });
+    } finally {
+      setNoticeBusy(false);
+    }
+  };
+
+  const isDataSheetTab =
+    studioTab === 'attendance' || studioTab === 'results' || studioTab === 'notice';
+
   return (
     <div
       className="no-print fixed inset-0 z-[195] bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 overflow-y-auto"
@@ -800,22 +1170,36 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
         style={{ background: 'var(--fm-surface)' }}
       >
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-4" style={{ borderColor: 'var(--fm-line)' }}>
-          <div>
-            <h2 className="font-display text-xl sm:text-2xl font-extrabold flex items-center gap-2.5">
-              <Sparkles className="w-6 h-6" style={{ color: 'var(--fm-gold)' }} />
-              <span>{isBn ? 'ক্রিয়েটর কনটেন্ট ও অটো-কনভার্টার স্টুডিও Pro' : 'Creator Content & Auto-Converter Studio Pro'}</span>
-            </h2>
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b pb-4" style={{ borderColor: 'var(--fm-line)' }}>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="font-display text-lg sm:text-2xl font-extrabold flex items-center gap-2">
+                <Sparkles className="w-5 h-5 sm:w-6 sm:h-6 shrink-0" style={{ color: 'var(--fm-gold)' }} />
+                <span>{isBn ? 'ক্রিয়েটর কনটেন্ট ও অটো-কনভার্টার স্টুডিও Pro' : 'Creator Content & Auto-Converter Studio Pro'}</span>
+              </h2>
+              <span
+                className="text-[11px] font-bold px-2.5 py-0.5 rounded-full border"
+                style={{
+                  background: cloudSyncReady ? 'rgba(78, 205, 196, 0.12)' : 'rgba(232, 201, 138, 0.12)',
+                  borderColor: cloudSyncReady ? 'var(--fm-green)' : 'var(--fm-gold)',
+                  color: cloudSyncReady ? 'var(--fm-green)' : 'var(--fm-gold)',
+                }}
+              >
+                {cloudSyncReady
+                  ? isBn ? '☁️ ক্লাউড সিঙ্ক সক্রিয়' : '☁️ Cloud Sync Live'
+                  : isBn ? '⚠️ লোকাল মোড (Google লগইন নেই)' : '⚠️ Local Mode Only'}
+              </span>
+            </div>
             <p className="text-xs mt-1" style={{ color: 'var(--fm-muted)' }}>
               {isBn
-                ? 'MCQ, CQ, SQ ও নোট অটো-কনভার্ট, AI টপিক জেনারেটর, পরীক্ষার টাইমার সেটিংস এবং রিয়েল-টাইম ব্যাচ পাবলিশিং'
-                : 'Auto-convert MCQ/CQ, AI topic generation, exam timing controls, and instant multi-batch broadcasting.'}
+                ? 'MCQ, CQ, SQ ও নোট অটো-কনভার্ট, ছবির প্রশ্ন থেকে OCR কনভার্টার, AI টপিক জেনারেটর এবং টাইমড এক্সাম পাবলিশিং'
+                : 'Auto-convert MCQ/CQ/SQ/Notes, Image-to-Question OCR, AI topic generator, timed exam controls, and live batch publishing.'}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-xl cursor-pointer hover:opacity-80"
+            className="p-2 rounded-xl cursor-pointer hover:opacity-80 shrink-0"
             style={{ background: 'var(--fm-input)', color: 'var(--fm-muted)' }}
           >
             <X className="w-5 h-5" />
@@ -824,11 +1208,11 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
 
         {/* Studio Sub-Tabs */}
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2 p-1 rounded-xl border" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
+          <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-xl border" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
             <button
               type="button"
               onClick={() => setStudioTab('editor')}
-              className="px-3.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              className="px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer"
               style={{
                 background: studioTab === 'editor' ? 'var(--fm-accent)' : 'transparent',
                 color: studioTab === 'editor' ? 'var(--fm-accent-text)' : 'var(--fm-muted)',
@@ -840,7 +1224,7 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
             <button
               type="button"
               onClick={() => setStudioTab('ai')}
-              className="px-3.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              className="px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer"
               style={{
                 background: studioTab === 'ai' ? 'var(--fm-accent)' : 'transparent',
                 color: studioTab === 'ai' ? 'var(--fm-accent-text)' : 'var(--fm-muted)',
@@ -852,7 +1236,7 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
             <button
               type="button"
               onClick={() => setStudioTab('settings')}
-              className="px-3.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              className="px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer"
               style={{
                 background: studioTab === 'settings' ? 'var(--fm-accent)' : 'transparent',
                 color: studioTab === 'settings' ? 'var(--fm-accent-text)' : 'var(--fm-muted)',
@@ -861,25 +1245,77 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
               <Settings className="w-3.5 h-3.5" />
               <span>{isBn ? 'পরীক্ষার সেটিংস' : 'Exam Settings'}</span>
             </button>
+            <button
+              type="button"
+              onClick={() => setStudioTab('attendance')}
+              className="px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              style={{
+                background: studioTab === 'attendance' ? 'var(--fm-accent)' : 'transparent',
+                color: studioTab === 'attendance' ? 'var(--fm-accent-text)' : 'var(--fm-muted)',
+              }}
+            >
+              <ClipboardList className="w-3.5 h-3.5" />
+              <span>{isBn ? `📋 অ্যাটেনডেন্স শিট (${attendanceSummary.present})` : `📋 Attendance (${attendanceSummary.present})`}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setStudioTab('results')}
+              className="px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              style={{
+                background: studioTab === 'results' ? 'var(--fm-accent)' : 'transparent',
+                color: studioTab === 'results' ? 'var(--fm-accent-text)' : 'var(--fm-muted)',
+              }}
+            >
+              <Award className="w-3.5 h-3.5" />
+              <span>{isBn ? `🏆 এক্সাম রেজাল্ট শিট (${examResults.length})` : `🏆 Exam Results (${examResults.length})`}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setStudioTab('notice')}
+              className="px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              style={{
+                background: studioTab === 'notice' ? 'var(--fm-accent)' : 'transparent',
+                color: studioTab === 'notice' ? 'var(--fm-accent-text)' : 'var(--fm-muted)',
+              }}
+            >
+              <Megaphone className="w-3.5 h-3.5" />
+              <span>{isBn ? '📢 লাইভ নোটিশ' : '📢 Live Notice'}</span>
+            </button>
           </div>
 
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => handlePublishPack('draft')}
-              className="fm-btn-secondary px-3.5 py-1.5 text-xs font-bold cursor-pointer"
-            >
-              {isBn ? 'ড্রাফট সেভ করুন' : 'Save Draft'}
-            </button>
-            <button
-              type="button"
-              onClick={() => handlePublishPack('published')}
-              className="fm-btn-primary px-4 py-1.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-            >
-              <Send className="w-3.5 h-3.5" />
-              <span>{isBn ? 'পাবলিশ করুন (Live Push)' : 'Publish Live to Users'}</span>
-            </button>
-          </div>
+          {!isDataSheetTab && (
+            <div className="flex flex-wrap items-center gap-2">
+              {packId && (
+                <button
+                  type="button"
+                  onClick={handleResetEditor}
+                  className="fm-btn-secondary px-3 py-1.5 text-xs font-bold cursor-pointer"
+                  style={{ color: 'var(--fm-gold)' }}
+                >
+                  {isBn ? '+ নতুন প্যাক' : '+ New Pack'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => handlePublishPack('draft')}
+                className="fm-btn-secondary px-3.5 py-1.5 text-xs font-bold cursor-pointer"
+              >
+                {isBn ? 'ড্রাফট সেভ করুন' : 'Save Draft'}
+              </button>
+              <button
+                type="button"
+                onClick={() => handlePublishPack('published')}
+                className="fm-btn-primary px-4 py-1.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>
+                  {packId
+                    ? isBn ? 'আপডেট ও লাইভ পুশ' : 'Update & Push Live'
+                    : isBn ? 'পাবলিশ করুন (Live Push)' : 'Publish Live to Users'}
+                </span>
+              </button>
+            </div>
+          )}
         </div>
 
         {statusMsg && (
@@ -896,7 +1332,380 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
           </div>
         )}
 
-        {/* 2-Column Main Workspace */}
+        {/* TAB 4: Automatic Student Attendance & Login Sheet */}
+        {studioTab === 'attendance' && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="p-4 rounded-xl border" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
+                <div className="text-[11px] font-bold flex items-center gap-1.5" style={{ color: 'var(--fm-muted)' }}>
+                  <Users className="w-3.5 h-3.5" />
+                  <span>{isBn ? 'মোট নিবন্ধিত শিক্ষার্থী' : 'Total Tracked Students'}</span>
+                </div>
+                <div className="font-mono-num text-2xl font-extrabold mt-1" style={{ color: 'var(--fm-cyan)' }}>
+                  {attendanceSummary.total}
+                </div>
+              </div>
+              <div className="p-4 rounded-xl border" style={{ background: 'rgba(34, 197, 94, 0.08)', borderColor: 'rgba(34, 197, 94, 0.35)' }}>
+                <div className="text-[11px] font-bold text-emerald-400">
+                  ● {isBn ? `আজ Present (${todayKey})` : `Present Today (${todayKey})`}
+                </div>
+                <div className="font-mono-num text-2xl font-extrabold mt-1 text-emerald-400">
+                  {attendanceSummary.present}
+                </div>
+              </div>
+              <div className="p-4 rounded-xl border" style={{ background: 'rgba(239, 68, 68, 0.08)', borderColor: 'rgba(239, 68, 68, 0.35)' }}>
+                <div className="text-[11px] font-bold text-rose-400">
+                  ● {isBn ? 'আজ Absent' : 'Absent Today'}
+                </div>
+                <div className="font-mono-num text-2xl font-extrabold mt-1 text-rose-400">
+                  {attendanceSummary.absent}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[220px]">
+                <div className="relative flex-1 max-w-xs">
+                  <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--fm-muted)' }} />
+                  <input
+                    type="text"
+                    value={attendanceSearch}
+                    onChange={(e) => setAttendanceSearch(e.target.value)}
+                    placeholder={isBn ? 'নাম বা মাস্কড জিমেইল খুঁজুন...' : 'Search name or masked Gmail...'}
+                    className="fm-input w-full pl-8 pr-3 py-1.5 text-xs"
+                  />
+                </div>
+                <div className="flex items-center gap-1 p-1 rounded-lg border" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
+                  {(['all', 'present', 'absent'] as const).map((f) => (
+                    <button
+                      key={f}
+                      type="button"
+                      onClick={() => setAttendanceFilter(f)}
+                      className="px-2.5 py-1 rounded text-[11px] font-bold cursor-pointer"
+                      style={{
+                        background: attendanceFilter === f ? 'var(--fm-accent)' : 'transparent',
+                        color: attendanceFilter === f ? 'var(--fm-accent-text)' : 'var(--fm-muted)',
+                      }}
+                    >
+                      {f === 'all' ? (isBn ? 'সব' : 'All') : f === 'present' ? '● Present' : '● Absent'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  downloadUtf8Csv(
+                    `zihnora_attendance_${todayKey}.csv`,
+                    ['#', 'Full Name', 'Masked Gmail', 'Today Status', 'Total Logins', 'Total Logouts', 'Last Seen Date', 'Last Active Time'],
+                    filteredAttendanceRows.map((r, idx) => [
+                      idx + 1,
+                      r.fullName,
+                      r.maskedEmail,
+                      r.lastSeenDate === todayKey ? 'Present' : 'Absent',
+                      r.loginCount,
+                      r.logoutCount,
+                      r.lastSeenDate || '—',
+                      r.lastActiveAt ? new Date(r.lastActiveAt).toLocaleString() : '—',
+                    ])
+                  );
+                }}
+                className="fm-btn-primary px-3.5 py-1.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{isBn ? 'Excel / CSV ডাউনলোড' : 'Download Excel / CSV'}</span>
+              </button>
+            </div>
+
+            {!cloudSyncReady ? (
+              <div className="p-6 rounded-xl border text-center text-xs" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-gold)', color: 'var(--fm-gold)' }}>
+                {isBn
+                  ? 'লাইভ অ্যাটেনডেন্স শিট দেখতে Creator Gmail (emmansibe123@gmail.com) দিয়ে Google লগইন করুন।'
+                  : 'Sign in with verified Creator Gmail to view live Firestore student attendance.'}
+              </div>
+            ) : filteredAttendanceRows.length === 0 ? (
+              <div className="p-8 rounded-xl border text-center text-xs" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>
+                {isBn ? 'এখনো কোনো স্টুডেন্ট অ্যাটেনডেন্স ডাটা পাওয়া যায়নি।' : 'No student attendance records found yet.'}
+              </div>
+            ) : (
+              <div className="overflow-x-auto rounded-xl border" style={{ borderColor: 'var(--fm-line)' }}>
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>
+                      <th className="py-2.5 px-3 font-bold">#</th>
+                      <th className="py-2.5 px-3 font-bold">{isBn ? 'শিক্ষার্থীর নাম' : 'Full Name'}</th>
+                      <th className="py-2.5 px-3 font-bold">{isBn ? 'গোপন জিমেইল' : 'Masked Gmail'}</th>
+                      <th className="py-2.5 px-3 font-bold">{isBn ? 'আজকের স্ট্যাটাস' : 'Status'}</th>
+                      <th className="py-2.5 px-3 font-bold text-center">{isBn ? 'মোট লগইন' : 'Logins'}</th>
+                      <th className="py-2.5 px-3 font-bold text-center">{isBn ? 'মোট লগআউট' : 'Logouts'}</th>
+                      <th className="py-2.5 px-3 font-bold">{isBn ? 'সর্বশেষ অ্যাক্টিভ' : 'Last Active'}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredAttendanceRows.map((row, idx) => {
+                      const isPresent = row.lastSeenDate === todayKey;
+                      return (
+                        <tr key={row.uid} className="border-b last:border-b-0" style={{ borderColor: 'var(--fm-line)' }}>
+                          <td className="py-2.5 px-3 font-mono-num" style={{ color: 'var(--fm-muted)' }}>{idx + 1}</td>
+                          <td className="py-2.5 px-3 font-bold">{row.fullName}</td>
+                          <td className="py-2.5 px-3 font-mono-num" style={{ color: 'var(--fm-cyan)' }}>{row.maskedEmail}</td>
+                          <td className="py-2.5 px-3">
+                            {isPresent ? (
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold border bg-emerald-500/15 text-emerald-400 border-emerald-500/40">
+                                ● Present
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold border bg-rose-500/15 text-rose-400 border-rose-500/40">
+                                ● Absent
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 text-center font-mono-num font-bold">{row.loginCount}</td>
+                          <td className="py-2.5 px-3 text-center font-mono-num" style={{ color: 'var(--fm-muted)' }}>{row.logoutCount}</td>
+                          <td className="py-2.5 px-3 font-mono-num text-[11px]" style={{ color: 'var(--fm-muted)' }}>
+                            {row.lastActiveAt ? new Date(row.lastActiveAt).toLocaleString() : row.lastSeenDate}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 5: Live Exam Results & Merit List Leaderboard */}
+        {studioTab === 'results' && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[240px]">
+                <select
+                  value={resultExamFilter}
+                  onChange={(e) => setResultExamFilter(e.target.value)}
+                  className="fm-input px-3 py-1.5 text-xs font-semibold max-w-xs"
+                >
+                  <option value="ALL">{isBn ? 'সব পরীক্ষা (All Exams)' : 'All Exams'}</option>
+                  {distinctExamTitles.map((exTitle) => (
+                    <option key={exTitle} value={exTitle}>
+                      {exTitle}
+                    </option>
+                  ))}
+                </select>
+                <div className="relative flex-1 max-w-xs">
+                  <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--fm-muted)' }} />
+                  <input
+                    type="text"
+                    value={resultSearch}
+                    onChange={(e) => setResultSearch(e.target.value)}
+                    placeholder={isBn ? 'শিক্ষার্থী বা বিষয় খুঁজুন...' : 'Search student or subject...'}
+                    className="fm-input w-full pl-8 pr-3 py-1.5 text-xs"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  downloadUtf8Csv(
+                    `zihnora_merit_list_${todayKey}.csv`,
+                    ['Rank', 'Student Name', 'Masked Gmail', 'Exam Title', 'Subject', 'Score', 'Max Score', 'Correct', 'Wrong', 'Percentage (%)', 'Duration (sec)', 'Submitted At'],
+                    filteredExamResults.map((r, idx) => [
+                      formatOrdinalRank(idx + 1),
+                      r.studentName,
+                      r.maskedEmail,
+                      r.examTitle,
+                      r.subject,
+                      r.score,
+                      r.maxScore,
+                      r.correctCount,
+                      r.wrongCount,
+                      `${r.percentage}%`,
+                      r.durationSeconds,
+                      r.submittedAt ? new Date(r.submittedAt).toLocaleString() : '—',
+                    ])
+                  );
+                }}
+                className="fm-btn-primary px-3.5 py-1.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{isBn ? 'মেধাতালিকা Excel/CSV' : 'Download Merit CSV'}</span>
+              </button>
+            </div>
+
+            {!cloudSyncReady ? (
+              <div className="p-6 rounded-xl border text-center text-xs" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-gold)', color: 'var(--fm-gold)' }}>
+                {isBn
+                  ? 'লাইভ এক্সাম রেজাল্ট ও মেধাতালিকা দেখতে Creator Gmail দিয়ে Google লগইন করুন।'
+                  : 'Sign in with verified Creator Gmail to view live exam results.'}
+              </div>
+            ) : filteredExamResults.length === 0 ? (
+              <div className="p-8 rounded-xl border text-center text-xs" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>
+                {isBn ? 'এখনো কোনো শিক্ষার্থী এক্সাম রেজাল্ট সাবমিট করেনি।' : 'No exam results submitted yet.'}
+              </div>
+            ) : (
+              <div className="overflow-x-auto rounded-xl border" style={{ borderColor: 'var(--fm-line)' }}>
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>
+                      <th className="py-2.5 px-3 font-bold">Rank</th>
+                      <th className="py-2.5 px-3 font-bold">{isBn ? 'শিক্ষার্থী' : 'Student'}</th>
+                      <th className="py-2.5 px-3 font-bold">{isBn ? 'গোপন জিমেইল' : 'Masked Gmail'}</th>
+                      <th className="py-2.5 px-3 font-bold">{isBn ? 'পরীক্ষা ও বিষয়' : 'Exam & Subject'}</th>
+                      <th className="py-2.5 px-3 font-bold text-center">{isBn ? 'প্রাপ্ত নম্বর' : 'Score'}</th>
+                      <th className="py-2.5 px-3 font-bold text-center">{isBn ? 'সঠিক / ভুল' : 'Right / Wrong'}</th>
+                      <th className="py-2.5 px-3 font-bold text-center">{isBn ? 'শতকরা' : '%'}</th>
+                      <th className="py-2.5 px-3 font-bold text-right">{isBn ? 'সময়' : 'Time'}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredExamResults.map((row, idx) => {
+                      const rank = idx + 1;
+                      const rankColor =
+                        rank === 1
+                          ? '#facc15'
+                          : rank === 2
+                            ? '#e2e8f0'
+                            : rank === 3
+                              ? '#fb923c'
+                              : 'var(--fm-muted)';
+                      const mins = Math.floor(row.durationSeconds / 60);
+                      const secs = row.durationSeconds % 60;
+                      return (
+                        <tr key={row.id} className="border-b last:border-b-0" style={{ borderColor: 'var(--fm-line)' }}>
+                          <td className="py-2.5 px-3 font-mono-num font-extrabold" style={{ color: rankColor }}>
+                            {rank <= 3 ? `🏆 ${formatOrdinalRank(rank)}` : formatOrdinalRank(rank)}
+                          </td>
+                          <td className="py-2.5 px-3 font-bold">{row.studentName}</td>
+                          <td className="py-2.5 px-3 font-mono-num" style={{ color: 'var(--fm-cyan)' }}>{row.maskedEmail}</td>
+                          <td className="py-2.5 px-3">
+                            <div className="font-semibold">{row.examTitle}</div>
+                            <div className="text-[10px]" style={{ color: 'var(--fm-muted)' }}>{row.subject}</div>
+                          </td>
+                          <td className="py-2.5 px-3 text-center font-mono-num font-extrabold" style={{ color: 'var(--fm-green)' }}>
+                            {row.score} / {row.maxScore}
+                          </td>
+                          <td className="py-2.5 px-3 text-center font-mono-num">
+                            <span className="text-emerald-400 font-bold">✓ {row.correctCount}</span>
+                            <span className="mx-1 opacity-50">/</span>
+                            <span className="text-rose-400 font-bold">✗ {row.wrongCount}</span>
+                          </td>
+                          <td className="py-2.5 px-3 text-center font-mono-num font-extrabold" style={{ color: 'var(--fm-gold)' }}>
+                            {row.percentage}%
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono-num text-[11px]" style={{ color: 'var(--fm-muted)' }}>
+                            {mins}m {secs}s
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 6: Live Announcement Banner Composer */}
+        {studioTab === 'notice' && (
+          <div className="p-5 rounded-xl border space-y-4" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Megaphone className="w-5 h-5" style={{ color: 'var(--fm-gold)' }} />
+                <div>
+                  <h3 className="text-sm font-extrabold">
+                    {isBn ? '📢 লাইভ নোটিশ পাঠান (Pinned Dashboard Banner)' : '📢 Send Live Announcement Banner'}
+                  </h3>
+                  <p className="text-[11px]" style={{ color: 'var(--fm-muted)' }}>
+                    {isBn
+                      ? 'এখান থেকে পাবলিশ করলে প্রতিটি শিক্ষার্থীর ড্যাশবোর্ডের একদম উপরে পিনড নোটিশ হিসেবে সাথে সাথে দেখাবে।'
+                      : 'Publishes a pinned real-time notice banner at the top of every student’s Dashboard.'}
+                  </p>
+                </div>
+              </div>
+              {liveNotice && (
+                <span
+                  className="text-[11px] font-bold px-2.5 py-0.5 rounded-full border"
+                  style={{
+                    borderColor: liveNotice.active ? 'var(--fm-green)' : 'var(--fm-line)',
+                    color: liveNotice.active ? 'var(--fm-green)' : 'var(--fm-muted)',
+                  }}
+                >
+                  {liveNotice.active ? (isBn ? '● এখন লাইভ চলছে' : '● Currently Live') : (isBn ? 'বর্তমানে বন্ধ' : 'Inactive')}
+                </span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="sm:col-span-2">
+                <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--fm-muted)' }}>
+                  {isBn ? 'নোটিশের শিরোনাম' : 'Notice Title'}
+                </label>
+                <input
+                  type="text"
+                  value={noticeTitle}
+                  onChange={(e) => setNoticeTitle(e.target.value)}
+                  placeholder={isBn ? 'যেমন: আজ রাত ৯টায় ফিজিক্স লাইভ মডেল টেস্ট!' : 'e.g. Live Physics Exam Tonight at 9 PM!'}
+                  className="fm-input w-full px-3 py-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--fm-muted)' }}>
+                  {isBn ? 'গুরুত্ব (Priority)' : 'Priority'}
+                </label>
+                <select
+                  value={noticePriority}
+                  onChange={(e) => setNoticePriority(e.target.value as AnnouncementPriority)}
+                  className="fm-input w-full px-3 py-2 text-xs font-semibold"
+                >
+                  <option value="urgent">{isBn ? '🔴 জরুরি নোটিশ (Urgent)' : '🔴 Urgent'}</option>
+                  <option value="exam">{isBn ? '🟡 এক্সাম/রুটিন (Exam)' : '🟡 Exam / Routine'}</option>
+                  <option value="info">{isBn ? '🔵 সাধারণ ঘোষণা (Info)' : '🔵 General Info'}</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--fm-muted)' }}>
+                {isBn ? 'বিস্তারিত বার্তা / রুটিন' : 'Detailed Message / Routine'}
+              </label>
+              <textarea
+                rows={4}
+                value={noticeMessage}
+                onChange={(e) => setNoticeMessage(e.target.value)}
+                placeholder={isBn ? 'ছাত্রদের জন্য রুটিন, পরীক্ষার সময় বা জরুরি নির্দেশনা লিখুন...' : 'Write schedule, exam instructions, or urgent updates for students...'}
+                className="fm-input w-full px-3.5 py-2.5 text-xs leading-relaxed"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {liveNotice?.active && (
+                <button
+                  type="button"
+                  disabled={noticeBusy}
+                  onClick={() => void handlePublishNotice(false)}
+                  className="fm-btn-secondary px-4 py-2 text-xs font-bold cursor-pointer"
+                  style={{ color: 'var(--fm-red)' }}
+                >
+                  {isBn ? 'নোটিশ বন্ধ করুন' : 'Hide Live Notice'}
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={noticeBusy}
+                onClick={() => void handlePublishNotice(true)}
+                className="fm-btn-primary px-5 py-2 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                {noticeBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Megaphone className="w-3.5 h-3.5" />}
+                <span>{isBn ? '📢 লাইভ নোটিশ পাঠান' : '📢 Publish Live Notice'}</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* 2-Column Main Workspace (Editor / AI / Settings + Packs Manager) */}
+        {!isDataSheetTab && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Left Column: Editor / AI / Exam Settings */}
           <div className="lg:col-span-7 space-y-4">
@@ -984,18 +1793,39 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
             {studioTab === 'editor' && (
               <div className="space-y-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="fm-btn-secondary px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer">
-                    <Upload className="w-3.5 h-3.5" style={{ color: 'var(--fm-cyan)' }} />
-                    <span>{isBn ? 'ফাইল আপলোড (.txt/.md/.csv/.json/.pdf)' : 'Upload (.txt/.md/.csv/.json/.pdf)'}</span>
-                    <input
-                      type="file"
-                      accept=".txt,.md,.csv,.json,.pdf"
-                      onChange={handleFileUpload}
-                      className="hidden"
-                    />
-                  </label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="fm-btn-secondary px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer">
+                      <Upload className="w-3.5 h-3.5" style={{ color: 'var(--fm-cyan)' }} />
+                      <span>{isBn ? 'ফাইল (.txt/.md/.csv/.json/.pdf)' : 'File (.txt/.md/.csv/.json/.pdf)'}</span>
+                      <input
+                        type="file"
+                        accept=".txt,.md,.csv,.json,.pdf"
+                        onChange={handleFileUpload}
+                        className="hidden"
+                      />
+                    </label>
+                    <label className="fm-btn-secondary px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer">
+                      {ocrBusy ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" style={{ color: 'var(--fm-gold)' }} />
+                      ) : (
+                        <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--fm-gold)' }} />
+                      )}
+                      <span>
+                        {ocrBusy
+                          ? isBn ? 'ছবি স্ক্যান হচ্ছে...' : 'Scanning photo...'
+                          : isBn ? 'ছবি থেকে প্রশ্ন (AI OCR)' : 'Photo to Questions'}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        disabled={ocrBusy}
+                        onChange={handleImageUploadToPack}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
                   {sourceFileName && (
-                    <span className="text-[11px] font-mono-num" style={{ color: 'var(--fm-green)' }}>
+                    <span className="text-[11px] font-mono-num truncate max-w-[180px]" style={{ color: 'var(--fm-green)' }}>
                       {sourceFileName}
                     </span>
                   )}
@@ -1108,6 +1938,40 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                                   </div>
                                 );
                               })}
+                            </div>
+                          )}
+
+                          {/* Non-MCQ Inline Editors for CQ Sub-Questions & Answer / Note Body */}
+                          {item.type !== 'mcq' && (
+                            <div className="space-y-2 pt-1">
+                              {(item.type === 'cq' || (item.subQuestions && item.subQuestions.length > 0)) && (
+                                <div>
+                                  <label className="block text-[10px] font-bold mb-1" style={{ color: 'var(--fm-muted)' }}>
+                                    {isBn ? 'উপ-প্রশ্নসমূহ (প্রতি লাইনে একটি: ক, খ, গ, ঘ)' : 'Sub-questions (one per line)'}
+                                  </label>
+                                  <textarea
+                                    rows={3}
+                                    value={(item.subQuestions || []).join('\n')}
+                                    onChange={(e) => handleUpdateItemSubQuestions(qIdx, e.target.value)}
+                                    placeholder={isBn ? 'ক) ...\nখ) ...\nগ) ...\nঘ) ...' : 'a) ...\nb) ...'}
+                                    className="fm-input w-full px-2.5 py-1.5 text-[11px] leading-relaxed"
+                                  />
+                                </div>
+                              )}
+                              <div>
+                                <label className="block text-[10px] font-bold mb-1" style={{ color: 'var(--fm-muted)' }}>
+                                  {item.type === 'note'
+                                    ? isBn ? 'নোটের মূল বিষয়বস্তু' : 'Note Content'
+                                    : isBn ? 'সঠিক উত্তর / সমাধান' : 'Model Answer / Solution'}
+                                </label>
+                                <textarea
+                                  rows={item.type === 'note' ? 4 : 3}
+                                  value={item.answer || ''}
+                                  onChange={(e) => handleUpdateItemAnswer(qIdx, e.target.value)}
+                                  placeholder={isBn ? 'উত্তর বা নোটের বিবরণ লিখুন...' : 'Enter answer or note body...'}
+                                  className="fm-input w-full px-2.5 py-1.5 text-xs leading-relaxed"
+                                />
+                              </div>
                             </div>
                           )}
 
@@ -1424,14 +2288,37 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                           >
                             <FileDown className="w-3.5 h-3.5" />
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => onDeletePack(p.id)}
-                            className="p-1 rounded text-rose-400 hover:text-rose-300 cursor-pointer"
-                            title="Delete Pack"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          {confirmDeleteId === p.id ? (
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onDeletePack(p.id);
+                                  setConfirmDeleteId(null);
+                                }}
+                                className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 text-[10px] font-bold cursor-pointer"
+                              >
+                                {isBn ? 'মুছুন' : 'Confirm'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="px-2 py-0.5 rounded text-[10px] font-semibold cursor-pointer"
+                                style={{ color: 'var(--fm-muted)' }}
+                              >
+                                {isBn ? 'না' : 'Cancel'}
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(p.id)}
+                              className="p-1 rounded text-rose-400 hover:text-rose-300 cursor-pointer"
+                              title="Delete Pack"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
                       </div>
                     ))}
@@ -1567,6 +2454,7 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
             )}
           </div>
         </div>
+        )}
       </div>
     </div>
   );

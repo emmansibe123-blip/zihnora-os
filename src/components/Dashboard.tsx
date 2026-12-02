@@ -22,6 +22,7 @@ import {
   HeartPulse,
   Layers,
   MapPin,
+  Megaphone,
   MoonStar,
   Pause,
   Play,
@@ -35,8 +36,10 @@ import {
   User,
   Volume2,
   Wind,
+  X,
 } from 'lucide-react';
 import type { DashboardWidgetPrefs, FocusmateState, NavSection, SalahSettings } from '../types';
+import { subscribeLiveAnnouncement, type LiveAnnouncement } from '../firebase';
 import {
   calculateStreak,
   createEmptyDay,
@@ -168,6 +171,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
 }) => {
   const isBn = state.settings.language === 'bn';
   const isAdmin = Boolean(isAdminProp);
+  const [liveNotice, setLiveNotice] = useState<LiveAnnouncement | null>(null);
+  const [dismissedNoticeKey, setDismissedNoticeKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    const unsub = subscribeLiveAnnouncement((notice) => {
+      setLiveNotice(notice);
+    });
+    return () => unsub();
+  }, []);
   const todayKey = getDateKey();
   const todayStats = state.days[todayKey] ?? createEmptyDay();
   const todaySalah = state.salahLogs[todayKey] ?? createEmptySalahLog();
@@ -637,8 +649,85 @@ export const Dashboard: React.FC<DashboardProps> = ({
     }
   };
 
+  const liveNoticeKey = liveNotice
+    ? `${liveNotice.updatedAt || 0}:${liveNotice.title}:${liveNotice.message}`
+    : null;
+  const showLiveNotice =
+    Boolean(liveNotice?.active) &&
+    Boolean(liveNotice?.title || liveNotice?.message) &&
+    dismissedNoticeKey !== liveNoticeKey;
+
+  const noticeAccent =
+    liveNotice?.priority === 'urgent'
+      ? {
+          bg: 'rgba(255, 107, 107, 0.12)',
+          border: 'var(--fm-red)',
+          color: 'var(--fm-red)',
+          badge: isBn ? 'জরুরি নোটিশ' : 'URGENT',
+        }
+      : liveNotice?.priority === 'exam'
+        ? {
+            bg: 'rgba(232, 201, 138, 0.12)',
+            border: 'var(--fm-gold)',
+            color: 'var(--fm-gold)',
+            badge: isBn ? 'এক্সাম নোটিশ' : 'EXAM NOTICE',
+          }
+        : {
+            bg: 'rgba(78, 205, 196, 0.11)',
+            border: 'var(--fm-cyan)',
+            color: 'var(--fm-cyan)',
+            badge: isBn ? 'লাইভ নোটিশ' : 'LIVE NOTICE',
+          };
+
   return (
     <div className="space-y-6">
+      {showLiveNotice && liveNotice && (
+        <div
+          className="px-4 py-3.5 rounded-2xl border flex items-start justify-between gap-3 shadow-sm"
+          style={{ background: noticeAccent.bg, borderColor: noticeAccent.border }}
+        >
+          <div className="flex items-start gap-3 min-w-0 flex-1">
+            <div
+              className="p-2 rounded-xl shrink-0 mt-0.5"
+              style={{ background: 'var(--fm-surface)', color: noticeAccent.color }}
+            >
+              <Megaphone className="w-4 h-4" />
+            </div>
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full border"
+                  style={{
+                    borderColor: noticeAccent.border,
+                    color: noticeAccent.color,
+                    background: 'var(--fm-surface)',
+                  }}
+                >
+                  {noticeAccent.badge}
+                </span>
+                <span className="text-xs sm:text-sm font-extrabold" style={{ color: 'var(--fm-text)' }}>
+                  {liveNotice.title}
+                </span>
+              </div>
+              {liveNotice.message && (
+                <p className="text-xs leading-relaxed whitespace-pre-line" style={{ color: 'var(--fm-muted)' }}>
+                  {liveNotice.message}
+                </p>
+              )}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => liveNoticeKey && setDismissedNoticeKey(liveNoticeKey)}
+            className="p-1.5 rounded-lg hover:opacity-80 cursor-pointer shrink-0"
+            style={{ color: 'var(--fm-muted)' }}
+            title={isBn ? 'বন্ধ করুন' : 'Dismiss'}
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {isAdmin && needsBackupReminder && (
         <div
           className="px-4 py-3 rounded-xl border flex flex-wrap items-center justify-between gap-3"

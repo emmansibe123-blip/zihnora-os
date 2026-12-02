@@ -11,6 +11,7 @@ import {
 interface CreatorContentPopupProps {
   language: Language;
   isAdmin?: boolean;
+  authReady?: boolean;
   onOpenPack: (packId: string) => void;
 }
 
@@ -60,6 +61,7 @@ function isPackAlreadySeen(packId: string, stamp: number): boolean {
 export const CreatorContentPopup: React.FC<CreatorContentPopupProps> = ({
   language,
   isAdmin = false,
+  authReady = true,
   onOpenPack,
 }) => {
   const isBn = language === 'bn';
@@ -67,7 +69,7 @@ export const CreatorContentPopup: React.FC<CreatorContentPopupProps> = ({
   const [dismissed, setDismissed] = useState(false);
 
   useEffect(() => {
-    if (isAdmin) {
+    if (!authReady || isAdmin) {
       setActiveAlert(null);
       return;
     }
@@ -131,9 +133,9 @@ export const CreatorContentPopup: React.FC<CreatorContentPopupProps> = ({
       unsubAlert();
       unsubPacks();
     };
-  }, [isAdmin]);
+  }, [authReady, isAdmin]);
 
-  if (isAdmin || !activeAlert || dismissed) return null;
+  if (!authReady || isAdmin || !activeAlert || dismissed) return null;
 
   const markAlertSeen = () => {
     if (activeAlert?.packId) {
