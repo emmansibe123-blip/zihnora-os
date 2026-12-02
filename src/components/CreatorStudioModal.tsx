@@ -323,7 +323,7 @@ export function parseRawContentToItems(
 
   if (rawBlocks.length <= 1 && clean.length > 60) {
     const splitByNum = clean
-      .split(/\n(?=(?:Q?\d+|[১-৯]+)[\.\)]|\(\d+\))/i)
+      .split(/(?:^|\n)(?=(?:Q?\d{1,3}|[১-৯০]{1,3})[\.\)]\s+|\(\d{1,3}\))/i)
       .map((b) => b.trim())
       .filter(Boolean);
     if (splitByNum.length > 1) {

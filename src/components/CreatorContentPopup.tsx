@@ -92,13 +92,24 @@ export const CreatorContentPopup: React.FC<CreatorContentPopupProps> = ({
         if (published.length === 0) return;
 
         const existingMap = readSeenMap();
+        let userJoinedAt = 0;
+        try {
+          userJoinedAt = Number(localStorage.getItem('zihnora_user_joined_at') || '0') || 0;
+          if (!userJoinedAt) {
+            userJoinedAt = Date.now();
+            localStorage.setItem('zihnora_user_joined_at', String(userJoinedAt));
+          }
+        } catch {
+          userJoinedAt = Date.now();
+        }
+
         if (existingMap === null) {
-          // First visit on this browser: mark all older packs seen; if newest is older than 24h, mark it seen too
+          // First visit on this browser: mark all packs created before user joined as seen
           const initialMap: Record<string, number> = {};
           const now = Date.now();
-          published.forEach((p, idx) => {
+          published.forEach((p) => {
             const stamp = p.updatedAt || p.createdAt || 0;
-            if (idx > 0 || (stamp > 0 && now - stamp > 24 * 60 * 60 * 1000)) {
+            if (stamp <= userJoinedAt) {
               initialMap[p.id] = Math.max(stamp, now);
             }
           });
@@ -109,6 +120,7 @@ export const CreatorContentPopup: React.FC<CreatorContentPopupProps> = ({
 
         const unseen = published.find((p) => {
           const stamp = p.updatedAt || p.createdAt || 0;
+          if (stamp > 0 && stamp < userJoinedAt - 5000) return false;
           return stamp > 0 && !isPackAlreadySeen(p.id, stamp);
         });
 
