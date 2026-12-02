@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
@@ -455,32 +455,47 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
     }
   }, [chatMessages]);
 
+  const checkServerHealth = useCallback(async (isRetry = false): Promise<boolean> => {
+    try {
+      const res = await fetch(`${API_BASE}/api/health`, {
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
+      });
+      const contentType = res.headers.get('content-type') || '';
+      if (!res.ok || !contentType.includes('application/json')) {
+        throw new Error('offline');
+      }
+      const data = await res.json();
+      setServerStatus({
+        checked: true,
+        reachable: Boolean(data?.ok),
+        aiConfigured: Boolean(data?.aiConfigured),
+      });
+      return true;
+    } catch {
+      if (!isRetry) {
+        return false;
+      }
+      setServerStatus({ checked: true, reachable: false, aiConfigured: false });
+      return false;
+    }
+  }, []);
+
   useEffect(() => {
     let active = true;
-    fetch(`${API_BASE}/api/health`)
-      .then(async (res) => {
-        const contentType = res.headers.get('content-type') || '';
-        if (!res.ok || !contentType.includes('application/json')) {
-          throw new Error('offline');
-        }
-        return res.json();
-      })
-      .then((data) => {
-        if (!active) return;
-        setServerStatus({
-          checked: true,
-          reachable: Boolean(data?.ok),
-          aiConfigured: Boolean(data?.aiConfigured),
-        });
-      })
-      .catch(() => {
-        if (!active) return;
-        setServerStatus({ checked: true, reachable: false, aiConfigured: false });
-      });
+    let retryTimer: number | undefined;
+    void checkServerHealth(false).then((ok) => {
+      if (!ok && active) {
+        retryTimer = window.setTimeout(() => {
+          if (active) void checkServerHealth(true);
+        }, 1000);
+      }
+    });
     return () => {
       active = false;
+      if (retryTimer) window.clearTimeout(retryTimer);
     };
-  }, []);
+  }, [checkServerHealth]);
 
   useEffect(() => {
     if (chatMessages.length > 0) {
@@ -915,32 +930,46 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
 
       {serverStatus.checked && !serverStatus.aiConfigured && (
         <div
-          className="p-4 rounded-xl border text-xs leading-relaxed flex items-start gap-2.5"
+          className="p-4 rounded-xl border text-xs leading-relaxed flex flex-wrap items-start justify-between gap-3"
           style={{
             background: 'rgba(232, 201, 138, 0.08)',
             borderColor: 'var(--fm-gold)',
             color: 'var(--fm-text)',
           }}
         >
-          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" style={{ color: 'var(--fm-gold)' }} />
-          <div>
-            <div className="font-bold" style={{ color: 'var(--fm-gold)' }}>
-              {serverStatus.reachable
-                ? isBn
-                  ? 'সার্ভার সংযুক্ত হয়েছে — এখন শুধু GEMINI_API_KEY সেট করা বাকি'
-                  : 'Server Connected — Add GEMINI_API_KEY to Activate AI'
-                : isBn
-                  ? 'Vercel / Netlify-এ স্থায়ীভাবে AI চালু করার সমাধান'
-                  : 'Permanent AI Setup for Vercel, Netlify & Live Hosting'}
+          <div className="flex items-start gap-2.5 flex-1 min-w-[220px]">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" style={{ color: 'var(--fm-gold)' }} />
+            <div>
+              <div className="font-bold" style={{ color: 'var(--fm-gold)' }}>
+                {serverStatus.reachable
+                  ? isBn
+                    ? 'সার্ভার সংযুক্ত হয়েছে — এখন শুধু GEMINI_API_KEY সেট করা বাকি'
+                    : 'Server Connected — Add GEMINI_API_KEY to Activate AI'
+                  : isBn
+                    ? 'Vercel / Netlify-এ স্থায়ীভাবে AI চালু করার সমাধান'
+                    : 'Permanent AI Setup for Vercel, Netlify & Live Hosting'}
+              </div>
+              <p className="mt-1" style={{ color: 'var(--fm-muted)' }}>
+                {serverStatus.reachable
+                  ? isBn
+                    ? 'আপনার Hosting Settings > Environment Variables (Vercel / Netlify / AI Studio)-এ GEMINI_API_KEY যোগ করে Redeploy করুন।'
+                    : 'Add GEMINI_API_KEY in your Hosting Settings > Environment Variables (Vercel / Netlify / AI Studio) and redeploy.'
+                  : staticHostWarning}
+              </p>
             </div>
-            <p className="mt-1" style={{ color: 'var(--fm-muted)' }}>
-              {serverStatus.reachable
-                ? isBn
-                  ? 'আপনার Hosting Settings > Environment Variables (Vercel / Netlify / AI Studio)-এ GEMINI_API_KEY যোগ করে Redeploy করুন।'
-                  : 'Add GEMINI_API_KEY in your Hosting Settings > Environment Variables (Vercel / Netlify / AI Studio) and redeploy.'
-                : staticHostWarning}
-            </p>
           </div>
+          <button
+            type="button"
+            onClick={() => {
+              setServerStatus((prev) => ({ ...prev, checked: false }));
+              void checkServerHealth(true);
+            }}
+            className="fm-btn-secondary px-3 py-1.5 text-[11px] font-bold flex items-center gap-1.5 cursor-pointer shrink-0"
+            style={{ color: 'var(--fm-gold)' }}
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>{isBn ? 'পুনরায় যাচাই' : 'Retry Connection'}</span>
+          </button>
         </div>
       )}
 

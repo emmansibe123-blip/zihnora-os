@@ -461,7 +461,16 @@ export function mergeWithDefaults(parsed: Partial<FocusmateState>): FocusmateSta
       ...(parsed.entertainStats ?? {}),
     },
     settings: mergedSettings,
-    activeSession: parsed.activeSession ?? null,
+    activeSession: parsed.activeSession
+      ? !parsed.activeSession.strictScheduleMode || parsed.activeSession.mode === 'online-class'
+        ? {
+            ...parsed.activeSession,
+            tabLeaveCount: 0,
+            totalAwaySeconds: 0,
+            awayStartedAt: null,
+          }
+        : parsed.activeSession
+      : null,
     lastBackupAt: parsed.lastBackupAt ?? null,
     longestStreakEver: parsed.longestStreakEver ?? 0,
     xp: typeof parsed.xp === 'number' ? parsed.xp : 0,

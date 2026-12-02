@@ -1190,7 +1190,7 @@ export default function App() {
       state.settings.userRole === 'admin';
   const brandTitle = state.settings.customAppName?.trim() || 'ZIHNORA';
 
-  // Enforce verified creator role & guard Creator-only views
+  // Enforce verified creator role & guard Creator-only views + clean non-strict tab counters
   useEffect(() => {
     if (fbAuthReady && !isAdmin && state.settings.userRole === 'admin') {
       updateSettings({ userRole: 'user' });
@@ -1201,7 +1201,28 @@ export default function App() {
     if (!isAdmin && creatorStudioOpen) {
       setCreatorStudioOpen(false);
     }
-  }, [fbAuthReady, isAdmin, state.settings.userRole, activeNav, creatorStudioOpen, updateSettings]);
+    if (
+      state.activeSession &&
+      (!state.activeSession.strictScheduleMode || state.activeSession.mode === 'online-class') &&
+      ((state.activeSession.tabLeaveCount ?? 0) > 0 ||
+        (state.activeSession.totalAwaySeconds ?? 0) > 0 ||
+        state.activeSession.awayStartedAt !== null)
+    ) {
+      setState((prev) =>
+        prev.activeSession
+          ? {
+              ...prev,
+              activeSession: {
+                ...prev.activeSession,
+                tabLeaveCount: 0,
+                totalAwaySeconds: 0,
+                awayStartedAt: null,
+              },
+            }
+          : prev
+      );
+    }
+  }, [fbAuthReady, isAdmin, state.settings.userRole, state.activeSession, activeNav, creatorStudioOpen, updateSettings]);
 
   if (authVisible) {
     return (
@@ -1409,11 +1430,10 @@ export default function App() {
 
         {/* Mobile Header */}
         <header
-          className="no-print md:hidden sticky top-0 z-30 flex items-center justify-between gap-2 px-4 py-3 border-b"
+          className="no-print fm-blur-panel md:hidden sticky top-0 z-30 flex items-center justify-between gap-2 px-4 py-3 border-b"
           style={{
             background: 'var(--fm-sidebar)',
             borderColor: 'var(--fm-line)',
-            backdropFilter: 'blur(16px)',
           }}
         >
           <div className="flex items-center gap-2.5">
@@ -2123,6 +2143,7 @@ export default function App() {
           {activeNav === 'settings' && (
             <SettingsView
               state={state}
+              isAdmin={isAdmin}
               onUpdateSettings={updateSettings}
               onExportBackup={handleExportBackup}
               onImportBackup={handleImportBackup}

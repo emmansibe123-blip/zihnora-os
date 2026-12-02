@@ -11,7 +11,7 @@ import {
   processAssistPayload,
   processChatPayload,
   streamChatPayload,
-} from './netlify/shared/gemini.js';
+} from './netlify/shared/gemini.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

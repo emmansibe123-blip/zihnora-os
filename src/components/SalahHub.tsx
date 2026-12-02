@@ -624,7 +624,7 @@ export const SalahHub: React.FC<SalahHubProps> = ({
                   {weeklySalahStats.totalDone}/{weeklySalahStats.maxPossible}
                 </span>
               </div>
-              <div className="grid grid-cols-7 gap-2">
+              <div className="grid grid-cols-4 sm:grid-cols-7 gap-2">
                 {weeklySalahStats.rows.map((r) => (
                   <div
                     key={r.key}

@@ -46,6 +46,7 @@ import {
 
 interface SettingsViewProps {
   state: FocusmateState;
+  isAdmin?: boolean;
   onUpdateSettings: (patch: Partial<Settings>) => void;
   onExportBackup: () => void;
   onImportBackup: (jsonText: string) => boolean;
@@ -73,6 +74,7 @@ function decodeUtf8Base64(b64: string): string {
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   state,
+  isAdmin: isAdminProp,
   onUpdateSettings,
   onExportBackup,
   onImportBackup,
@@ -81,7 +83,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 }) => {
   const s = state.settings;
   const isBn = s.language === 'bn';
-  const isAdmin = s.userRole === 'admin';
+  const isAdmin = isAdminProp ?? s.userRole === 'admin';
 
   const [passInput, setPassInput] = useState('');
   const [lockMsg, setLockMsg] = useState<string | null>(null);

@@ -346,8 +346,8 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
 
   return (
     <div className="relative min-h-screen w-full overflow-x-hidden flex flex-col items-center justify-center gap-5 p-4 sm:p-8 fm-holo-grid">
-      {/* Orbital Holographic Background Layers */}
-      <div className="pointer-events-none fixed inset-0 flex items-center justify-center overflow-hidden">
+      {/* Orbital Holographic Background Layers (desktop only to prevent mobile GPU lag) */}
+      <div className="pointer-events-none fixed inset-0 hidden md:flex items-center justify-center overflow-hidden">
         <motion.div
           animate={{ rotate: 360 }}
           transition={{ duration: 48, repeat: Infinity, ease: 'linear' }}
@@ -674,7 +674,7 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
 
               {error && (
                 <div
-                  className="text-xs font-semibold px-3 py-2 rounded-lg border"
+                  className="text-xs font-semibold px-3 py-2 rounded-lg border break-words"
                   style={{
                     background: 'rgba(255, 146, 155, 0.1)',
                     borderColor: 'var(--fm-red)',

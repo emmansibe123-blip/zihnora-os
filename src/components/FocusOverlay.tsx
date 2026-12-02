@@ -343,7 +343,7 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
             {session.subject}
             {session.task ? ` · ${session.task}` : ''}
           </span>
-          {session.tabLeaveCount > 0 && (
+          {session.strictScheduleMode && !isOnlineClass && session.tabLeaveCount > 0 && (
             <span className="text-xs font-mono-num font-bold" style={{ color: 'var(--fm-red)' }}>
               · {isBn
                 ? `ট্যাব ত্যাগ: ${session.tabLeaveCount} (${session.totalAwaySeconds}সে.)`

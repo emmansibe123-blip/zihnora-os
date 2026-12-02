@@ -645,7 +645,7 @@ export const Insights: React.FC<InsightsProps> = ({ state, onSaveReview }) => {
             </span>
           </div>
 
-          <div className="grid grid-cols-3 gap-3 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
             <div className="p-3 rounded-xl border" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
               <div style={{ color: 'var(--fm-muted)' }}>{isBn ? 'ট্যাব ত্যাগ' : 'Tab Leaves'}</div>
               <div className="font-mono-num text-base font-extrabold mt-1">{consistencyMetrics.totalLeaves}</div>
@@ -794,7 +794,7 @@ export const Insights: React.FC<InsightsProps> = ({ state, onSaveReview }) => {
           </div>
         </div>
 
-        <div className="grid grid-cols-4 gap-3 text-xs">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
           <div className="p-3 border rounded-lg">
             <div>7-Day Focus</div>
             <strong className="text-base">{summary.weeklyMins}m</strong>

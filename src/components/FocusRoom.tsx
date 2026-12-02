@@ -74,7 +74,7 @@ export const FocusRoom: React.FC<FocusRoomProps> = ({
     String(state.settings.defaultFocusMinutes || 35)
   );
   const [focusMode, setFocusMode] = useState<FocusModeType>(state.settings.defaultFocusMode || 'pomodoro');
-  const [strictMode, setStrictMode] = useState(true);
+  const [strictMode, setStrictMode] = useState(false);
   const [newSubject, setNewSubject] = useState('');
   const [now, setNow] = useState(() => new Date());
 
@@ -538,9 +538,13 @@ export const FocusRoom: React.FC<FocusRoomProps> = ({
                         : 'Strict Anti-Tab-Switch & Challenge Exit Lock'}
                     </div>
                     <div className="text-xs" style={{ color: 'var(--fm-muted)' }}>
-                      {isBn
-                        ? 'ট্যাব বদলালে বা ফুলস্ক্রিন ছাড়লে সময় ও সংখ্যা গণনা হবে এবং অ্যালার্ম বাজবে; সময়ের আগে বের হতে Math/English/IQ গেট সমাধান করতে হবে।'
-                        : 'Tracks tab-leaves and away seconds, alerts on violation, and requires solving the Exit Gate (3-strike lockout) to leave early.'}
+                      {strictMode
+                        ? isBn
+                          ? 'স্ট্রিক্ট লক চালু: ট্যাব বদলালে সময় ও সংখ্যা গণনা হবে এবং অ্যালার্ম বাজবে; সময়ের আগে বের হতে Math/English/IQ গেট সমাধান করতে হবে।'
+                          : 'Strict Lock ON: Tracks tab-leaves and away seconds, alerts on violation, and requires solving the Exit Gate to leave early.'
+                        : isBn
+                          ? 'সাধারণ মোড (ডিফল্ট): পোমোডোরো বা ডিপ ওয়ার্ক-এ ট্যাব-সুইচ ট্র্যাকিং বা অ্যালার্ম বাজবে না।'
+                          : 'Normal Mode (Default): Pomodoro & Deep Work run freely without tab-leave tracking or violation alarms.'}
                     </div>
                   </div>
                 </div>
@@ -554,7 +558,7 @@ export const FocusRoom: React.FC<FocusRoomProps> = ({
                     borderColor: 'var(--fm-line)',
                   }}
                 >
-                  {strictMode ? (isBn ? 'সক্রিয় (ON)' : 'STRICT ON') : isBn ? 'সাধারণ' : 'NORMAL'}
+                  {strictMode ? (isBn ? 'সক্রিয় (ON)' : 'STRICT ON') : isBn ? 'সাধারণ (OFF)' : 'NORMAL'}
                 </button>
               </div>
             </div>

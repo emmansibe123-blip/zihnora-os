@@ -335,7 +335,7 @@ export const LifeManager: React.FC<LifeManagerProps> = ({
                 placeholder={isBn ? 'লক্ষ্য লিখুন (যেমন: বায়োলজি ফুল রিভিশন)...' : 'Goal title (e.g., Complete Organic Chemistry)...'}
                 className="fm-input w-full px-3.5 py-2 text-xs"
               />
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <select
                   value={goalCategory}
                   onChange={(e) => setGoalCategory(e.target.value as PersonalGoal['category'])}

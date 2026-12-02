@@ -92,22 +92,52 @@ export function extractMcqOptionsFromText(rawText: string): {
   const bodyJoined = bodyLines.join('\n');
 
   // Scan option markers cleanly without truncating on internal letters inside option text
-  const markerRegex = /(?:^|[\s\n])[\(\[]?([A-Da-dক-ঘ1-4])(?:\)|\]|\.(?!\d)|\:(?!\d)|\-)\s+/g;
-  const markers: Array<{ index: number; endIndex: number; slot: number }> = [];
+  const getFamily = (ch: string) => {
+    const low = ch.trim().toLowerCase();
+    if (/[ক-ঘ]/.test(low)) return 'bn';
+    if (/[1-4]/.test(low)) return 'num';
+    return 'en';
+  };
+
+  const markerRegex =
+    /(?:^|[\s\n])(?:[\(\[]([A-Da-dক-ঘ1-4])[\)\]]\s*|([A-Da-dক-ঘ1-4])(?:\)|\.(?!\d)|\:(?!\d))\s+)/g;
+  const markers: Array<{ index: number; endIndex: number; slot: number; family: string }> = [];
   let match: RegExpExecArray | null;
   while ((match = markerRegex.exec(bodyJoined)) !== null) {
-    const slot = resolveOptionSlot(match[1]);
-    // Keep sequential A->B->C->D markers (allow duplicate start only if resetting before 2 matches)
-    if (markers.length === 0 && slot !== 0) {
-      // Allow starting only at A/ক/1 to avoid matching random "2. " question numbers inside text
+    const token = match[1] || match[2] || '';
+    const slot = resolveOptionSlot(token);
+    const family = getFamily(token);
+
+    if (markers.length === 0) {
+      if (slot === 0) {
+        markers.push({
+          index: match.index,
+          endIndex: match.index + match[0].length,
+          slot,
+          family,
+        });
+      }
       continue;
     }
-    const lastSlot = markers.length > 0 ? markers[markers.length - 1].slot : -1;
-    if (slot === lastSlot + 1 || (markers.length === 0 && slot === 0)) {
+
+    const last = markers[markers.length - 1];
+    // If "1." was actually the question number before "(ক)" or "A)", restart marker sequence
+    if (slot === 0 && markers.length === 1) {
+      markers[0] = {
+        index: match.index,
+        endIndex: match.index + match[0].length,
+        slot,
+        family,
+      };
+      continue;
+    }
+
+    if (slot === last.slot + 1 && family === last.family) {
       markers.push({
         index: match.index,
         endIndex: match.index + match[0].length,
         slot,
+        family,
       });
       if (markers.length === 4) break;
     }

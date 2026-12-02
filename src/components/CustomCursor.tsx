@@ -23,11 +23,19 @@ export const CustomCursor: React.FC<CustomCursorProps> = ({ enabled }) => {
   const ringPos = useRef({ x: -100, y: -100 });
 
   useEffect(() => {
-    const coarse =
-      typeof window !== 'undefined' &&
-      (window.matchMedia('(pointer: coarse)').matches ||
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-    setIsTouchDevice(coarse);
+    const checkTouchOrMobile = () => {
+      if (typeof window === 'undefined') return;
+      const isTouchOrSmall =
+        window.matchMedia('(pointer: coarse)').matches ||
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches ||
+        'ontouchstart' in window ||
+        navigator.maxTouchPoints > 0 ||
+        window.innerWidth < 768;
+      setIsTouchDevice(isTouchOrSmall);
+    };
+    checkTouchOrMobile();
+    window.addEventListener('resize', checkTouchOrMobile);
+    return () => window.removeEventListener('resize', checkTouchOrMobile);
   }, []);
 
   useEffect(() => {

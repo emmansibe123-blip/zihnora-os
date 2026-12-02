@@ -1442,7 +1442,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
               </button>
             </form>
 
-            <div className="grid grid-cols-3 gap-2 pt-2 border-t text-center" style={{ borderColor: 'var(--fm-line)' }}>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t text-center" style={{ borderColor: 'var(--fm-line)' }}>
               <div className="p-2.5 rounded-xl border" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
                 <div className="font-mono-num text-base font-extrabold" style={{ color: 'var(--fm-gold)' }}>
                   {dueFlashcards.length}
@@ -2053,7 +2053,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                         item.type === 'mcq' ||
                         pack.contentType === 'mcq' ||
                         (Array.isArray(item.options) && item.options.length >= 2) ||
-                        /[\(\[]?[A-Da-dক-ঘ1-4][\)\]\.\:\-]\s+/.test(`${item.question}\n${item.answer}`);
+                        /[\(\[]?[A-Da-dক-ঘ1-4][\)\]\.\:]\s*/.test(`${item.question}\n${item.answer}`);
 
                       if (hasInlineOrStructuredOpts) {
                         if (Array.isArray(item.options) && item.options.length >= 2) {

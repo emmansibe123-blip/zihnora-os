@@ -116,6 +116,7 @@ export function isVerifiedCreatorUser(user: User | null | undefined): boolean {
 }
 
 export async function signInWithGooglePopup(): Promise<User | null> {
+  const isIframe = typeof window !== 'undefined' && window.self !== window.top;
   try {
     const cred = await signInWithPopup(auth, googleProvider);
     return cred.user;
@@ -125,9 +126,10 @@ export async function signInWithGooglePopup(): Promise<User | null> {
         ? String((error as { code?: unknown }).code || '')
         : '';
     if (
-      code === 'auth/popup-blocked' ||
-      code === 'auth/operation-not-supported-in-this-environment' ||
-      code === 'auth/cancelled-popup-request'
+      !isIframe &&
+      (code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment' ||
+        code === 'auth/cancelled-popup-request')
     ) {
       await signInWithRedirect(auth, googleProvider);
       return null;
@@ -158,6 +160,7 @@ export function getGoogleAuthErrorMessage(err: unknown, isBn: boolean): string {
     typeof window !== 'undefined' && window.location?.hostname
       ? window.location.hostname
       : 'this domain';
+  const isIframe = typeof window !== 'undefined' && window.self !== window.top;
 
   if (code === 'auth/unauthorized-domain') {
     return isBn
@@ -169,10 +172,14 @@ export function getGoogleAuthErrorMessage(err: unknown, isBn: boolean): string {
       ? 'Google সাইন-ইন পপআপটি সম্পূর্ণ হওয়ার আগেই বন্ধ হয়ে গেছে। আবার চেষ্টা করুন।'
       : 'Google sign-in popup was closed before completing. Please try again.';
   }
-  if (code === 'auth/popup-blocked') {
-    return isBn
-      ? 'ব্রাউজার পপআপ ব্লক করেছে। পপআপ অনুমতি দিন অথবা রিডাইরেক্টের মাধ্যমে আবার চেষ্টা করুন।'
-      : 'Popup was blocked by your browser. Please allow popups or try again.';
+  if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
+    return isIframe
+      ? isBn
+        ? 'প্রিভিউ ফ্রেমের ভেতরে ব্রাউজার Google পপআপ ব্লক করেছে। পপআপ অনুমতি দিন অথবা অ্যাপটি নতুন ব্রাউজার ট্যাবে ওপেন করে লগইন করুন।'
+        : 'Browser blocked the Google popup inside the preview frame. Allow popups or open the app in a new tab to sign in.'
+      : isBn
+        ? 'ব্রাউজার পপআপ ব্লক করেছে। পপআপ অনুমতি দিন অথবা আবার চেষ্টা করুন।'
+        : 'Popup was blocked by your browser. Please allow popups or try again.';
   }
   if (code === 'auth/network-request-failed') {
     return isBn

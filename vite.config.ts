@@ -61,6 +61,10 @@ export default defineConfig(() => {
           navigateFallbackDenylist: [/zihnora-offline\.html$/, /^\/api\//, /^\/\.netlify\//],
           runtimeCaching: [
             {
+              urlPattern: /^\/api\/.*/i,
+              handler: 'NetworkOnly',
+            },
+            {
               urlPattern: /\/version\.json/i,
               handler: 'NetworkOnly',
             },

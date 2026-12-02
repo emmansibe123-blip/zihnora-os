@@ -172,7 +172,7 @@ export const DigitalScholarIdCard: React.FC<DigitalScholarIdCardProps> = ({
           </div>
 
           {/* Metrics Pill Grid */}
-          <div className="grid grid-cols-3 gap-2 py-3 border-y border-white/10 text-center relative z-10">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 py-3 border-y border-white/10 text-center relative z-10">
             <div className="p-2 rounded-xl bg-white/5 border border-white/5">
               <div className="text-[10px] text-slate-400 flex items-center justify-center gap-1">
                 <Clock className="w-3 h-3 text-cyan-400" />
