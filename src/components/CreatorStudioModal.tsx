@@ -55,6 +55,7 @@ import {
   type LiveAnnouncement,
   type StudentAttendanceRecord,
 } from '../firebase';
+import { MathText } from './MathText';
 
 function downloadUtf8Csv(filename: string, headers: string[], rows: Array<Array<string | number>>) {
   const escapeCell = (val: string | number) => {
@@ -567,14 +568,23 @@ export function parseRawContentToItems(
     if (items.length > 0) return items;
   }
 
-  // 4. CQ / SQ / Structured Fallback
+  // 4. CQ / SQ Dedicated Parser (handles bulleted ক/খ/গ/ঘ + "১ নং প্রশ্নের উত্তর" + multi-line stems & solutions)
+  if (targetType === 'cq' || targetType === 'sq') {
+    const cqParsed = parseCqContentToItems(rawText, targetType, externalBulkExp);
+    if (cqParsed.length > 0) return cqParsed;
+  }
+
+  // Fallback
   return rawBlocks.map((blk, idx) => {
     const blkLines = blk.split('\n').map((l) => l.trim()).filter(Boolean);
-    const stem = blkLines[0].replace(/^(\d+[\.\)]|[১-৯]+[\.\)]|উদ্দীপক[:.]?|Q[:.]?)\s*/i, '').trim();
-    const subs = blkLines.slice(1).filter((l) => /^[(\[?(কখগঘabcd1-4][)\].:-]/i.test(l));
+    const stem = blkLines[0].replace(/^(\d+[\.\)\।]|[০-৯]+[\.\)\।]|উদ্দীপক[:.]?|Q[:.]?)\s*/i, '').trim();
+    const subs = blkLines
+      .slice(1)
+      .filter((l) => /^(?:[•●▪▸►➤❖\-*]+\s*)?[\(\[]?[কখগঘabcd][\)\]\.\।:\-]/i.test(l))
+      .map((l) => l.replace(/^[•●▪▸►➤❖\-*\s]+/, '').trim());
     const answerLines = blkLines
       .slice(1)
-      .filter((l) => !/^[(\[?(কখগঘabcd1-4][)\].:-]/i.test(l))
+      .filter((l) => !/^(?:[•●▪▸►➤❖\-*]+\s*)?[\(\[]?[কখগঘabcd][\)\]\.\।:\-]/i.test(l))
       .join('\n');
 
     return {
@@ -583,6 +593,273 @@ export function parseRawContentToItems(
       question: stem || `Question ${idx + 1}`,
       subQuestions: subs.length > 0 ? subs : undefined,
       answer: answerLines || blkLines.slice(1).join('\n') || 'সঠিক উত্তর/নির্দেশনা সংরক্ষিত নেই।',
+    };
+  });
+}
+
+function bnToEnDigitsStr(str: string): string {
+  return String(str || '').replace(/[০-৯]/g, (d) => String('০১২৩৪৫৬৭৮৯'.indexOf(d)));
+}
+
+function stripMdHdr(line: string): string {
+  return String(line || '').replace(/^[\s#>*_`]+|[*_`]+$/g, '').trim();
+}
+
+export function parseCqContentToItems(
+  rawText: string,
+  targetType: 'cq' | 'sq',
+  externalBulkExp?: string
+): CreatorQuestionItem[] {
+  const clean = String(rawText || '').replace(/\r\n/g, '\n').trim();
+  if (!clean) return [];
+
+  const lines = clean.split('\n');
+
+  const numberedAnsHeaderRegex =
+    /^(?:[\(\[]?(\d+|[০-৯]+)[\)\]]?\s*(?:নং|নম্বর|no\.?)?\s*(?:সৃজনশীল\s*)?(?:প্রশ্নের|প্রশ্ন|question|cq)?\s*(?:এর\s*)?(?:উত্তর|সমাধান|answer|solution)|(?:প্রশ্ন|question|cq|ans(?:wer)?|solution)\s*[-:#.]?\s*(\d+|[০-৯]+)\s*(?:নং|নম্বর)?\s*(?:এর\s*)?(?:উত্তর|সমাধান|answer|solution)?)\s*[:.\-—।]*$/i;
+
+  const generalAnsHeaderRegex =
+    /^(?:[-=*#~]{3,}\s*)?(?:উত্তর(?:\s*মালা|\s*ও\s*সমাধান|\s*পত্র|\s*সমূহ)?|সমাধান(?:\s*মালা|\s*সমূহ)?|answers?\s*(?:&|and)?\s*solutions?|model\s*answers?|solutions?)\s*[:.\-—।]*$/i;
+
+  const explicitQHeaderRegex =
+    /^(?:সৃজনশীল\s*প্রশ্ন|প্রশ্ন|cq|question)\s*[-:#.]?\s*(\d+|[০-৯]+)\s*(?:নং|নম্বর)?\s*(?:[:.\-।]|$)/i;
+
+  const numberedLineRegex = /^[\(\[]?(\d+|[০-৯]+)[\.\)\।]\s+(.+)$/;
+
+  const subQRegex =
+    /^(?:[•●▪▸►➤❖\-*]+\s*)?(?:\*\*|__)?\s*([\(\[]?[কখগঘabcd][)\]\.\।:\-])\s*(.+)$/i;
+
+  const inlineSubSolRegex =
+    /^(?:[•●▪▸►➤❖\-*]+\s*)?(?:\*\*|__)?\s*[\(\[]?[কখগঘabcd][\)\]\.\।:\-]?\s*(?:এর\s*)?(?:সমাধান|উত্তর|answer|solution)\s*[:.\-—]/i;
+
+  const inlineGenSolRegex =
+    /^(?:[•●▪▸►➤❖\-*]+\s*)?(?:\*\*|__)?\s*(?:উত্তর|সমাধান|answer|solution|model\s*answer)\s*[:.\-—]/i;
+
+  const parseNumberedAnsHeader = (hdr: string): number | null => {
+    if (!/(?:উত্তর|সমাধান|answer|solution)/i.test(hdr)) return null;
+    const m = hdr.match(numberedAnsHeaderRegex);
+    if (!m) return null;
+    const rawNum = m[1] || m[2];
+    if (!rawNum) return null;
+    const n = parseInt(bnToEnDigitsStr(rawNum), 10);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  };
+
+  const countSubQs = (arr: string[]) =>
+    arr.filter((l) => subQRegex.test(l.trim()) && !inlineSubSolRegex.test(l.trim())).length;
+
+  const lookaheadIsQuestionBlock = (startIdx: number): boolean => {
+    for (let j = startIdx; j < Math.min(lines.length, startIdx + 10); j++) {
+      const t = lines[j].trim();
+      if (!t) continue;
+      if (parseNumberedAnsHeader(stripMdHdr(t)) !== null) return false;
+      if (inlineSubSolRegex.test(t) || inlineGenSolRegex.test(t)) return false;
+      if (subQRegex.test(t)) return true;
+    }
+    return false;
+  };
+
+  const questionBlocks: Array<{ num: number; lines: string[] }> = [];
+  const answerMap = new Map<number, string[]>();
+
+  let mode: 'question' | 'answer' = 'question';
+  let currentQ: { num: number; lines: string[] } | null = null;
+  let currentAnsNum = 1;
+
+  const flushCurrentQ = () => {
+    if (currentQ && currentQ.lines.some((l) => l.trim().length > 0)) {
+      questionBlocks.push(currentQ);
+    }
+    currentQ = null;
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const rawLine = lines[i];
+    const trimmed = rawLine.trim();
+    const hdr = stripMdHdr(trimmed);
+
+    // 1. Numbered CQ Answer Header ("১ নং প্রশ্নের উত্তর", "২ নং প্রশ্নের সমাধান:", etc.)
+    const ansNum = parseNumberedAnsHeader(hdr);
+    if (ansNum !== null) {
+      flushCurrentQ();
+      mode = 'answer';
+      currentAnsNum = ansNum;
+      if (!answerMap.has(ansNum)) answerMap.set(ansNum, []);
+      continue;
+    }
+
+    // 2. General Answer Section Header ("উত্তরমালা:", "সমাধান:", etc.)
+    if (hdr && generalAnsHeaderRegex.test(hdr) && (questionBlocks.length > 0 || currentQ)) {
+      flushCurrentQ();
+      mode = 'answer';
+      if (!answerMap.has(currentAnsNum)) answerMap.set(currentAnsNum, []);
+      continue;
+    }
+
+    // 3. Explicit CQ Question Header ("প্রশ্ন ১:", "সৃজনশীল প্রশ্ন ২", "CQ 1:")
+    if (hdr && !/(?:উত্তর|সমাধান|answer|solution)/i.test(hdr)) {
+      const expQMatch = hdr.match(explicitQHeaderRegex);
+      if (expQMatch) {
+        flushCurrentQ();
+        mode = 'question';
+        const qNum = parseInt(bnToEnDigitsStr(expQMatch[1]), 10) || questionBlocks.length + 1;
+        const remainder = hdr.slice(expQMatch[0].length).trim();
+        currentQ = { num: qNum, lines: remainder ? [remainder] : [] };
+        continue;
+      }
+    }
+
+    // 4. Numbered Question Start ("১। ...", "2. ...")
+    const numStartMatch = trimmed.match(numberedLineRegex);
+    if (
+      numStartMatch &&
+      !inlineSubSolRegex.test(trimmed) &&
+      !inlineGenSolRegex.test(trimmed) &&
+      (mode === 'question' || lookaheadIsQuestionBlock(i + 1))
+    ) {
+      const qNum = parseInt(bnToEnDigitsStr(numStartMatch[1]), 10) || questionBlocks.length + 1;
+      const shouldStartNew =
+        mode === 'answer' ||
+        !currentQ ||
+        (targetType === 'cq' && countSubQs(currentQ.lines) >= 1) ||
+        targetType === 'sq';
+      if (shouldStartNew) {
+        flushCurrentQ();
+        mode = 'question';
+        currentQ = { num: qNum, lines: [numStartMatch[2].trim()] };
+        continue;
+      }
+    }
+
+    if (mode === 'answer') {
+      const arr = answerMap.get(currentAnsNum) ?? [];
+      arr.push(trimmed);
+      answerMap.set(currentAnsNum, arr);
+      continue;
+    }
+
+    // Mode === 'question'
+    if (!trimmed) {
+      // Blank line after a complete CQ (with >= 2 sub-questions) splits an unnumbered next CQ cleanly
+      if (currentQ && targetType === 'cq' && countSubQs(currentQ.lines) >= 2) {
+        let nextNonEmpty = '';
+        for (let k = i + 1; k < lines.length; k++) {
+          if (lines[k].trim()) {
+            nextNonEmpty = lines[k].trim();
+            break;
+          }
+        }
+        if (
+          nextNonEmpty &&
+          !subQRegex.test(nextNonEmpty) &&
+          !inlineSubSolRegex.test(nextNonEmpty) &&
+          !inlineGenSolRegex.test(nextNonEmpty) &&
+          parseNumberedAnsHeader(stripMdHdr(nextNonEmpty)) === null &&
+          !generalAnsHeaderRegex.test(stripMdHdr(nextNonEmpty))
+        ) {
+          flushCurrentQ();
+          continue;
+        }
+      }
+      if (currentQ && currentQ.lines.length > 0) {
+        currentQ.lines.push('');
+      }
+      continue;
+    }
+
+    if (!currentQ) {
+      currentQ = { num: questionBlocks.length + 1, lines: [] };
+    }
+    currentQ.lines.push(trimmed);
+  }
+  flushCurrentQ();
+
+  // Also parse optional external Bulk Answer Sheet ("১ নং প্রশ্নের উত্তর..." or "1. ...")
+  if (externalBulkExp && externalBulkExp.trim()) {
+    const extLines = externalBulkExp.replace(/\r\n/g, '\n').split('\n');
+    let extAnsNum = 1;
+    let sawHeader = false;
+    for (const rawL of extLines) {
+      const t = rawL.trim();
+      const hdr = stripMdHdr(t);
+      const ansN = parseNumberedAnsHeader(hdr);
+      if (ansN !== null) {
+        sawHeader = true;
+        extAnsNum = ansN;
+        if (!answerMap.has(extAnsNum)) answerMap.set(extAnsNum, []);
+        continue;
+      }
+      const numOnly = t.match(/^[\(\[]?(\d+|[০-৯]+)[\.\)\।]\s*(.*)$/);
+      if (numOnly && !sawHeader) {
+        extAnsNum = parseInt(bnToEnDigitsStr(numOnly[1]), 10) || extAnsNum;
+        if (!answerMap.has(extAnsNum)) answerMap.set(extAnsNum, []);
+        if (numOnly[2].trim()) {
+          answerMap.get(extAnsNum)!.push(numOnly[2].trim());
+        }
+        continue;
+      }
+      if (!answerMap.has(extAnsNum)) answerMap.set(extAnsNum, []);
+      answerMap.get(extAnsNum)!.push(t);
+    }
+  }
+
+  return questionBlocks.map((qb, idx) => {
+    const stemLines: string[] = [];
+    const subs: string[] = [];
+    const inlineAnsLines: string[] = [];
+    let inInlineAns = false;
+
+    for (const line of qb.lines) {
+      const t = line.trim();
+      if (!t) {
+        if (inInlineAns && inlineAnsLines.length > 0) inlineAnsLines.push('');
+        continue;
+      }
+      if (inInlineAns) {
+        inlineAnsLines.push(t);
+        continue;
+      }
+      if (inlineSubSolRegex.test(t) || inlineGenSolRegex.test(t)) {
+        inInlineAns = true;
+        inlineAnsLines.push(t);
+        continue;
+      }
+      if (targetType === 'cq') {
+        const subMatch = t.match(subQRegex);
+        if (subMatch) {
+          const cleanMarker = subMatch[1].replace(/\*\*|__/g, '').trim();
+          const cleanBody = subMatch[2].replace(/\*\*$/g, '').trim();
+          subs.push(`${cleanMarker} ${cleanBody}`.trim());
+          continue;
+        }
+        if (subs.length > 0) {
+          subs[subs.length - 1] = `${subs[subs.length - 1]} ${t}`;
+          continue;
+        }
+      }
+      stemLines.push(t);
+    }
+
+    if (stemLines.length > 0) {
+      stemLines[0] = stemLines[0]
+        .replace(/^(?:\d+|[০-৯]+)[\.\)\।]\s*/, '')
+        .replace(/^(?:উদ্দীপক|প্রশ্ন|CQ|Question)\s*(?:\d+|[০-৯]+)?\s*[:.\-।]?\s*/i, '')
+        .trim();
+    }
+
+    const stemText = stemLines.filter(Boolean).join('\n').trim();
+    const mappedAnsLines = answerMap.get(qb.num) ?? answerMap.get(idx + 1) ?? [];
+    const combinedAns = [...inlineAnsLines, ...mappedAnsLines]
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+
+    return {
+      id: `citem-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+      type: targetType,
+      question: stemText || `Question ${idx + 1}`,
+      subQuestions: subs.length > 0 ? subs : undefined,
+      answer: combinedAns || 'সঠিক উত্তর/সমাধান সংরক্ষিত নেই।',
     };
   });
 }
@@ -1953,7 +2230,7 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                             }}
                           >
                             <div className="font-bold">
-                              {qIdx + 1}. {item.question}
+                              {qIdx + 1}. <MathText text={item.question} />
                             </div>
                             <div className="flex flex-wrap items-center gap-2 font-mono-num text-[10px]">
                               <span style={{ color: isSkipped ? 'var(--fm-muted)' : isCorrect ? 'var(--fm-green)' : 'var(--fm-red)' }}>
@@ -2430,15 +2707,27 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                   value={rawText}
                   onChange={(e) => setRawText(e.target.value)}
                   placeholder={
-                    isBn
-                      ? 'এখানে সিরিয়াল অনুযায়ী সব MCQ পেস্ট করুন (নিচে বা আলাদা ব্যাখ্যা শিটে ব্যাখ্যা দিলেও একসাথে কনভার্ট হবে):\n\n1. বলের SI একক কোনটি?\nক) জুল  খ) নিউটন  গ) ওয়াট  ঘ) প্যাস্কেল\n\n(টিপস: একসাথে ১০০টি প্রশ্ন উপরে দিয়ে একদম নিচে "উত্তর ও ব্যাখ্যা:" লিখে ১ থেকে ১০০ ব্যাখ্যা দিলেও অটো-ম্যাপ হবে!)'
-                      : 'Paste serial questions here (with inline answers or a bulk "Answers & Explanations:" section at the bottom)...'
+                    contentType === 'cq'
+                      ? isBn
+                        ? 'এখানে সৃজনশীল প্রশ্ন (উদ্দীপক + ক, খ, গ, ঘ) এবং উত্তর পেস্ট করুন:\n\n১। Δ ABC-এ A + B + C = π ...\n• ক. ...\n• খ. ...\n• গ. ...\n\n১ নং প্রশ্নের উত্তর\nক. সমাধান: ...\nখ. সমাধান: ...'
+                        : 'Paste CQ stems (with ক/খ/গ/ঘ or a/b/c/d) and solutions (e.g., ১ নং প্রশ্নের উত্তর)...'
+                      : contentType === 'sq'
+                        ? isBn
+                          ? 'এখানে সংক্ষিপ্ত প্রশ্ন ও উত্তর পেস্ট করুন:\n1. প্রশ্ন...\nউত্তর: ...'
+                          : 'Paste short questions and answers...'
+                        : contentType === 'note'
+                          ? isBn
+                            ? 'এখানে লেকচার নোট বা অধ্যায়ের সারসংক্ষেপ পেস্ট করুন...'
+                            : 'Paste study notes or chapter summary...'
+                          : isBn
+                            ? 'এখানে সিরিয়াল অনুযায়ী সব MCQ পেস্ট করুন (নিচে বা আলাদা ব্যাখ্যা শিটে ব্যাখ্যা দিলেও একসাথে কনভার্ট হবে):\n\n1. বলের SI একক কোনটি?\nক) জুল  খ) নিউটন  গ) ওয়াট  ঘ) প্যাস্কেল\n\n(টিপস: একসাথে ১০০টি প্রশ্ন উপরে দিয়ে একদম নিচে "উত্তর ও ব্যাখ্যা:" লিখে ১ থেকে ১০০ ব্যাখ্যা দিলেও অটো-ম্যাপ হবে!)'
+                            : 'Paste serial questions here (with inline answers or a bulk "Answers & Explanations:" section at the bottom)...'
                   }
                   className="fm-input w-full px-3.5 py-2.5 text-xs font-mono leading-relaxed"
                 />
 
-                {/* Dedicated Bulk Explanations Box (Serial 1..100 mapping) */}
-                {contentType === 'mcq' && (
+                {/* Dedicated Bulk Answers / Explanations Sheet (MCQ 1..100 or CQ/SQ Solutions) */}
+                {contentType !== 'note' && (
                   <div className="rounded-xl border p-3 space-y-2" style={{ background: 'var(--fm-input)', borderColor: showBulkExpBox ? 'var(--fm-gold)' : 'var(--fm-line)' }}>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <button
@@ -2449,9 +2738,13 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                       >
                         <BookOpen className="w-3.5 h-3.5" />
                         <span>
-                          {isBn
-                            ? '💡 আলাদা উত্তর ও ব্যাখ্যা শিট (একসাথে ১–১০০টি সিরিয়াল ব্যাখ্যা পেস্ট করুন)'
-                            : '💡 Bulk Answers & Explanations Sheet (Serial 1..100 auto-mapping)'}
+                          {contentType === 'mcq'
+                            ? isBn
+                              ? '💡 আলাদা উত্তর ও ব্যাখ্যা শিট (একসাথে ১–১০০টি সিরিয়াল ব্যাখ্যা পেস্ট করুন)'
+                              : '💡 Bulk Answers & Explanations Sheet (Serial 1..100 auto-mapping)'
+                            : isBn
+                              ? '💡 আলাদা সমাধান শিট (প্রশ্ন উপরে ও ১ নং, ২ নং উত্তর এখানে পেস্ট করুন)'
+                              : '💡 Separate Solutions Sheet (Paste "১ নং প্রশ্নের উত্তর..." here)'}
                         </span>
                         {bulkExplanationsText.trim() && (
                           <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300">
@@ -2466,7 +2759,7 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                           className="fm-btn-secondary px-2.5 py-1 text-[11px] font-bold cursor-pointer"
                           style={{ color: 'var(--fm-cyan)' }}
                         >
-                          {isBn ? 'ব্যাখ্যাসহ কনভার্ট করুন' : 'Convert with Explanations'}
+                          {isBn ? 'সমাধানসহ কনভার্ট করুন' : 'Convert with Solutions'}
                         </button>
                       )}
                     </div>
@@ -2476,9 +2769,13 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                         value={bulkExplanationsText}
                         onChange={(e) => setBulkExplanationsText(e.target.value)}
                         placeholder={
-                          isBn
-                            ? 'উপরের প্রশ্নগুলোর সিরিয়াল অনুযায়ী উত্তর ও ব্যাখ্যা একসাথে পেস্ট করুন:\n1. খ - F = ma অনুযায়ী বলের একক নিউটন।\n2. গ - ত্বরণের মাত্রা LT^-2।\n...'
-                            : 'Paste serial answers & explanations matching questions above:\n1. B - Force unit is Newton.\n2. C - ...'
+                          contentType === 'mcq'
+                            ? isBn
+                              ? 'উপরের প্রশ্নগুলোর সিরিয়াল অনুযায়ী উত্তর ও ব্যাখ্যা একসাথে পেস্ট করুন:\n1. খ - F = ma অনুযায়ী বলের একক নিউটন।\n2. গ - ত্বরণের মাত্রা LT^-2।\n...'
+                              : 'Paste serial answers & explanations matching questions above:\n1. B - Force unit is Newton.\n2. C - ...'
+                            : isBn
+                              ? 'উপরের সৃজনশীল/সংক্ষিপ্ত প্রশ্নগুলোর সমাধান পেস্ট করুন:\n১ নং প্রশ্নের উত্তর\nক. সমাধান: ...\nখ. সমাধান: ...'
+                              : 'Paste numbered solutions matching questions above:\n১ নং প্রশ্নের উত্তর\nক. সমাধান: ...'
                         }
                         className="fm-input w-full px-3 py-2 text-xs font-mono leading-relaxed"
                       />
@@ -2585,7 +2882,7 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                                     {isBn ? 'উপ-প্রশ্নসমূহ (প্রতি লাইনে একটি: ক, খ, গ, ঘ)' : 'Sub-questions (one per line)'}
                                   </label>
                                   <textarea
-                                    rows={3}
+                                    rows={4}
                                     value={(item.subQuestions || []).join('\n')}
                                     onChange={(e) => handleUpdateItemSubQuestions(qIdx, e.target.value)}
                                     placeholder={isBn ? 'ক) ...\nখ) ...\nগ) ...\nঘ) ...' : 'a) ...\nb) ...'}
@@ -2600,13 +2897,58 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                                     : isBn ? 'সঠিক উত্তর / সমাধান' : 'Model Answer / Solution'}
                                 </label>
                                 <textarea
-                                  rows={item.type === 'note' ? 4 : 3}
+                                  rows={item.type === 'note' || item.type === 'cq' ? 4 : 3}
                                   value={item.answer || ''}
                                   onChange={(e) => handleUpdateItemAnswer(qIdx, e.target.value)}
                                   placeholder={isBn ? 'উত্তর বা নোটের বিবরণ লিখুন...' : 'Enter answer or note body...'}
                                   className="fm-input w-full px-2.5 py-1.5 text-xs leading-relaxed"
                                 />
                               </div>
+                            </div>
+                          )}
+
+                          {/* Live Formatted Math Preview whenever LaTeX/Math syntax is present */}
+                          {(/[\\$^_{}]/.test(item.question) ||
+                            (item.options || []).some((o) => /[\\$^_{}]/.test(o)) ||
+                            (item.subQuestions || []).some((sq) => /[\\$^_{}]/.test(sq)) ||
+                            /[\\$^_{}]/.test(item.answer || '') ||
+                            /[\\$^_{}]/.test(item.explanation || '')) && (
+                            <div
+                              className="p-2.5 rounded-lg border space-y-1.5 text-[11px]"
+                              style={{ background: 'var(--fm-surface)', borderColor: 'rgba(56, 189, 248, 0.35)' }}
+                            >
+                              <div className="text-[10px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--fm-cyan)' }}>
+                                {isBn ? '✨ ফরম্যাটেড ম্যাথ প্রিভিউ (শিক্ষার্থী যেভাবে দেখবে)' : '✨ Formatted Math Preview'}
+                              </div>
+                              <div className="font-semibold leading-relaxed whitespace-pre-line">
+                                <MathText text={item.question} />
+                              </div>
+                              {item.subQuestions && item.subQuestions.length > 0 && (
+                                <ul className="space-y-1 pl-2" style={{ color: 'var(--fm-muted)' }}>
+                                  {item.subQuestions.map((sq, sqIdx) => (
+                                    <li key={`${item.id}-p-sq-${sqIdx}`}>
+                                      <MathText text={sq} />
+                                    </li>
+                                  ))}
+                                </ul>
+                              )}
+                              {item.type === 'mcq' && item.options && item.options.length > 0 && (
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1 pt-0.5">
+                                  {item.options.map((opt, oi) => (
+                                    <div key={`${item.id}-p-opt-${oi}`} className="text-[11px]">
+                                      <span className="font-bold mr-1" style={{ color: oi === (item.correctIndex ?? 0) ? 'var(--fm-green)' : 'var(--fm-muted)' }}>
+                                        {isBn ? ['(ক)', '(খ)', '(গ)', '(ঘ)'][oi] : ['(A)', '(B)', '(C)', '(D)'][oi]}
+                                      </span>
+                                      <MathText text={opt} />
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                              {item.type !== 'mcq' && item.answer && (
+                                <div className="pt-1.5 border-t whitespace-pre-line leading-relaxed" style={{ borderColor: 'var(--fm-line)', color: 'var(--fm-green)' }}>
+                                  <MathText text={item.answer} />
+                                </div>
+                              )}
                             </div>
                           )}
 

@@ -1,7 +1,7 @@
 {
-  "version": "5.0.6",
+  "version": "5.0.7",
   "releaseDate": "2026-12-03",
   "channel": "production",
-  "notesBn": "v5.0.6 — ১০০ MCQ+ব্যাখ্যা শিট, ৩০ MCQ ব্লাইন্ড এক্সাম ও রেজাল্ট রিভিউ পাবলিশ, ৫০ MCQ AI এবং ফোকাস টাইমার/ঘণ্টা আপডেট।",
-  "notesEn": "v5.0.6 — 100-MCQ Study + Bulk Explanations, 30-MCQ Blind Exam & Creator Review/Publish, 50-MCQ AI, and Timer/Duration upgrades."
+  "notesBn": "v5.0.7 — সৃজনশীল (CQ) অটো-পার্সার ফিক্স ও পরিষ্কার LaTeX ম্যাথ/ভগ্নাংশ রেন্ডারিং।",
+  "notesEn": "v5.0.7 — Creative Question (CQ) Auto-Parser Fix & Clean LaTeX Math Rendering."
 }

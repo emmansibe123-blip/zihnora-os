@@ -78,6 +78,7 @@ import {
   extractMcqOptionsFromText,
   stripLeadingOptionMarker,
 } from './CreatorStudioModal';
+import { MathText } from './MathText';
 
 interface StudyPlannerProps {
   state: FocusmateState;
@@ -2474,7 +2475,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                           <span className="shrink-0 px-2 py-0.5 rounded font-mono text-[11px]" style={{ background: 'var(--fm-input)', color: 'var(--fm-cyan)' }}>
                                             {qIdx + 1}
                                           </span>
-                                          <span>{displayQuestion}</span>
+                                          <MathText text={displayQuestion} className="whitespace-pre-line flex-1" />
                                         </div>
 
                                         {hasOptions ? (
@@ -2525,7 +2526,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                                 >
                                                   <span className="flex items-center gap-2 min-w-0">
                                                     <span className="font-bold shrink-0 opacity-80">{labelLetter}</span>
-                                                    <span className="break-words">{opt}</span>
+                                                    <span className="break-words"><MathText text={opt} /></span>
                                                   </span>
                                                   {revealResult && isCorrect && <CheckCircle2 className="w-4 h-4 shrink-0" style={{ color: 'var(--fm-green)' }} />}
                                                   {revealResult && picked && !isCorrect && <X className="w-4 h-4 shrink-0" style={{ color: 'var(--fm-red)' }} />}
@@ -2535,8 +2536,12 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                           </div>
                                         ) : (
                                           item.subQuestions && item.subQuestions.length > 0 && (
-                                            <ul className="text-[11px] space-y-1 pl-2" style={{ color: 'var(--fm-muted)' }}>
-                                              {item.subQuestions.map((sq) => <li key={sq}>{sq}</li>)}
+                                            <ul className="text-xs space-y-1.5 pl-2 leading-relaxed" style={{ color: 'var(--fm-muted)' }}>
+                                              {item.subQuestions.map((sq, sqIdx) => (
+                                                <li key={`${item.id}-sq-${sqIdx}`}>
+                                                  <MathText text={sq} />
+                                                </li>
+                                              ))}
                                             </ul>
                                           )
                                         )}
@@ -2577,19 +2582,30 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                         {/* Answer & Explanation Box */}
                                         {showSol && (
                                           <div className="p-3 rounded-xl border space-y-1.5 text-xs animate-in fade-in duration-200" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-cyan)' }}>
-                                            <div className="font-bold flex items-center gap-1.5" style={{ color: 'var(--fm-green)' }}>
-                                              <CheckCircle2 className="w-4 h-4 shrink-0" />
-                                              <span>
-                                                {isBn ? 'সঠিক উত্তর:' : 'Correct Answer:'}{' '}
-                                                {hasOptions
-                                                  ? `${isBn ? ['(ক)', '(খ)', '(গ)', '(ঘ)'][correctIndex] || `(${correctIndex + 1})` : ['(A)', '(B)', '(C)', '(D)'][correctIndex] || `(${correctIndex + 1})`} ${mcqOpts[correctIndex] || item.answer}`
-                                                  : item.answer}
-                                              </span>
-                                            </div>
+                                            {hasOptions ? (
+                                              <div className="font-bold flex items-start gap-1.5" style={{ color: 'var(--fm-green)' }}>
+                                                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                                                <span>
+                                                  {isBn ? 'সঠিক উত্তর:' : 'Correct Answer:'}{' '}
+                                                  {`${isBn ? ['(ক)', '(খ)', '(গ)', '(ঘ)'][correctIndex] || `(${correctIndex + 1})` : ['(A)', '(B)', '(C)', '(D)'][correctIndex] || `(${correctIndex + 1})`} `}
+                                                  <MathText text={mcqOpts[correctIndex] || item.answer} />
+                                                </span>
+                                              </div>
+                                            ) : (
+                                              <div className="space-y-1">
+                                                <div className="font-bold flex items-center gap-1.5" style={{ color: 'var(--fm-green)' }}>
+                                                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                                                  <span>{isBn ? 'সঠিক উত্তর / সমাধান:' : 'Model Solution:'}</span>
+                                                </div>
+                                                <div className="whitespace-pre-line leading-relaxed pl-5" style={{ color: 'var(--fm-text)' }}>
+                                                  <MathText text={item.answer} />
+                                                </div>
+                                              </div>
+                                            )}
                                             {(explanationText || item.explanation) && (
-                                              <div className="text-[11px] leading-relaxed pt-1 border-t" style={{ borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>
+                                              <div className="text-[11px] leading-relaxed pt-1 border-t whitespace-pre-line" style={{ borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>
                                                 <strong style={{ color: 'var(--fm-text)' }}>{isBn ? 'ব্যাখ্যা:' : 'Explanation:'}</strong>{' '}
-                                                {explanationText || item.explanation}
+                                                <MathText text={explanationText || item.explanation} />
                                               </div>
                                             )}
                                           </div>
@@ -2745,16 +2761,16 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                               {open ? (isBn ? 'লুকান' : 'Hide Key') : (isBn ? 'উত্তর সংকেত' : 'Solution Key')}
                             </button>
                           </div>
-                          <p className="text-xs leading-relaxed font-semibold">{cq.stem}</p>
+                          <p className="text-xs leading-relaxed font-semibold"><MathText text={cq.stem} /></p>
                           <ul className="space-y-1 text-[11px]" style={{ color: 'var(--fm-muted)' }}>
-                            {cq.subQuestions.map((sq) => (
-                              <li key={sq}>{sq}</li>
+                            {cq.subQuestions.map((sq, sqIdx) => (
+                              <li key={`${cq.id}-sq-${sqIdx}`}><MathText text={sq} /></li>
                             ))}
                           </ul>
                           {open && (
                             <div className="pt-2 border-t space-y-1 text-[11px]" style={{ borderColor: 'var(--fm-line)', color: 'var(--fm-green)' }}>
-                              {cq.keyPoints.map((kp) => (
-                                <div key={kp}>• {kp}</div>
+                              {cq.keyPoints.map((kp, kpIdx) => (
+                                <div key={`${cq.id}-kp-${kpIdx}`}>• <MathText text={kp} /></div>
                               ))}
                             </div>
                           )}
