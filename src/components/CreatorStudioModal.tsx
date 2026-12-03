@@ -56,6 +56,12 @@ import {
   type StudentAttendanceRecord,
 } from '../firebase';
 import { MathText } from './MathText';
+import {
+  getCqPartLabels,
+  getExpectedCqPartCount,
+  isMathSubject,
+  normalizeCqItemForDisplay,
+} from '../utils/cqHelpers';
 
 function downloadUtf8Csv(filename: string, headers: string[], rows: Array<Array<string | number>>) {
   const escapeCell = (val: string | number) => {
@@ -892,6 +898,7 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
   const [resultExamFilter, setResultExamFilter] = useState<string>('ALL');
   const [resultSearch, setResultSearch] = useState('');
   const [examComments, setExamComments] = useState<Record<string, string>>({});
+  const [examScores, setExamScores] = useState<Record<string, string>>({});
   const [publishingResultId, setPublishingResultId] = useState<string | null>(null);
   const [bulkPublishingResults, setBulkPublishingResults] = useState(false);
   const [reviewingResultRow, setReviewingResultRow] = useState<ExamResultRecord | null>(null);
@@ -1097,7 +1104,9 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
             contentType === 'mcq'
               ? 'Extract every MCQ visible in this question paper image accurately with all 4 options, correct answer index, and brief explanation.'
               : contentType === 'cq'
-                ? 'Extract the creative questions (CQ stem + ক, খ, গ, ঘ) and model answers from this image.'
+                ? isMathSubject(subject)
+                  ? 'Extract the Mathematics Creative Questions (CQ stem + EXACTLY 3 sub-questions ক, খ, গ and 3 labeled solutions ক. সমাধান:, খ. সমাধান:, গ. সমাধান: — NO ঘ part).'
+                  : 'Extract the Creative Questions (CQ stem + 4 sub-questions ক, খ, গ, ঘ and 4 labeled solutions ক. সমাধান:, খ. সমাধান:, গ. সমাধান:, ঘ. সমাধান:) from this image.'
                 : 'Transcribe and structure the study notes or short questions from this image clearly.',
         }),
       });
@@ -1299,10 +1308,15 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
           type: 'success',
         });
       } else {
+        const expectedCqParts = getExpectedCqPartCount(subject);
         const typeDirective =
           contentType === 'sq'
             ? `Generate ${aiCount} crisp Bangladeshi board-standard Short Questions (SQ) with direct model answers separated by blank lines.`
-            : '';
+            : contentType === 'cq'
+              ? expectedCqParts === 3
+                ? `Generate ${aiCount} Mathematics/Higher Math Creative Questions (CQ). Format each CQ strictly as numbered উদ্দীপক + EXACTLY 3 sub-questions (ক, খ, গ totaling 2+4+4=10 marks, DO NOT generate ঘ), followed by "১ নং প্রশ্নের উত্তর" and 3 labeled solutions ("ক. সমাধান:", "খ. সমাধান:", "গ. সমাধান:").`
+                : `Generate ${aiCount} Creative Questions (CQ). Format each CQ strictly as numbered উদ্দীপক + 4 sub-questions (ক, খ, গ, ঘ totaling 1+2+3+4=10 marks), followed by "১ নং প্রশ্নের উত্তর" and 4 labeled solutions ("ক. সমাধান:", "খ. সমাধান:", "গ. সমাধান:", "ঘ. সমাধান:").`
+              : '';
         const promptCombined = `${aiTopic.trim()}${aiCustomPrompt.trim() ? `. Focus: ${aiCustomPrompt.trim()}` : ''}${typeDirective ? `. ${typeDirective}` : ''}`;
         const res = await fetch(`${API_BASE}/api/ai/assist`, {
           method: 'POST',
@@ -1426,17 +1440,27 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
   };
 
   const handleAddNewEmptyItem = () => {
+    const labels = getCqPartLabels(subject);
+    const defaultSubs = labels.map((l) => `${l}) ...`);
+    const defaultCqAnswer = labels.map((l) => `${l}. সমাধান:\n...`).join('\n\n');
     const newItem: CreatorQuestionItem = {
       id: `citem-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       type: contentType,
       question:
         contentType === 'note'
           ? isBn ? 'নোটের শিরোনাম লিখুন...' : 'Enter note heading...'
-          : isBn ? 'নতুন প্রশ্ন লিখুন...' : 'Enter new question here...',
+          : contentType === 'cq'
+            ? isBn ? 'নতুন উদ্দীপক লিখুন...' : 'Enter CQ stem here...'
+            : isBn ? 'নতুন প্রশ্ন লিখুন...' : 'Enter new question here...',
       options: contentType === 'mcq' ? ['অপশন ক', 'অপশন খ', 'অপশন গ', 'অপশন ঘ'] : undefined,
       correctIndex: contentType === 'mcq' ? 0 : undefined,
-      subQuestions: contentType === 'cq' ? ['ক) ...', 'খ) ...', 'গ) ...', 'ঘ) ...'] : undefined,
-      answer: contentType === 'mcq' ? '' : isBn ? 'সঠিক উত্তর / নোটের বিবরণ লিখুন...' : 'Enter answer / note details...',
+      subQuestions: contentType === 'cq' ? defaultSubs : undefined,
+      answer:
+        contentType === 'mcq'
+          ? ''
+          : contentType === 'cq'
+            ? defaultCqAnswer
+            : isBn ? 'সঠিক উত্তর / নোটের বিবরণ লিখুন...' : 'Enter answer / note details...',
       explanation: '',
     };
     setPreviewItems((prev) => [...prev, newItem]);
@@ -1458,10 +1482,20 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
   // Publish / Save Pack
   const handlePublishPack = (forcedStatus?: 'published' | 'draft') => {
     const finalStatus = forcedStatus || packStatus;
-    const items =
+    const rawItems =
       previewItems.length > 0
         ? previewItems
         : parseRawContentToItems(rawText, contentType, bulkExplanationsText);
+
+    const items = rawItems.map((it) => {
+      if (contentType !== 'cq' && it.type !== 'cq') return it;
+      const norm = normalizeCqItemForDisplay(it.subQuestions, it.answer, subject);
+      return {
+        ...it,
+        subQuestions: norm.subQuestions.length > 0 ? norm.subQuestions : undefined,
+        answer: norm.cleanedAnswer || it.answer,
+      };
+    });
 
     if (!title.trim() || items.length === 0) {
       setStatusMsg({
@@ -1474,11 +1508,12 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
     const examSettings: CreatorExamSettings = {
       durationMinutes: examDuration,
       marksPerQuestion: examMarks,
-      negativeMarks: examNegative,
-      shuffleOptions: examShuffle,
+      negativeMarks: contentType === 'cq' ? 0 : examNegative,
+      shuffleOptions: contentType === 'mcq' ? examShuffle : false,
     };
 
-    const effectiveMode: 'study' | 'exam' = contentType === 'mcq' ? packMode : 'study';
+    const effectiveMode: 'study' | 'exam' =
+      contentType === 'mcq' || contentType === 'cq' ? packMode : 'study';
 
     const nowMs = Date.now();
     const pack: CreatorContentPack = {
@@ -2041,9 +2076,26 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
             setPublishingResultId(row.id);
             try {
               const comment = (examComments[row.id] ?? row.creatorComment ?? '').trim();
+              const isCqRow =
+                row.contentType === 'cq' || (row.writtenAnswers && row.writtenAnswers.length > 0);
+              const rawScoreInput = examScores[row.id];
+              const hasScoreOverride =
+                rawScoreInput !== undefined && rawScoreInput.trim() !== '' && Number.isFinite(Number(rawScoreInput));
+              const gradedScore = hasScoreOverride
+                ? Math.max(0, Math.min(row.maxScore, Number(rawScoreInput)))
+                : isCqRow
+                  ? row.score
+                  : undefined;
+
               await publishReviewedExamResult(
                 row.id,
-                { resultPublished: publishState, creatorComment: comment },
+                {
+                  resultPublished: publishState,
+                  creatorComment: comment,
+                  ...(gradedScore !== undefined
+                    ? { score: gradedScore, maxScore: row.maxScore }
+                    : {}),
+                },
                 creatorUser
               );
               setStatusMsg({
@@ -2072,9 +2124,23 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
             try {
               for (const row of pendingResults) {
                 const comment = (examComments[row.id] ?? row.creatorComment ?? '').trim();
+                const rawScoreInput = examScores[row.id];
+                const hasScoreOverride =
+                  rawScoreInput !== undefined &&
+                  rawScoreInput.trim() !== '' &&
+                  Number.isFinite(Number(rawScoreInput));
                 await publishReviewedExamResult(
                   row.id,
-                  { resultPublished: true, creatorComment: comment },
+                  {
+                    resultPublished: true,
+                    creatorComment: comment,
+                    ...(hasScoreOverride
+                      ? {
+                          score: Math.max(0, Math.min(row.maxScore, Number(rawScoreInput))),
+                          maxScore: row.maxScore,
+                        }
+                      : {}),
+                  },
                   creatorUser
                 );
               }
@@ -2180,7 +2246,15 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
               </div>
 
               {/* Answer Sheet Inspection Drawer */}
-              {reviewingResultRow && (
+              {reviewingResultRow && (() => {
+                const isCqInspection =
+                  reviewingResultRow.contentType === 'cq' ||
+                  (reviewingResultRow.writtenAnswers && reviewingResultRow.writtenAnswers.length > 0) ||
+                  reviewedPack?.contentType === 'cq';
+                const currentScoreInput =
+                  examScores[reviewingResultRow.id] ?? String(reviewingResultRow.score ?? 0);
+
+                return (
                 <div className="p-4 rounded-xl border space-y-3" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-cyan)' }}>
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5" style={{ borderColor: 'var(--fm-line)' }}>
                     <div>
@@ -2190,7 +2264,8 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                           : `📝 Answer Sheet Review — ${reviewingResultRow.studentName} (${reviewingResultRow.examTitle})`}
                       </div>
                       <div className="text-[11px] font-mono-num mt-0.5" style={{ color: 'var(--fm-muted)' }}>
-                        {reviewingResultRow.maskedEmail} · Score: {reviewingResultRow.score}/{reviewingResultRow.maxScore} ({reviewingResultRow.percentage}%) · ✓ {reviewingResultRow.correctCount} / ✗ {reviewingResultRow.wrongCount}
+                        {reviewingResultRow.maskedEmail} · Score: {reviewingResultRow.score}/{reviewingResultRow.maxScore} ({reviewingResultRow.percentage}%)
+                        {!isCqInspection && ` · ✓ ${reviewingResultRow.correctCount} / ✗ ${reviewingResultRow.wrongCount}`}
                       </div>
                     </div>
                     <button
@@ -2202,7 +2277,71 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                     </button>
                   </div>
 
-                  {!reviewedPack ? (
+                  {isCqInspection ? (
+                    <div className="space-y-3 max-h-[380px] overflow-y-auto pr-1">
+                      {(reviewedPack?.items ||
+                        (reviewingResultRow.writtenAnswers || []).map((_, idx) => ({
+                          id: `cq-fallback-${idx}`,
+                          type: 'cq' as const,
+                          question: `${idx + 1} নং প্রশ্ন`,
+                          subQuestions: undefined,
+                          answer: '',
+                        }))
+                      ).map((item, qIdx) => {
+                        const studentAns = reviewingResultRow.writtenAnswers?.[qIdx] || '';
+                        const normCq = normalizeCqItemForDisplay(
+                          item.subQuestions,
+                          item.answer,
+                          reviewedPack?.subject || reviewingResultRow.subject
+                        );
+                        return (
+                          <div
+                            key={item.id || qIdx}
+                            className="p-3 rounded-xl border space-y-2.5"
+                            style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
+                          >
+                            <div className="text-xs font-bold leading-relaxed">
+                              <span className="text-[11px] font-mono-num mr-1.5" style={{ color: 'var(--fm-cyan)' }}>
+                                {qIdx + 1} নং উদ্দীপক:
+                              </span>
+                              <MathText text={item.question} className="whitespace-pre-line" />
+                            </div>
+                            {normCq.subQuestions.length > 0 && (
+                              <ul className="text-[11px] space-y-1 pl-2" style={{ color: 'var(--fm-muted)' }}>
+                                {normCq.subQuestions.map((sq, sIdx) => (
+                                  <li key={`${item.id}-rev-sq-${sIdx}`}>
+                                    <MathText text={sq} />
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-1">
+                              <div className="p-2.5 rounded-lg border space-y-1" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-gold)' }}>
+                                <div className="text-[10px] font-extrabold" style={{ color: 'var(--fm-gold)' }}>
+                                  {isBn ? '✍️ শিক্ষার্থীর লেখা উত্তর' : '✍️ Student Written Answer'}
+                                </div>
+                                <div className="text-xs whitespace-pre-wrap leading-relaxed" style={{ color: studentAns ? 'var(--fm-text)' : 'var(--fm-muted)' }}>
+                                  {studentAns || (isBn ? 'কোনো উত্তর লেখেনি।' : 'No answer written.')}
+                                </div>
+                              </div>
+                              <div className="p-2.5 rounded-lg border space-y-1" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-green)' }}>
+                                <div className="text-[10px] font-extrabold" style={{ color: 'var(--fm-green)' }}>
+                                  {isBn ? '✅ মডেল সমাধান' : '✅ Model Solution'}
+                                </div>
+                                <div className="text-xs whitespace-pre-line leading-relaxed" style={{ color: 'var(--fm-text)' }}>
+                                  {normCq.cleanedAnswer ? (
+                                    <MathText text={normCq.cleanedAnswer} />
+                                  ) : (
+                                    <span style={{ color: 'var(--fm-muted)' }}>{isBn ? 'মূল প্যাক পাওয়া যায়নি।' : 'Original pack not loaded.'}</span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : !reviewedPack ? (
                     <div className="text-xs py-2" style={{ color: 'var(--fm-muted)' }}>
                       {isBn
                         ? 'এই পরীক্ষার মূল প্রশ্নপ্যাকটি বর্তমানে তালিকায় পাওয়া যায়নি (সম্ভবত রিমুভ করা হয়েছে), তবে শিক্ষার্থীর স্কোর ও সঠিক/ভুল তথ্য নিচে সংরক্ষিত আছে।'
@@ -2248,6 +2387,30 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                   )}
 
                   <div className="flex flex-wrap items-center gap-2 pt-1">
+                    {isCqInspection && (
+                      <div className="flex items-center gap-1.5">
+                        <label className="text-[11px] font-bold" style={{ color: 'var(--fm-gold)' }}>
+                          {isBn ? 'নম্বর:' : 'Marks:'}
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={reviewingResultRow.maxScore}
+                          step={0.5}
+                          value={currentScoreInput}
+                          onChange={(e) =>
+                            setExamScores((prev) => ({
+                              ...prev,
+                              [reviewingResultRow.id]: e.target.value,
+                            }))
+                          }
+                          className="fm-input w-20 px-2.5 py-1.5 text-xs font-mono-num font-bold text-center"
+                        />
+                        <span className="text-[11px] font-mono-num" style={{ color: 'var(--fm-muted)' }}>
+                          / {reviewingResultRow.maxScore}
+                        </span>
+                      </div>
+                    )}
                     <input
                       type="text"
                       value={examComments[reviewingResultRow.id] ?? reviewingResultRow.creatorComment ?? ''}
@@ -2272,7 +2435,8 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                     </button>
                   </div>
                 </div>
-              )}
+                );
+              })()}
 
               {!cloudSyncReady ? (
                 <div className="p-6 rounded-xl border text-center text-xs" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-gold)', color: 'var(--fm-gold)' }}>
@@ -2303,6 +2467,9 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                         const mins = Math.floor(row.durationSeconds / 60);
                         const secs = row.durationSeconds % 60;
                         const commentVal = examComments[row.id] ?? row.creatorComment ?? '';
+                        const isCqRow =
+                          row.contentType === 'cq' || (row.writtenAnswers && row.writtenAnswers.length > 0);
+                        const scoreVal = examScores[row.id] ?? String(row.score ?? 0);
                         const isBusy = publishingResultId === row.id;
                         return (
                           <tr key={row.id} className="border-b last:border-b-0 align-top" style={{ borderColor: 'var(--fm-line)' }}>
@@ -2315,7 +2482,14 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                               <div className="text-[10px] font-mono-num" style={{ color: 'var(--fm-muted)' }}>⏱ {mins}m {secs}s</div>
                             </td>
                             <td className="py-2.5 px-3">
-                              <div className="font-semibold">{row.examTitle}</div>
+                              <div className="font-semibold flex items-center gap-1.5">
+                                <span>{row.examTitle}</span>
+                                {isCqRow && (
+                                  <span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+                                    CQ লিখিত
+                                  </span>
+                                )}
+                              </div>
                               <div className="text-[10px]" style={{ color: 'var(--fm-muted)' }}>{row.subject}</div>
                               <div className="mt-1">
                                 <span
@@ -2333,17 +2507,47 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                               </div>
                             </td>
                             <td className="py-2.5 px-3 text-center font-mono-num">
-                              <div className="font-extrabold" style={{ color: 'var(--fm-green)' }}>
-                                {row.score} / {row.maxScore}
-                              </div>
-                              <div className="text-[10px] font-bold" style={{ color: 'var(--fm-gold)' }}>
-                                {row.percentage}%
-                              </div>
+                              {isCqRow ? (
+                                <div className="inline-flex items-center gap-1 justify-center">
+                                  <input
+                                    type="number"
+                                    min={0}
+                                    max={row.maxScore}
+                                    step={0.5}
+                                    value={scoreVal}
+                                    onChange={(e) =>
+                                      setExamScores((prev) => ({ ...prev, [row.id]: e.target.value }))
+                                    }
+                                    className="fm-input w-14 px-1.5 py-0.5 text-[11px] font-bold text-center"
+                                    title={isBn ? 'প্রাপ্ত নম্বর লিখুন' : 'Enter graded marks'}
+                                  />
+                                  <span className="text-[10px]" style={{ color: 'var(--fm-muted)' }}>
+                                    /{row.maxScore}
+                                  </span>
+                                </div>
+                              ) : (
+                                <>
+                                  <div className="font-extrabold" style={{ color: 'var(--fm-green)' }}>
+                                    {row.score} / {row.maxScore}
+                                  </div>
+                                  <div className="text-[10px] font-bold" style={{ color: 'var(--fm-gold)' }}>
+                                    {row.percentage}%
+                                  </div>
+                                </>
+                              )}
                             </td>
                             <td className="py-2.5 px-3 text-center font-mono-num">
-                              <span className="text-emerald-400 font-bold">✓ {row.correctCount}</span>
-                              <span className="mx-1 opacity-50">/</span>
-                              <span className="text-rose-400 font-bold">✗ {row.wrongCount}</span>
+                              {isCqRow ? (
+                                <span className="text-[10px] font-bold" style={{ color: 'var(--fm-cyan)' }}>
+                                  {row.totalQuestions} CQ
+                                </span>
+                              ) : (
+                                <>
+                                  <span className="text-emerald-400 font-bold">✓ {row.correctCount}</span>
+                                  <span className="mx-1 opacity-50">/</span>
+                                  <span className="text-rose-400 font-bold">✗ {row.wrongCount}</span>
+                                </>
+                              )}
                             </td>
                             <td className="py-2.5 px-3 min-w-[260px] space-y-1.5">
                               <input
@@ -2543,7 +2747,21 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                 </label>
                 <select
                   value={contentType}
-                  onChange={(e) => setContentType(e.target.value as CreatorContentType)}
+                  onChange={(e) => {
+                    const nextType = e.target.value as CreatorContentType;
+                    setContentType(nextType);
+                    if (!packId) {
+                      if (nextType === 'cq') {
+                        setExamMarks(10);
+                        setExamNegative(0);
+                        setExamDuration(25);
+                      } else if (nextType === 'mcq') {
+                        setExamMarks(1);
+                        setExamNegative(0.25);
+                        setExamDuration(30);
+                      }
+                    }
+                  }}
                   className="fm-input w-full px-2.5 py-2 text-xs font-semibold"
                 >
                   <option value="mcq">MCQ (৪ অপশন কুইজ)</option>
@@ -2572,21 +2790,43 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
               </div>
             </div>
 
-            {/* Pack Mode & Quick Presets for MCQ */}
-            {contentType === 'mcq' && (
+            {/* Pack Mode & Quick Presets for MCQ & CQ */}
+            {(contentType === 'mcq' || contentType === 'cq') && (
               <div className="p-3 rounded-xl border space-y-2" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[11px] font-bold" style={{ color: 'var(--fm-muted)' }}>
-                    {isBn ? 'প্যাকের ধরন (মোড):' : 'Pack Mode:'}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] font-bold" style={{ color: 'var(--fm-muted)' }}>
+                      {isBn ? 'প্যাকের ধরন (মোড):' : 'Pack Mode:'}
+                    </span>
+                    {contentType === 'cq' && (
+                      <span
+                        className="text-[10px] font-extrabold px-2 py-0.5 rounded-full border"
+                        style={{
+                          borderColor: 'var(--fm-cyan)',
+                          color: 'var(--fm-cyan)',
+                          background: 'rgba(56, 189, 248, 0.1)',
+                        }}
+                      >
+                        {isMathSubject(subject)
+                          ? isBn ? '📐 গণিত CQ: ৩টি অংশ (ক, খ, গ)' : '📐 Math CQ: 3 Parts (ক, খ, গ)'
+                          : isBn ? '📘 সাধারণ CQ: ৪টি অংশ (ক, খ, গ, ঘ)' : '📘 Standard CQ: 4 Parts (ক, খ, গ, ঘ)'}
+                      </span>
+                    )}
+                  </div>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => {
                         setPackMode('exam');
-                        setExamDuration(30);
-                        setExamMarks(1);
-                        setExamNegative(0.25);
+                        if (contentType === 'cq') {
+                          setExamDuration(Math.max(20, (previewItems.length || 1) * 20));
+                          setExamMarks(10);
+                          setExamNegative(0);
+                        } else {
+                          setExamDuration(30);
+                          setExamMarks(1);
+                          setExamNegative(0.25);
+                        }
                       }}
                       className="px-2.5 py-1 rounded-lg text-[10px] font-bold border cursor-pointer"
                       style={{
@@ -2595,7 +2835,9 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                         background: 'rgba(56, 189, 248, 0.08)',
                       }}
                     >
-                      {isBn ? '⚡ ৩০ MCQ বোর্ড এক্সাম প্রিসেট' : '⚡ 30-MCQ Exam Preset'}
+                      {contentType === 'cq'
+                        ? isBn ? '⚡ CQ লাইভ পরীক্ষা (১০/প্রশ্ন)' : '⚡ CQ Exam Preset (10/CQ)'
+                        : isBn ? '⚡ ৩০ MCQ বোর্ড এক্সাম প্রিসেট' : '⚡ 30-MCQ Exam Preset'}
                     </button>
                     <button
                       type="button"
@@ -2607,7 +2849,9 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                         background: 'rgba(232, 201, 138, 0.08)',
                       }}
                     >
-                      {isBn ? '📚 ১০০ MCQ অনুশীলন ও ব্যাখ্যা প্রিসেট' : '📚 100-MCQ Study Sheet Preset'}
+                      {contentType === 'cq'
+                        ? isBn ? '📚 CQ সমাধান ও অনুশীলন শিট' : '📚 CQ Study Sheet Preset'
+                        : isBn ? '📚 ১০০ MCQ অনুশীলন ও ব্যাখ্যা প্রিসেট' : '📚 100-MCQ Study Sheet Preset'}
                     </button>
                   </div>
                 </div>
@@ -2625,9 +2869,13 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                       {isBn ? '📝 লাইভ পরীক্ষা (Exam Pack)' : '📝 Live Exam Pack'}
                     </div>
                     <div className="text-[10px] mt-0.5" style={{ color: 'var(--fm-muted)' }}>
-                      {isBn
-                        ? 'সাবমিটের সময় উত্তর দেখাবে না; আপনি রিভিউ করে পাবলিশ করলে ছাত্র রেজাল্ট পাবে।'
-                        : 'Hides answers during exam; visible only after Creator reviews & publishes.'}
+                      {contentType === 'cq'
+                        ? isBn
+                          ? 'টাইমারসহ শিক্ষার্থীরা ক, খ, গ(/ঘ) লিখিত উত্তর সাবমিট করবে; আপনি নম্বর ও কমপ্লিমেন্ট দিয়ে পাবলিশ করবেন।'
+                          : 'Students write CQ answers under timer; Creator grades & publishes result.'
+                        : isBn
+                          ? 'সাবমিটের সময় উত্তর দেখাবে না; আপনি রিভিউ করে পাবলিশ করলে ছাত্র রেজাল্ট পাবে।'
+                          : 'Hides answers during exam; visible only after Creator reviews & publishes.'}
                     </div>
                   </button>
                   <button
@@ -2643,9 +2891,13 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                       {isBn ? '📚 অনুশীলন ও ব্যাখ্যা (Study Sheet)' : '📚 Study & Practice Sheet'}
                     </div>
                     <div className="text-[10px] mt-0.5" style={{ color: 'var(--fm-muted)' }}>
-                      {isBn
-                        ? '১০০+ MCQ ও ব্যাখ্যাসহ শুধু পড়া ও সেল্ফ-প্র্যাকটিসের জন্য (কোনো এক্সাম নয়)।'
-                        : 'Read & practice with explanations (no timed exam).' }
+                      {contentType === 'cq'
+                        ? isBn
+                          ? '১ নং উদ্দীপক ও নিচে বড় করে ক, খ, গ(/ঘ) সমাধান দেখানোর অনুশীলন শিট।'
+                          : 'Spacious CQ study sheet with readable multi-part solutions.'
+                        : isBn
+                          ? '১০০+ MCQ ও ব্যাখ্যাসহ শুধু পড়া ও সেল্ফ-প্র্যাকটিসের জন্য (কোনো এক্সাম নয়)।'
+                          : 'Read & practice with explanations (no timed exam).'}
                     </div>
                   </button>
                 </div>
@@ -2879,13 +3131,23 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                               {(item.type === 'cq' || (item.subQuestions && item.subQuestions.length > 0)) && (
                                 <div>
                                   <label className="block text-[10px] font-bold mb-1" style={{ color: 'var(--fm-muted)' }}>
-                                    {isBn ? 'উপ-প্রশ্নসমূহ (প্রতি লাইনে একটি: ক, খ, গ, ঘ)' : 'Sub-questions (one per line)'}
+                                    {isMathSubject(subject)
+                                      ? isBn
+                                        ? 'উপ-প্রশ্নসমূহ (গণিত: ৩টি অংশ ক, খ, গ)'
+                                        : 'Sub-questions (Math: 3 parts ক, খ, গ)'
+                                      : isBn
+                                        ? 'উপ-প্রশ্নসমূহ (প্রতি লাইনে একটি: ক, খ, গ, ঘ)'
+                                        : 'Sub-questions (4 parts ক, খ, গ, ঘ)'}
                                   </label>
                                   <textarea
-                                    rows={4}
+                                    rows={isMathSubject(subject) ? 3 : 4}
                                     value={(item.subQuestions || []).join('\n')}
                                     onChange={(e) => handleUpdateItemSubQuestions(qIdx, e.target.value)}
-                                    placeholder={isBn ? 'ক) ...\nখ) ...\nগ) ...\nঘ) ...' : 'a) ...\nb) ...'}
+                                    placeholder={
+                                      isMathSubject(subject)
+                                        ? 'ক) ...\nখ) ...\nগ) ...'
+                                        : 'ক) ...\nখ) ...\nগ) ...\nঘ) ...'
+                                    }
                                     className="fm-input w-full px-2.5 py-1.5 text-[11px] leading-relaxed"
                                   />
                                 </div>
@@ -2900,57 +3162,83 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                                   rows={item.type === 'note' || item.type === 'cq' ? 4 : 3}
                                   value={item.answer || ''}
                                   onChange={(e) => handleUpdateItemAnswer(qIdx, e.target.value)}
-                                  placeholder={isBn ? 'উত্তর বা নোটের বিবরণ লিখুন...' : 'Enter answer or note body...'}
+                                  placeholder={
+                                    item.type === 'cq'
+                                      ? isMathSubject(subject)
+                                        ? 'ক. সমাধান: ...\n\nখ. সমাধান: ...\n\nগ. সমাধান: ...'
+                                        : 'ক. সমাধান: ...\n\nখ. সমাধান: ...\n\nগ. সমাধান: ...\n\nঘ. সমাধান: ...'
+                                      : isBn ? 'উত্তর বা নোটের বিবরণ লিখুন...' : 'Enter answer or note body...'
+                                  }
                                   className="fm-input w-full px-2.5 py-1.5 text-xs leading-relaxed"
                                 />
                               </div>
                             </div>
                           )}
 
-                          {/* Live Formatted Math Preview whenever LaTeX/Math syntax is present */}
-                          {(/[\\$^_{}]/.test(item.question) ||
+                          {/* Live Formatted Preview (Math/LaTeX or CQ Structure) */}
+                          {(item.type === 'cq' ||
+                            /[\\$^_{}]/.test(item.question) ||
                             (item.options || []).some((o) => /[\\$^_{}]/.test(o)) ||
                             (item.subQuestions || []).some((sq) => /[\\$^_{}]/.test(sq)) ||
                             /[\\$^_{}]/.test(item.answer || '') ||
-                            /[\\$^_{}]/.test(item.explanation || '')) && (
-                            <div
-                              className="p-2.5 rounded-lg border space-y-1.5 text-[11px]"
-                              style={{ background: 'var(--fm-surface)', borderColor: 'rgba(56, 189, 248, 0.35)' }}
-                            >
-                              <div className="text-[10px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--fm-cyan)' }}>
-                                {isBn ? '✨ ফরম্যাটেড ম্যাথ প্রিভিউ (শিক্ষার্থী যেভাবে দেখবে)' : '✨ Formatted Math Preview'}
-                              </div>
-                              <div className="font-semibold leading-relaxed whitespace-pre-line">
-                                <MathText text={item.question} />
-                              </div>
-                              {item.subQuestions && item.subQuestions.length > 0 && (
-                                <ul className="space-y-1 pl-2" style={{ color: 'var(--fm-muted)' }}>
-                                  {item.subQuestions.map((sq, sqIdx) => (
-                                    <li key={`${item.id}-p-sq-${sqIdx}`}>
-                                      <MathText text={sq} />
-                                    </li>
-                                  ))}
-                                </ul>
-                              )}
-                              {item.type === 'mcq' && item.options && item.options.length > 0 && (
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1 pt-0.5">
-                                  {item.options.map((opt, oi) => (
-                                    <div key={`${item.id}-p-opt-${oi}`} className="text-[11px]">
-                                      <span className="font-bold mr-1" style={{ color: oi === (item.correctIndex ?? 0) ? 'var(--fm-green)' : 'var(--fm-muted)' }}>
-                                        {isBn ? ['(ক)', '(খ)', '(গ)', '(ঘ)'][oi] : ['(A)', '(B)', '(C)', '(D)'][oi]}
-                                      </span>
-                                      <MathText text={opt} />
-                                    </div>
-                                  ))}
+                            /[\\$^_{}]/.test(item.explanation || '')) && (() => {
+                            const cqNorm =
+                              item.type === 'cq'
+                                ? normalizeCqItemForDisplay(item.subQuestions, item.answer || '', subject)
+                                : null;
+                            return (
+                              <div
+                                className="p-2.5 rounded-lg border space-y-1.5 text-[11px]"
+                                style={{ background: 'var(--fm-surface)', borderColor: 'rgba(56, 189, 248, 0.35)' }}
+                              >
+                                <div className="text-[10px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--fm-cyan)' }}>
+                                  {isBn ? '✨ ফরম্যাটেড প্রিভিউ (শিক্ষার্থী যেভাবে দেখবে)' : '✨ Formatted Student Preview'}
                                 </div>
-                              )}
-                              {item.type !== 'mcq' && item.answer && (
-                                <div className="pt-1.5 border-t whitespace-pre-line leading-relaxed" style={{ borderColor: 'var(--fm-line)', color: 'var(--fm-green)' }}>
-                                  <MathText text={item.answer} />
+                                <div className="font-semibold leading-relaxed whitespace-pre-line">
+                                  <MathText text={item.question} />
                                 </div>
-                              )}
-                            </div>
-                          )}
+                                {(cqNorm ? cqNorm.subQuestions : item.subQuestions || []).length > 0 && (
+                                  <ul className="space-y-1 pl-2" style={{ color: 'var(--fm-muted)' }}>
+                                    {(cqNorm ? cqNorm.subQuestions : item.subQuestions || []).map((sq, sqIdx) => (
+                                      <li key={`${item.id}-p-sq-${sqIdx}`}>
+                                        <MathText text={sq} />
+                                      </li>
+                                    ))}
+                                  </ul>
+                                )}
+                                {item.type === 'mcq' && item.options && item.options.length > 0 && (
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1 pt-0.5">
+                                    {item.options.map((opt, oi) => (
+                                      <div key={`${item.id}-p-opt-${oi}`} className="text-[11px]">
+                                        <span className="font-bold mr-1" style={{ color: oi === (item.correctIndex ?? 0) ? 'var(--fm-green)' : 'var(--fm-muted)' }}>
+                                          {isBn ? ['(ক)', '(খ)', '(গ)', '(ঘ)'][oi] : ['(A)', '(B)', '(C)', '(D)'][oi]}
+                                        </span>
+                                        <MathText text={opt} />
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                                {item.type !== 'mcq' && (cqNorm?.solutionParts ? (
+                                  <div className="space-y-1.5 pt-1.5 border-t" style={{ borderColor: 'var(--fm-line)' }}>
+                                    {cqNorm.solutionParts.map((sp) => (
+                                      <div key={sp.label} className="p-2 rounded border" style={{ background: 'var(--fm-input)', borderColor: 'rgba(78, 205, 196, 0.3)' }}>
+                                        <div className="text-[10px] font-extrabold" style={{ color: 'var(--fm-green)' }}>
+                                          {sp.label} এর সমাধান:
+                                        </div>
+                                        <div className="whitespace-pre-line leading-relaxed mt-0.5" style={{ color: 'var(--fm-text)' }}>
+                                          <MathText text={sp.content} />
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                ) : item.answer ? (
+                                  <div className="pt-1.5 border-t whitespace-pre-line leading-relaxed" style={{ borderColor: 'var(--fm-line)', color: 'var(--fm-green)' }}>
+                                    <MathText text={cqNorm ? cqNorm.cleanedAnswer : item.answer} />
+                                  </div>
+                                ) : null)}
+                              </div>
+                            );
+                          })()}
 
                           {/* Explanation */}
                           <div className="pt-1">

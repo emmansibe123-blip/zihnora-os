@@ -308,6 +308,13 @@
         "selectedAnswers": {
           "type": "array"
         },
+        "contentType": {
+          "type": "string",
+          "enum": ["mcq", "cq"]
+        },
+        "writtenAnswers": {
+          "type": "array"
+        },
         "resultPublished": {
           "type": "boolean"
         },

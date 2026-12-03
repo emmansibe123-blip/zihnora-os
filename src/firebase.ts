@@ -723,7 +723,9 @@ export interface ExamResultRecord {
   totalQuestions: number;
   percentage: number;
   durationSeconds: number;
+  contentType?: 'mcq' | 'cq';
   selectedAnswers?: number[];
+  writtenAnswers?: string[];
   resultPublished: boolean;
   creatorComment?: string;
   reviewedAt?: number;
@@ -741,7 +743,9 @@ export async function submitExamResultToFirestore(
     wrongCount: number;
     totalQuestions: number;
     durationSeconds: number;
+    contentType?: 'mcq' | 'cq';
     selectedAnswers?: number[];
+    writtenAnswers?: string[];
     studentName?: string;
   },
   user: User | null
@@ -771,6 +775,10 @@ export async function submitExamResultToFirestore(
         .slice(0, 200)
         .map((v) => (typeof v === 'number' && Number.isInteger(v) && v >= -1 && v <= 10 ? v : -1))
     : [];
+  const safeWrittenAnswers = Array.isArray(payload.writtenAnswers)
+    ? payload.writtenAnswers.slice(0, 100).map((v) => String(v || '').slice(0, 11800))
+    : [];
+  const safeContentType: 'mcq' | 'cq' = payload.contentType === 'cq' ? 'cq' : 'mcq';
 
   try {
     await setDoc(doc(db, 'examResults', safeResultId), {
@@ -788,7 +796,9 @@ export async function submitExamResultToFirestore(
       totalQuestions: Math.max(1, Math.min(500, Math.round(payload.totalQuestions || 1))),
       percentage: clampedPct,
       durationSeconds: Math.max(0, Math.min(86400, Math.round(payload.durationSeconds || 0))),
+      contentType: safeContentType,
       selectedAnswers: safeAnswers,
+      writtenAnswers: safeWrittenAnswers,
       resultPublished: false,
       creatorComment: '',
       submittedAt: serverTimestamp(),
@@ -801,18 +811,41 @@ export async function submitExamResultToFirestore(
 
 export async function publishReviewedExamResult(
   resultId: string,
-  payload: { resultPublished: boolean; creatorComment: string },
+  payload: {
+    resultPublished: boolean;
+    creatorComment: string;
+    score?: number;
+    maxScore?: number;
+    correctCount?: number;
+    wrongCount?: number;
+  },
   user: User | null
 ): Promise<void> {
   if (!isVerifiedCreatorUser(user)) return;
   const safeId = resultId.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 128);
   const path = `examResults/${safeId}`;
+  const updateBody: Record<string, unknown> = {
+    resultPublished: Boolean(payload.resultPublished),
+    creatorComment: String(payload.creatorComment || '').trim().slice(0, 500),
+    reviewedAt: serverTimestamp(),
+  };
+
+  if (typeof payload.score === 'number' && Number.isFinite(payload.score)) {
+    const safeMax = Math.max(0.5, Number(payload.maxScore) || 1);
+    const boundedScore = Math.round(Math.max(0, Math.min(safeMax, payload.score)) * 100) / 100;
+    const pct = Math.round(Math.max(0, Math.min(100, (boundedScore / safeMax) * 100)) * 100) / 100;
+    updateBody.score = boundedScore;
+    updateBody.percentage = pct;
+  }
+  if (typeof payload.correctCount === 'number' && Number.isFinite(payload.correctCount)) {
+    updateBody.correctCount = Math.max(0, Math.min(500, Math.round(payload.correctCount)));
+  }
+  if (typeof payload.wrongCount === 'number' && Number.isFinite(payload.wrongCount)) {
+    updateBody.wrongCount = Math.max(0, Math.min(500, Math.round(payload.wrongCount)));
+  }
+
   try {
-    await updateDoc(doc(db, 'examResults', safeId), {
-      resultPublished: Boolean(payload.resultPublished),
-      creatorComment: String(payload.creatorComment || '').trim().slice(0, 500),
-      reviewedAt: serverTimestamp(),
-    });
+    await updateDoc(doc(db, 'examResults', safeId), updateBody);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -820,6 +853,9 @@ export async function publishReviewedExamResult(
 
 function mapExamResultDoc(docSnap: { id: string; data: () => Record<string, unknown> }): ExamResultRecord {
   const d = docSnap.data();
+  const writtenAnswers = Array.isArray(d.writtenAnswers)
+    ? d.writtenAnswers.map((v) => String(v ?? ''))
+    : undefined;
   return {
     id: String(d.id || docSnap.id),
     uid: String(d.uid || ''),
@@ -835,9 +871,12 @@ function mapExamResultDoc(docSnap: { id: string; data: () => Record<string, unkn
     totalQuestions: Number(d.totalQuestions) || 1,
     percentage: Number(d.percentage) || 0,
     durationSeconds: Number(d.durationSeconds) || 0,
+    contentType:
+      d.contentType === 'cq' || (writtenAnswers && writtenAnswers.length > 0) ? 'cq' : 'mcq',
     selectedAnswers: Array.isArray(d.selectedAnswers)
       ? d.selectedAnswers.map((v) => (typeof v === 'number' ? v : -1))
       : undefined,
+    writtenAnswers,
     // Backwards compatibility: legacy rows created before resultPublished existed remain visible
     resultPublished: typeof d.resultPublished === 'boolean' ? d.resultPublished : true,
     creatorComment: typeof d.creatorComment === 'string' ? d.creatorComment : '',

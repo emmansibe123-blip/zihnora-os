@@ -198,6 +198,16 @@ service cloud.firestore {
         && (listVal.size() == 0 || (listVal[0] is int && listVal[0] >= -1 && listVal[0] <= 10));
     }
 
+    function isValidWrittenAnswers(listVal) {
+      return listVal is list
+        && listVal.size() <= 100
+        && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() <= 12000));
+    }
+
+    function isValidExamContentType(ct) {
+      return ct in ['mcq', 'cq'];
+    }
+
     function isValidExamResult(data, resultId) {
       return data.keys().hasAll([
           'id', 'uid', 'studentName', 'maskedEmail', 'packId', 'examTitle', 'subject',
@@ -207,7 +217,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'uid', 'studentName', 'maskedEmail', 'packId', 'examTitle', 'subject',
           'score', 'maxScore', 'correctCount', 'wrongCount', 'totalQuestions',
-          'percentage', 'durationSeconds', 'selectedAnswers', 'resultPublished', 'creatorComment', 'reviewedAt', 'submittedAt'
+          'percentage', 'durationSeconds', 'contentType', 'selectedAnswers', 'writtenAnswers',
+          'resultPublished', 'creatorComment', 'reviewedAt', 'submittedAt'
         ])
         && data.id is string
         && data.id == resultId
@@ -250,7 +261,9 @@ service cloud.firestore {
         && data.durationSeconds is int
         && data.durationSeconds >= 0
         && data.durationSeconds <= 86400
+        && (!('contentType' in data) || (data.contentType is string && isValidExamContentType(data.contentType)))
         && (!('selectedAnswers' in data) || isValidSelectedAnswers(data.selectedAnswers))
+        && (!('writtenAnswers' in data) || isValidWrittenAnswers(data.writtenAnswers))
         && (!('resultPublished' in data) || data.resultPublished is bool)
         && (!('creatorComment' in data) || (data.creatorComment is string && data.creatorComment.size() <= 500))
         && (!('reviewedAt' in data) || data.reviewedAt is timestamp)
@@ -403,9 +416,14 @@ service cloud.firestore {
       allow update: if isAdmin()
         && isValidId(resultId)
         && isValidExamResult(incoming(), resultId)
-        && incoming().diff(existing()).affectedKeys().hasOnly(['resultPublished', 'creatorComment', 'reviewedAt'])
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'score', 'percentage', 'correctCount', 'wrongCount',
+          'resultPublished', 'creatorComment', 'reviewedAt'
+        ])
+        && incoming().score <= existing().maxScore
         && incoming().id == existing().id
         && incoming().uid == existing().uid
+        && incoming().maxScore == existing().maxScore
         && incoming().submittedAt == existing().submittedAt
         && (!('reviewedAt' in incoming()) || incoming().reviewedAt == request.time);
 

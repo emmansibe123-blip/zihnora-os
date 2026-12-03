@@ -79,6 +79,12 @@ import {
   stripLeadingOptionMarker,
 } from './CreatorStudioModal';
 import { MathText } from './MathText';
+import {
+  getCqPartLabels,
+  isMathSubject,
+  normalizeCqItemForDisplay,
+  serializeStudentCqAnswers,
+} from '../utils/cqHelpers';
 
 interface StudyPlannerProps {
   state: FocusmateState;
@@ -135,11 +141,21 @@ function resolveCreatorPackItems(pack: CreatorContentPack, shuffleSeed: number) 
     let explanationText = item.explanation || '';
     let displayQuestion = item.question;
 
+    // Strictly prevent CQ, SQ, and Note packs/items from ever being misidentified as MCQ options!
+    const isNonMcqType =
+      pack.contentType === 'cq' ||
+      pack.contentType === 'sq' ||
+      pack.contentType === 'note' ||
+      item.type === 'cq' ||
+      item.type === 'sq' ||
+      item.type === 'note';
+
     const hasInlineOrStructuredOpts =
-      item.type === 'mcq' ||
-      pack.contentType === 'mcq' ||
-      (Array.isArray(item.options) && item.options.length >= 2) ||
-      /[\(\[]?[A-Da-dক-ঘ1-4][\)\]\.\:]\s*/.test(`${item.question}\n${item.answer}`);
+      !isNonMcqType &&
+      (item.type === 'mcq' ||
+        pack.contentType === 'mcq' ||
+        (Array.isArray(item.options) && item.options.length >= 2) ||
+        /[\(\[]?[A-Da-dক-ঘ1-4][\)\]\.\:]\s*/.test(`${item.question}\n${item.answer}`));
 
     if (hasInlineOrStructuredOpts) {
       if (Array.isArray(item.options) && item.options.length >= 2) {
@@ -188,8 +204,15 @@ function resolveCreatorPackItems(pack: CreatorContentPack, shuffleSeed: number) 
         correctIndex,
         explanationText,
         hasOptions: mcqOpts.length >= 2,
+        isCq: false,
+        cqInfo: null,
       };
     }
+
+    const isCq = item.type === 'cq' || pack.contentType === 'cq';
+    const cqInfo = isCq
+      ? normalizeCqItemForDisplay(item.subQuestions, item.answer || '', pack.subject)
+      : null;
 
     return {
       item,
@@ -199,6 +222,8 @@ function resolveCreatorPackItems(pack: CreatorContentPack, shuffleSeed: number) 
       correctIndex,
       explanationText,
       hasOptions: false,
+      isCq,
+      cqInfo,
     };
   });
 }
@@ -325,6 +350,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
   const [batchNotice, setBatchNotice] = useState<string | null>(null);
   const [activePackId, setActivePackId] = useState<string | null>(null);
   const [packMcqAnswers, setPackMcqAnswers] = useState<Record<string, number>>({});
+  const [packCqAnswers, setPackCqAnswers] = useState<Record<string, Record<string, string>>>({});
   const [openPackAnswerIds, setOpenPackAnswerIds] = useState<Record<string, boolean>>({});
   const [timedExamPackId, setTimedExamPackId] = useState<string | null>(null);
   const [timedExamLeftSec, setTimedExamLeftSec] = useState<number>(0);
@@ -364,7 +390,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
     [state.creatorPacks, state.settings.userRole]
   );
 
-  // Auto-submit exam result to Firestore & MockTest history whenever a pack exam is finalized
+  // Auto-submit exam result (MCQ or Written CQ) to Firestore & MockTest history whenever a pack exam is finalized
   useEffect(() => {
     visibleCreatorPacks.forEach((pack) => {
       if (!timedExamSubmitted[pack.id]) return;
@@ -372,7 +398,67 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
       if (submittedAttemptRef.current[pack.id] === attemptKey) return;
 
       const resolved = resolveCreatorPackItems(pack, shuffleSeed);
+      const isCqExam = pack.contentType === 'cq';
       const totalMcqCount = resolved.filter((r) => r.hasOptions).length;
+
+      if (isCqExam) {
+        if (resolved.length === 0) return;
+        submittedAttemptRef.current[pack.id] = attemptKey;
+
+        const marksPerCq = Number(pack.examSettings?.marksPerQuestion ?? 10) || 10;
+        const maxScore = Math.round(resolved.length * marksPerCq * 100) / 100;
+        const writtenAnswers = resolved.map((r) =>
+          serializeStudentCqAnswers(packCqAnswers[r.item.id], pack.subject)
+        );
+        const answeredCqCount = writtenAnswers.filter((w) => w.trim().length > 0).length;
+        const spentSec = examStartedAtMs[pack.id]
+          ? Math.max(1, Math.round((Date.now() - examStartedAtMs[pack.id]) / 1000))
+          : Math.max(30, answeredCqCount * 180);
+
+        onRecordMockTest({
+          title: pack.title,
+          mode: 'creator',
+          subject: pack.subject,
+          score: 0,
+          total: maxScore,
+          durationSeconds: spentSec,
+          date: todayKey,
+          weakTopics: [],
+          packId: pack.id,
+          resultPublished: false,
+        });
+
+        setExamCloudStatus((prev) => ({ ...prev, [pack.id]: 'saving' }));
+        void submitExamResultToFirestore(
+          {
+            packId: pack.id,
+            examTitle: pack.title,
+            subject: pack.subject,
+            score: 0,
+            maxScore,
+            correctCount: 0,
+            wrongCount: 0,
+            totalQuestions: resolved.length,
+            durationSeconds: spentSec,
+            contentType: 'cq',
+            writtenAnswers,
+            studentName:
+              state.studentProfile.fullName || authUser?.displayName || state.settings.ownerName,
+          },
+          authUser
+        )
+          .then((res) => {
+            setExamCloudStatus((prev) => ({
+              ...prev,
+              [pack.id]: res.savedToCloud ? 'saved' : 'local-only',
+            }));
+          })
+          .catch(() => {
+            setExamCloudStatus((prev) => ({ ...prev, [pack.id]: 'error' }));
+          });
+        return;
+      }
+
       if (totalMcqCount === 0) return;
 
       submittedAttemptRef.current[pack.id] = attemptKey;
@@ -425,6 +511,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
           wrongCount: wrongMcqCount,
           totalQuestions: totalMcqCount,
           durationSeconds: spentSec,
+          contentType: 'mcq',
           selectedAnswers: selectedOrigAnswers,
           studentName:
             state.studentProfile.fullName || authUser?.displayName || state.settings.ownerName,
@@ -447,6 +534,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
     examStartedAtMs,
     shuffleSeed,
     packMcqAnswers,
+    packCqAnswers,
     authUser,
     state.studentProfile.fullName,
     state.settings.ownerName,
@@ -2169,8 +2257,9 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                     .filter((pack) => {
                       const isStudyPack =
                         pack.packMode === 'study' ||
-                        (!pack.packMode && pack.items.length > 40) ||
-                        pack.contentType !== 'mcq';
+                        (!pack.packMode && (pack.contentType !== 'mcq' || pack.items.length > 40)) ||
+                        pack.contentType === 'sq' ||
+                        pack.contentType === 'note';
                       if (packModeFilter === 'exam') return !isStudyPack;
                       if (packModeFilter === 'study') return isStudyPack;
                       return true;
@@ -2193,14 +2282,18 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
 
                       const isStudyOnlyPack =
                         pack.packMode === 'study' ||
-                        (!pack.packMode && pack.items.length > 40) ||
-                        pack.contentType !== 'mcq';
+                        (!pack.packMode && (pack.contentType !== 'mcq' || pack.items.length > 40)) ||
+                        pack.contentType === 'sq' ||
+                        pack.contentType === 'note';
 
+                      const isCqPack = pack.contentType === 'cq';
                       const isOpen = activePackId === pack.id;
                       const examCfg = pack.examSettings;
-                      const marksPerQ = Number(examCfg?.marksPerQuestion ?? 1) || 1;
+                      const marksPerQ =
+                        Number(examCfg?.marksPerQuestion ?? (isCqPack ? 10 : 1)) ||
+                        (isCqPack ? 10 : 1);
                       const negPerQ = Number(examCfg?.negativeMarks ?? 0) || 0;
-                      const durationMins = Number(examCfg?.durationMinutes ?? 30) || 30;
+                      const durationMins = Number(examCfg?.durationMinutes ?? (isCqPack ? 25 : 30)) || 30;
                       const isTimedActive = timedExamPackId === pack.id;
                       const isExamLocked = Boolean(timedExamSubmitted[pack.id]);
 
@@ -2219,6 +2312,13 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                       const answeredMcqCount = resolvedPackItems.filter(
                         (r) => r.hasOptions && packMcqAnswers[r.item.id] !== undefined
                       ).length;
+                      const cqLabelsForPack = getCqPartLabels(pack.subject);
+                      const answeredCqCount = isCqPack
+                        ? resolvedPackItems.filter((r) => {
+                            const map = packCqAnswers[r.item.id];
+                            return map && cqLabelsForPack.some((lbl) => Boolean(map[lbl]?.trim()));
+                          }).length
+                        : 0;
 
                       const mm = String(Math.floor(timedExamLeftSec / 60)).padStart(2, '0');
                       const ss = String(timedExamLeftSec % 60).padStart(2, '0');
@@ -2245,8 +2345,10 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                   }}
                                 >
                                   {isStudyOnlyPack
-                                    ? isBn ? '📚 অনুশীলন ও ব্যাখ্যা' : '📚 Study Sheet'
-                                    : isBn ? '📝 লাইভ পরীক্ষা' : '📝 Live Exam'}
+                                    ? isBn ? '📚 অনুশীলন ও সমাধান' : '📚 Study Sheet'
+                                    : isCqPack
+                                      ? isBn ? '✍️ CQ লাইভ পরীক্ষা' : '✍️ CQ Live Exam'
+                                      : isBn ? '📝 লাইভ পরীক্ষা' : '📝 Live Exam'}
                                 </span>
                                 {!isStudyOnlyPack && hasPendingCloudResult && (
                                   <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border bg-amber-500/15 border-amber-500/40 text-amber-300">
@@ -2263,9 +2365,14 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                               </div>
                               <div className="text-[11px]" style={{ color: 'var(--fm-muted)' }}>
                                 {pack.subject} · {pack.level.toUpperCase()} · {pack.contentType.toUpperCase()} ({pack.items.length})
+                                {isCqPack && (isMathSubject(pack.subject) ? ' · ৩ অংশ (ক-গ)' : ' · ৪ অংশ (ক-ঘ)')}
                                 {pack.batchTag ? ` · ${pack.batchTag}` : ''}
-                                {!isStudyOnlyPack && totalMcqCount > 0 && examCfg
-                                  ? ` · ⏱ ${durationMins}m · +${marksPerQ}/-${negPerQ}`
+                                {!isStudyOnlyPack && examCfg
+                                  ? isCqPack
+                                    ? ` · ⏱ ${durationMins}m · ${marksPerQ} নম্বর/প্রশ্ন`
+                                    : totalMcqCount > 0
+                                      ? ` · ⏱ ${durationMins}m · +${marksPerQ}/-${negPerQ}`
+                                      : ''
                                   : ''}
                               </div>
                             </div>
@@ -2282,7 +2389,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                 className="fm-btn-secondary px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                               >
                                 <BookOpen className="w-3.5 h-3.5" style={{ color: 'var(--fm-gold)' }} />
-                                <span>{isOpen ? (isBn ? 'বন্ধ করুন' : 'Close') : (isBn ? 'পড়ুন ও অনুশীলন করুন' : 'Study with Explanations')}</span>
+                                <span>{isOpen ? (isBn ? 'বন্ধ করুন' : 'Close') : (isBn ? 'পড়ুন ও সমাধান দেখুন' : 'Study & Solutions')}</span>
                               </button>
                             ) : (
                               <div className="flex flex-wrap items-center gap-1.5">
@@ -2293,7 +2400,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                     className="fm-btn-primary px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                                   >
                                     <Award className="w-3.5 h-3.5" />
-                                    <span>{isOpen ? (isBn ? 'বন্ধ করুন' : 'Close') : (isBn ? 'রেজাল্ট ও ব্যাখ্যা দেখুন' : 'View Result & Solutions')}</span>
+                                    <span>{isOpen ? (isBn ? 'বন্ধ করুন' : 'Close') : (isBn ? 'রেজাল্ট ও সমাধান দেখুন' : 'View Result & Solutions')}</span>
                                   </button>
                                 ) : awaitingCreatorReview ? (
                                   <button
@@ -2327,6 +2434,11 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                         resolvedPackItems.forEach((r) => delete next[r.item.id]);
                                         return next;
                                       });
+                                      setPackCqAnswers((prev) => {
+                                        const next = { ...prev };
+                                        resolvedPackItems.forEach((r) => delete next[r.item.id]);
+                                        return next;
+                                      });
                                       setTimedExamSubmitted((prev) => ({ ...prev, [pack.id]: false }));
                                       setTimedExamLeftSec(durationMins * 60);
                                       setTimedExamPackId(pack.id);
@@ -2346,17 +2458,21 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                           </div>
 
                           {isOpen && !batchLocked && (
-                            <div className="space-y-3.5 pt-2 border-t" style={{ borderColor: 'var(--fm-line)' }}>
+                            <div className="space-y-4 pt-2 border-t" style={{ borderColor: 'var(--fm-line)' }}>
                               {/* Active Exam Top Telemetry (NO right/wrong/score revealed during exam!) */}
-                              {inBlindExamSession && totalMcqCount > 0 && (
+                              {inBlindExamSession && (isCqPack ? resolvedPackItems.length > 0 : totalMcqCount > 0) && (
                                 <div
                                   className="px-3.5 py-2.5 rounded-lg border flex flex-wrap items-center justify-between gap-2 text-xs font-bold"
                                   style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-gold)' }}
                                 >
                                   <span style={{ color: 'var(--fm-cyan)' }}>
-                                    {isBn
-                                      ? `নির্বাচিত উত্তর: ${answeredMcqCount}/${totalMcqCount} (সাবমিট করার আগে উত্তর বদলাতে পারবেন)`
-                                      : `Selected: ${answeredMcqCount}/${totalMcqCount} (you can change options before submit)`}
+                                    {isCqPack
+                                      ? isBn
+                                        ? `লিখিত উত্তর সম্পন্ন: ${answeredCqCount}/${resolvedPackItems.length} সৃজনশীল (সাবমিট করলে ক্রিয়েটর নম্বর দেবেন)`
+                                        : `Answered: ${answeredCqCount}/${resolvedPackItems.length} CQs (Creator will grade after submit)`
+                                      : isBn
+                                        ? `নির্বাচিত উত্তর: ${answeredMcqCount}/${totalMcqCount} (সাবমিট করার আগে উত্তর বদলাতে পারবেন)`
+                                        : `Selected: ${answeredMcqCount}/${totalMcqCount} (you can change options before submit)`}
                                   </span>
                                   <div className="flex flex-wrap items-center gap-2.5">
                                     <span
@@ -2374,7 +2490,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                         if (!examStartedAtMs[pack.id]) {
                                           setExamStartedAtMs((prev) => ({
                                             ...prev,
-                                            [pack.id]: Date.now() - Math.max(10, answeredMcqCount * 15) * 1000,
+                                            [pack.id]: Date.now() - Math.max(10, (isCqPack ? answeredCqCount * 60 : answeredMcqCount * 15)) * 1000,
                                           }));
                                         }
                                         setTimedExamSubmitted((p) => ({ ...p, [pack.id]: true }));
@@ -2408,8 +2524,8 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                   </div>
                                   <p className="text-[11px] leading-relaxed" style={{ color: 'var(--fm-muted)' }}>
                                     {isBn
-                                      ? 'ক্রিয়েটর আপনার উত্তরপত্র পর্যবেক্ষণ করে কমপ্লিমেন্টসহ ফলাফল পাবলিশ করলে এখানেই আপনার নম্বর, মেধা অবস্থান ও প্রতিটি প্রশ্নের ব্যাখ্যা স্বয়ংক্রিয়ভাবে দেখতে পাবেন।'
-                                      : 'Your answers have been recorded securely. Once the Creator reviews your sheet, adds feedback, and publishes the result, your score and explanations will unlock here automatically.'}
+                                      ? 'ক্রিয়েটর আপনার উত্তরপত্র পর্যবেক্ষণ করে নম্বর ও কমপ্লিমেন্টসহ ফলাফল পাবলিশ করলে এখানেই আপনার নম্বর ও প্রতিটি প্রশ্নের সমাধান স্বয়ংক্রিয়ভাবে দেখতে পাবেন।'
+                                      : 'Your answers have been recorded securely. Once the Creator reviews your sheet, grades it, adds feedback, and publishes the result, your score and solutions will unlock here automatically.'}
                                   </p>
                                 </div>
                               )}
@@ -2433,8 +2549,16 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                     </div>
                                   </div>
                                   <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono-num">
-                                    <span className="text-emerald-400 font-bold">✓ {isBn ? 'সঠিক:' : 'Right:'} {latestCloudResult.correctCount}</span>
-                                    <span className="text-rose-400 font-bold">✗ {isBn ? 'ভুল:' : 'Wrong:'} {latestCloudResult.wrongCount}</span>
+                                    {latestCloudResult.contentType === 'cq' || isCqPack ? (
+                                      <span className="font-bold" style={{ color: 'var(--fm-cyan)' }}>
+                                        ✍️ {isBn ? `মোট প্রশ্ন: ${latestCloudResult.totalQuestions}টি CQ` : `Written Exam: ${latestCloudResult.totalQuestions} CQ(s)`}
+                                      </span>
+                                    ) : (
+                                      <>
+                                        <span className="text-emerald-400 font-bold">✓ {isBn ? 'সঠিক:' : 'Right:'} {latestCloudResult.correctCount}</span>
+                                        <span className="text-rose-400 font-bold">✗ {isBn ? 'ভুল:' : 'Wrong:'} {latestCloudResult.wrongCount}</span>
+                                      </>
+                                    )}
                                     <span style={{ color: 'var(--fm-muted)' }}>
                                       ⏱ {Math.floor(latestCloudResult.durationSeconds / 60)}m {latestCloudResult.durationSeconds % 60}s
                                     </span>
@@ -2458,8 +2582,8 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
 
                               {/* Question List (Hidden while awaiting Creator review so answers cannot leak early!) */}
                               {!awaitingCreatorReview && (
-                                <div className="space-y-3 max-h-[560px] overflow-y-auto pr-1">
-                                  {resolvedPackItems.map(({ item, displayQuestion, mcqOpts, correctIndex, explanationText, hasOptions }, qIdx) => {
+                                <div className={isCqPack ? 'space-y-5 pr-1' : 'space-y-3 max-h-[560px] overflow-y-auto pr-1'}>
+                                  {resolvedPackItems.map(({ item, displayQuestion, mcqOpts, correctIndex, explanationText, hasOptions, isCq, cqInfo }, qIdx) => {
                                     const cloudSavedChoice = isPublishedByCreator
                                       ? latestCloudResult?.selectedAnswers?.[qIdx]
                                       : undefined;
@@ -2468,6 +2592,195 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                         ? cloudSavedChoice
                                         : packMcqAnswers[item.id];
                                     const showSol = canShowAnswersInPack && Boolean(openPackAnswerIds[item.id]);
+                                    const studentWrittenCq = isPublishedByCreator
+                                      ? latestCloudResult?.writtenAnswers?.[qIdx]
+                                      : undefined;
+
+                                    if (isCq && cqInfo) {
+                                      const partLabels = getCqPartLabels(pack.subject);
+                                      return (
+                                        <div
+                                          key={item.id}
+                                          className="p-4 sm:p-5 rounded-2xl border space-y-4"
+                                          style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
+                                        >
+                                          {/* 1 নং উদ্দীপক Header */}
+                                          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b" style={{ borderColor: 'var(--fm-line)' }}>
+                                            <span
+                                              className="px-3 py-1 rounded-lg text-xs font-extrabold tracking-wide"
+                                              style={{ background: 'rgba(56, 189, 248, 0.14)', color: 'var(--fm-cyan)' }}
+                                            >
+                                              {isBn ? `${qIdx + 1} নং প্রশ্ন (উদ্দীপক)` : `Question ${qIdx + 1} (CQ Stem)`}
+                                            </span>
+                                            <span className="text-[11px] font-bold" style={{ color: 'var(--fm-muted)' }}>
+                                              {cqInfo.expectedParts === 3
+                                                ? isBn ? 'গণিত · ৩টি অংশ (ক, খ, গ)' : 'Math · 3 Parts (ক, খ, গ)'
+                                                : isBn ? '৪টি অংশ (ক, খ, গ, ঘ)' : '4 Parts (ক, খ, গ, ঘ)'}
+                                            </span>
+                                          </div>
+
+                                          {/* Large, Clean Uddipok / Stem */}
+                                          <div className="text-sm sm:text-[15px] font-semibold leading-[1.85] overflow-x-auto">
+                                            <MathText text={displayQuestion} className="whitespace-pre-line block" />
+                                          </div>
+
+                                          {/* Sub-questions (ক, খ, গ or ক, খ, গ, ঘ) */}
+                                          {cqInfo.subQuestions.length > 0 && (
+                                            <div className="space-y-2.5 pt-1">
+                                              {cqInfo.subQuestions.map((sq, sqIdx) => (
+                                                <div
+                                                  key={`${item.id}-sq-${sqIdx}`}
+                                                  className="p-3 rounded-xl border text-sm leading-relaxed flex items-start gap-2.5 overflow-x-auto"
+                                                  style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}
+                                                >
+                                                  <MathText text={sq} className="flex-1 whitespace-pre-line" />
+                                                </div>
+                                              ))}
+                                            </div>
+                                          )}
+
+                                          {/* Live CQ Exam Writing Inputs (only during active exam) */}
+                                          {inBlindExamSession && (
+                                            <div
+                                              className="p-3.5 rounded-xl border space-y-3"
+                                              style={{ background: 'rgba(56, 189, 248, 0.06)', borderColor: 'var(--fm-cyan)' }}
+                                            >
+                                              <div className="text-xs font-extrabold flex items-center gap-1.5" style={{ color: 'var(--fm-cyan)' }}>
+                                                <PenLine className="w-4 h-4" />
+                                                <span>
+                                                  {isBn
+                                                    ? `${qIdx + 1} নং প্রশ্নের উত্তর লিখুন (${partLabels.join(', ')}):`
+                                                    : `Write your CQ answers (${partLabels.join(', ')}):`}
+                                                </span>
+                                              </div>
+                                              <div className="space-y-2.5">
+                                                {partLabels.map((lbl) => (
+                                                  <div key={`${item.id}-write-${lbl}`}>
+                                                    <label className="block text-xs font-bold mb-1" style={{ color: 'var(--fm-gold)' }}>
+                                                      {lbl} {isBn ? 'এর উত্তর:' : 'Answer:'}
+                                                    </label>
+                                                    <textarea
+                                                      rows={lbl === 'ক' ? 2 : 4}
+                                                      value={packCqAnswers[item.id]?.[lbl] || ''}
+                                                      onChange={(e) => {
+                                                        const val = e.target.value;
+                                                        setPackCqAnswers((prev) => ({
+                                                          ...prev,
+                                                          [item.id]: {
+                                                            ...(prev[item.id] || {}),
+                                                            [lbl]: val,
+                                                          },
+                                                        }));
+                                                      }}
+                                                      placeholder={
+                                                        isBn
+                                                          ? `${lbl} নং প্রশ্নের উত্তর এখানে লিখুন...`
+                                                          : `Write part ${lbl} solution here...`
+                                                      }
+                                                      className="fm-input w-full px-3 py-2 text-sm leading-relaxed"
+                                                    />
+                                                  </div>
+                                                ))}
+                                              </div>
+                                            </div>
+                                          )}
+
+                                          {/* Student's Submitted Written Answer (shown once Creator publishes CQ result) */}
+                                          {isPublishedByCreator && studentWrittenCq && (
+                                            <div
+                                              className="p-4 rounded-xl border space-y-1.5"
+                                              style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-gold)' }}
+                                            >
+                                              <div className="text-xs font-extrabold" style={{ color: 'var(--fm-gold)' }}>
+                                                {isBn ? '✍️ আপনার জমা দেওয়া উত্তর' : '✍️ Your Submitted Answer'}
+                                              </div>
+                                              <div className="text-sm whitespace-pre-wrap leading-relaxed" style={{ color: 'var(--fm-text)' }}>
+                                                {studentWrittenCq}
+                                              </div>
+                                            </div>
+                                          )}
+
+                                          {/* View CQ Solution Toggle Button */}
+                                          {canShowAnswersInPack && (
+                                            <div className="pt-2 border-t flex flex-wrap items-center justify-between gap-2" style={{ borderColor: 'var(--fm-line)' }}>
+                                              <button
+                                                type="button"
+                                                onClick={() => setOpenPackAnswerIds((p) => ({ ...p, [item.id]: !p[item.id] }))}
+                                                className="px-3.5 py-2 rounded-lg border text-xs font-extrabold flex items-center gap-2 cursor-pointer transition hover:opacity-90"
+                                                style={{
+                                                  background: showSol ? 'rgba(78, 205, 196, 0.14)' : 'rgba(232, 201, 138, 0.1)',
+                                                  borderColor: showSol ? 'var(--fm-green)' : 'var(--fm-gold)',
+                                                  color: showSol ? 'var(--fm-green)' : 'var(--fm-gold)',
+                                                }}
+                                              >
+                                                <Eye className="w-4 h-4" />
+                                                <span>
+                                                  {showSol
+                                                    ? isBn ? `${qIdx + 1} নং প্রশ্নের উত্তর লুকান` : `Hide Question ${qIdx + 1} Solution`
+                                                    : isBn ? `${qIdx + 1} নং প্রশ্নের উত্তর ও সমাধান দেখুন` : `View Question ${qIdx + 1} Solution`}
+                                                </span>
+                                              </button>
+                                            </div>
+                                          )}
+
+                                          {/* Large, Spacious CQ Answer Cards right below উদ্দীপক */}
+                                          {showSol && (
+                                            <div
+                                              className="p-4 sm:p-5 rounded-xl border space-y-3.5 animate-in fade-in duration-200"
+                                              style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-green)' }}
+                                            >
+                                              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b" style={{ borderColor: 'var(--fm-line)' }}>
+                                                <div className="text-sm font-extrabold flex items-center gap-2" style={{ color: 'var(--fm-green)' }}>
+                                                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                                                  <span>
+                                                    {isBn ? `${qIdx + 1} নং প্রশ্নের উত্তর ও সমাধান` : `Model Solution — Question ${qIdx + 1}`}
+                                                  </span>
+                                                </div>
+                                                <span className="text-[11px] font-bold" style={{ color: 'var(--fm-muted)' }}>
+                                                  {cqInfo.expectedParts === 3 ? 'ক, খ, গ' : 'ক, খ, গ, ঘ'}
+                                                </span>
+                                              </div>
+
+                                              {cqInfo.solutionParts && cqInfo.solutionParts.length > 0 ? (
+                                                <div className="space-y-3">
+                                                  {cqInfo.solutionParts.map((sp) => (
+                                                    <div
+                                                      key={`${item.id}-sol-${sp.label}`}
+                                                      className="p-4 rounded-xl border space-y-2 overflow-x-auto"
+                                                      style={{ background: 'var(--fm-surface)', borderColor: 'rgba(78, 205, 196, 0.35)' }}
+                                                    >
+                                                      <div className="text-xs sm:text-sm font-extrabold flex items-center gap-2" style={{ color: 'var(--fm-cyan)' }}>
+                                                        <span
+                                                          className="w-6 h-6 rounded-md inline-flex items-center justify-center text-xs font-extrabold"
+                                                          style={{ background: 'rgba(56, 189, 248, 0.16)', color: 'var(--fm-cyan)' }}
+                                                        >
+                                                          {sp.label}
+                                                        </span>
+                                                        <span>{isBn ? `${sp.label} নং অংশের সমাধান` : `Part ${sp.label} Solution`}</span>
+                                                      </div>
+                                                      <div className="text-sm sm:text-[15px] leading-[1.9] whitespace-pre-line" style={{ color: 'var(--fm-text)' }}>
+                                                        <MathText text={sp.content} />
+                                                      </div>
+                                                    </div>
+                                                  ))}
+                                                </div>
+                                              ) : (
+                                                <div className="text-sm sm:text-[15px] leading-[1.9] whitespace-pre-line overflow-x-auto" style={{ color: 'var(--fm-text)' }}>
+                                                  <MathText text={cqInfo.cleanedAnswer || item.answer} />
+                                                </div>
+                                              )}
+
+                                              {(explanationText || item.explanation) && (
+                                                <div className="text-xs sm:text-sm leading-relaxed pt-2 border-t whitespace-pre-line" style={{ borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>
+                                                  <strong style={{ color: 'var(--fm-text)' }}>{isBn ? 'বিশেষ নোট / ব্যাখ্যা:' : 'Notes / Explanation:'}</strong>{' '}
+                                                  <MathText text={explanationText || item.explanation} />
+                                                </div>
+                                              )}
+                                            </div>
+                                          )}
+                                        </div>
+                                      );
+                                    }
 
                                     return (
                                       <div key={item.id} className="p-3.5 rounded-xl border space-y-3" style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}>
