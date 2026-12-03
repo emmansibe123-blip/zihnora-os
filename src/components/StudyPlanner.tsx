@@ -8,20 +8,24 @@ import {
   BookOpen,
   Bookmark,
   CalendarClock,
+  Camera,
   Check,
   CheckCircle2,
   ClipboardCheck,
   Clock,
   Download,
   Edit3,
+  ExternalLink,
   Eye,
   EyeOff,
   FileText,
   FolderOpen,
+  ImagePlus,
   KeyRound,
   Layers,
   Link2,
   ListTodo,
+  Loader2,
   Lock,
   MessageSquare,
   NotebookPen,
@@ -34,6 +38,7 @@ import {
   Trash2,
   Upload,
   X,
+  ZoomIn,
 } from 'lucide-react';
 import type {
   AcademicLevel,
@@ -73,6 +78,7 @@ import {
   submitExamResultToFirestore,
   subscribeMyExamResults,
   type ExamResultRecord,
+  type WrittenAnswerImageItem,
 } from '../firebase';
 import {
   extractMcqOptionsFromText,
@@ -80,10 +86,12 @@ import {
 } from './CreatorStudioModal';
 import { MathText } from './MathText';
 import {
+  compressHandwrittenAnswerImage,
   getCqPartLabels,
   isMathSubject,
   normalizeCqItemForDisplay,
   serializeStudentCqAnswers,
+  type CqSolutionPart,
 } from '../utils/cqHelpers';
 
 interface StudyPlannerProps {
@@ -351,6 +359,25 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
   const [activePackId, setActivePackId] = useState<string | null>(null);
   const [packMcqAnswers, setPackMcqAnswers] = useState<Record<string, number>>({});
   const [packCqAnswers, setPackCqAnswers] = useState<Record<string, Record<string, string>>>({});
+  const [packCqImages, setPackCqImages] = useState<Record<string, string[]>>({});
+  const [cqImageBusyId, setCqImageBusyId] = useState<string | null>(null);
+  const [cqImgNotice, setCqImgNotice] = useState<string | null>(null);
+  const [cqLightboxSrc, setCqLightboxSrc] = useState<string | null>(null);
+  const [expandedCqReader, setExpandedCqReader] = useState<{
+    packTitle: string;
+    subject: string;
+    qNumber: number;
+    stem: string;
+    subQuestions: string[];
+    expectedParts: 3 | 4;
+    solutionParts: CqSolutionPart[] | null;
+    cleanedAnswer: string;
+    explanation?: string;
+    canShowSolution: boolean;
+    studentWrittenCq?: string;
+    submittedPhotos?: WrittenAnswerImageItem[];
+  } | null>(null);
+  const [cqReaderScale, setCqReaderScale] = useState<'md' | 'lg' | 'xl'>('lg');
   const [openPackAnswerIds, setOpenPackAnswerIds] = useState<Record<string, boolean>>({});
   const [timedExamPackId, setTimedExamPackId] = useState<string | null>(null);
   const [timedExamLeftSec, setTimedExamLeftSec] = useState<number>(0);
@@ -410,7 +437,19 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
         const writtenAnswers = resolved.map((r) =>
           serializeStudentCqAnswers(packCqAnswers[r.item.id], pack.subject)
         );
-        const answeredCqCount = writtenAnswers.filter((w) => w.trim().length > 0).length;
+        const writtenAnswerImages: WrittenAnswerImageItem[] = [];
+        resolved.forEach((r, qIdx) => {
+          (packCqImages[r.item.id] || []).forEach((dataUrl) => {
+            if (writtenAnswerImages.length < 18) {
+              writtenAnswerImages.push({ qIndex: qIdx, dataUrl });
+            }
+          });
+        });
+        const answeredCqCount = resolved.filter(
+          (r, i) =>
+            writtenAnswers[i].trim().length > 0 ||
+            (packCqImages[r.item.id]?.length ?? 0) > 0
+        ).length;
         const spentSec = examStartedAtMs[pack.id]
           ? Math.max(1, Math.round((Date.now() - examStartedAtMs[pack.id]) / 1000))
           : Math.max(30, answeredCqCount * 180);
@@ -442,6 +481,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
             durationSeconds: spentSec,
             contentType: 'cq',
             writtenAnswers,
+            writtenAnswerImages,
             studentName:
               state.studentProfile.fullName || authUser?.displayName || state.settings.ownerName,
           },
@@ -535,6 +575,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
     shuffleSeed,
     packMcqAnswers,
     packCqAnswers,
+    packCqImages,
     authUser,
     state.studentProfile.fullName,
     state.settings.ownerName,
@@ -545,6 +586,59 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
   const notify = (msg: string) => {
     setPlanNotice(msg);
     window.setTimeout(() => setPlanNotice(null), 3200);
+  };
+
+  const handleUploadCqPhotos = async (
+    packItemIds: string[],
+    itemId: string,
+    files: FileList | null
+  ) => {
+    if (!files || files.length === 0) return;
+    setCqImageBusyId(itemId);
+    setCqImgNotice(null);
+    try {
+      const existingTotal = packItemIds.reduce(
+        (acc, id) => acc + (packCqImages[id]?.length ?? 0),
+        0
+      );
+      const slotsLeft = Math.max(0, 18 - existingTotal);
+      if (slotsLeft <= 0) {
+        setCqImgNotice(
+          isBn
+            ? 'একটি পরীক্ষায় সর্বোচ্চ ১৮টি খাতার ছবি যুক্ত করা যাবে।'
+            : 'Maximum 18 answer photos allowed per exam.'
+        );
+        return;
+      }
+
+      const incoming = Array.from(files).slice(0, slotsLeft);
+      const compressedList: string[] = [];
+      for (const file of incoming) {
+        if (!file.type.startsWith('image/')) continue;
+        try {
+          const dataUrl = await compressHandwrittenAnswerImage(file);
+          compressedList.push(dataUrl);
+        } catch {
+          // Skip unreadable image file
+        }
+      }
+
+      if (compressedList.length > 0) {
+        setPackCqImages((prev) => ({
+          ...prev,
+          [itemId]: [...(prev[itemId] || []), ...compressedList],
+        }));
+      }
+      if (files.length > slotsLeft) {
+        setCqImgNotice(
+          isBn
+            ? 'সর্বোচ্চ ১৮টি ছবি সীমার কারণে অতিরিক্ত ছবি বাদ দেওয়া হয়েছে।'
+            : 'Some files were skipped because the 18-photo limit per exam was reached.'
+        );
+      }
+    } finally {
+      setCqImageBusyId(null);
+    }
   };
 
   const handleCreateTask = (e: React.FormEvent) => {
@@ -2316,7 +2410,9 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                       const answeredCqCount = isCqPack
                         ? resolvedPackItems.filter((r) => {
                             const map = packCqAnswers[r.item.id];
-                            return map && cqLabelsForPack.some((lbl) => Boolean(map[lbl]?.trim()));
+                            const hasText = Boolean(map && cqLabelsForPack.some((lbl) => Boolean(map[lbl]?.trim())));
+                            const hasImgs = (packCqImages[r.item.id]?.length ?? 0) > 0;
+                            return hasText || hasImgs;
                           }).length
                         : 0;
 
@@ -2439,6 +2535,12 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                         resolvedPackItems.forEach((r) => delete next[r.item.id]);
                                         return next;
                                       });
+                                      setPackCqImages((prev) => {
+                                        const next = { ...prev };
+                                        resolvedPackItems.forEach((r) => delete next[r.item.id]);
+                                        return next;
+                                      });
+                                      setCqImgNotice(null);
                                       setTimedExamSubmitted((prev) => ({ ...prev, [pack.id]: false }));
                                       setTimedExamLeftSec(durationMins * 60);
                                       setTimedExamPackId(pack.id);
@@ -2612,11 +2714,46 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                             >
                                               {isBn ? `${qIdx + 1} নং প্রশ্ন (উদ্দীপক)` : `Question ${qIdx + 1} (CQ Stem)`}
                                             </span>
-                                            <span className="text-[11px] font-bold" style={{ color: 'var(--fm-muted)' }}>
-                                              {cqInfo.expectedParts === 3
-                                                ? isBn ? 'গণিত · ৩টি অংশ (ক, খ, গ)' : 'Math · 3 Parts (ক, খ, গ)'
-                                                : isBn ? '৪টি অংশ (ক, খ, গ, ঘ)' : '4 Parts (ক, খ, গ, ঘ)'}
-                                            </span>
+                                            <div className="flex items-center gap-2">
+                                              <span className="text-[11px] font-bold" style={{ color: 'var(--fm-muted)' }}>
+                                                {cqInfo.expectedParts === 3
+                                                  ? isBn ? 'গণিত · ৩টি অংশ (ক, খ, গ)' : 'Math · 3 Parts (ক, খ, গ)'
+                                                  : isBn ? '৪টি অংশ (ক, খ, গ, ঘ)' : '4 Parts (ক, খ, গ, ঘ)'}
+                                              </span>
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  setExpandedCqReader({
+                                                    packTitle: pack.title,
+                                                    subject: pack.subject,
+                                                    qNumber: qIdx + 1,
+                                                    stem: displayQuestion,
+                                                    subQuestions: cqInfo.subQuestions,
+                                                    expectedParts: cqInfo.expectedParts,
+                                                    solutionParts: cqInfo.solutionParts,
+                                                    cleanedAnswer: cqInfo.cleanedAnswer || item.answer,
+                                                    explanation: explanationText || item.explanation,
+                                                    canShowSolution: canShowAnswersInPack,
+                                                    studentWrittenCq,
+                                                    submittedPhotos: isPublishedByCreator
+                                                      ? (latestCloudResult?.writtenAnswerImages || []).filter(
+                                                          (im) => im.qIndex === qIdx
+                                                        )
+                                                      : undefined,
+                                                  })
+                                                }
+                                                className="p-1.5 rounded-lg border transition hover:opacity-90 cursor-pointer"
+                                                style={{
+                                                  background: 'var(--fm-input)',
+                                                  borderColor: 'var(--fm-line)',
+                                                  color: 'var(--fm-text)',
+                                                }}
+                                                title={isBn ? 'বড় পর্দায় প্রশ্ন ও উত্তর পড়ুন' : 'Open Large CQ Reader'}
+                                                aria-label={isBn ? 'বড় পর্দায় প্রশ্ন ও উত্তর পড়ুন' : 'Open Large CQ Reader'}
+                                              >
+                                                <ExternalLink className="w-4 h-4" />
+                                              </button>
+                                            </div>
                                           </div>
 
                                           {/* Large, Clean Uddipok / Stem */}
@@ -2639,18 +2776,123 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                             </div>
                                           )}
 
-                                          {/* Live CQ Exam Writing Inputs (only during active exam) */}
-                                          {inBlindExamSession && (
+                                          {/* Live CQ Exam Handwritten Photo Upload + Optional Typed Answer */}
+                                          {inBlindExamSession && (() => {
+                                            const itemImages = packCqImages[item.id] || [];
+                                            const packItemIds = resolvedPackItems.map((r) => r.item.id);
+                                            const isUploadingThis = cqImageBusyId === item.id;
+                                            return (
                                             <div
                                               className="p-3.5 rounded-xl border space-y-3"
                                               style={{ background: 'rgba(56, 189, 248, 0.06)', borderColor: 'var(--fm-cyan)' }}
                                             >
-                                              <div className="text-xs font-extrabold flex items-center gap-1.5" style={{ color: 'var(--fm-cyan)' }}>
+                                              {/* Handwritten Notebook Photo Uploader */}
+                                              <div
+                                                className="p-3 rounded-xl border space-y-2.5"
+                                                style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-gold)' }}
+                                              >
+                                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                                  <div className="text-xs font-extrabold flex items-center gap-1.5" style={{ color: 'var(--fm-gold)' }}>
+                                                    <Camera className="w-4 h-4" />
+                                                    <span>
+                                                      {isBn
+                                                        ? `📸 ${qIdx + 1} নং প্রশ্নের খাতার ছবি তুলুন / আপলোড করুন`
+                                                        : `📸 Upload Handwritten Answer Photos (Q${qIdx + 1})`}
+                                                    </span>
+                                                  </div>
+                                                  <span className="text-[10px] font-mono-num" style={{ color: 'var(--fm-muted)' }}>
+                                                    {itemImages.length} {isBn ? 'টি ছবি যুক্ত' : 'photo(s)'}
+                                                  </span>
+                                                </div>
+                                                <p className="text-[11px]" style={{ color: 'var(--fm-muted)' }}>
+                                                  {isBn
+                                                    ? 'খাতায় হাতে লিখে ক্যামেরা দিয়ে ছবি তুলুন অথবা গ্যালারি থেকে একাধিক পৃষ্ঠা সিলেক্ট করুন (অটো-কমপ্রেস হয়ে ক্রিয়েটরের কাছে পৌঁছে যাবে)।'
+                                                    : 'Write your solution on paper, snap photos with your camera or choose pages from gallery.'}
+                                                </p>
+
+                                                <div className="flex flex-wrap items-center gap-2">
+                                                  <label className="fm-btn-primary px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer">
+                                                    {isUploadingThis ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Camera className="w-3.5 h-3.5" />}
+                                                    <span>{isBn ? 'ক্যামেরায় ছবি তুলুন' : 'Take Photo'}</span>
+                                                    <input
+                                                      type="file"
+                                                      accept="image/*"
+                                                      capture="environment"
+                                                      disabled={isUploadingThis}
+                                                      onChange={(e) => {
+                                                        void handleUploadCqPhotos(packItemIds, item.id, e.target.files);
+                                                        e.target.value = '';
+                                                      }}
+                                                      className="hidden"
+                                                    />
+                                                  </label>
+
+                                                  <label className="fm-btn-secondary px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer">
+                                                    <ImagePlus className="w-3.5 h-3.5" style={{ color: 'var(--fm-cyan)' }} />
+                                                    <span>{isBn ? 'গ্যালারি থেকে আপলোড' : 'Choose from Gallery'}</span>
+                                                    <input
+                                                      type="file"
+                                                      accept="image/*"
+                                                      multiple
+                                                      disabled={isUploadingThis}
+                                                      onChange={(e) => {
+                                                        void handleUploadCqPhotos(packItemIds, item.id, e.target.files);
+                                                        e.target.value = '';
+                                                      }}
+                                                      className="hidden"
+                                                    />
+                                                  </label>
+                                                </div>
+
+                                                {cqImgNotice && (
+                                                  <div className="text-[11px] font-semibold" style={{ color: 'var(--fm-red)' }}>
+                                                    {cqImgNotice}
+                                                  </div>
+                                                )}
+
+                                                {itemImages.length > 0 && (
+                                                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 pt-1">
+                                                    {itemImages.map((src, imIdx) => (
+                                                      <div
+                                                        key={`${item.id}-up-${imIdx}`}
+                                                        className="relative rounded-lg overflow-hidden border bg-black/30 aspect-[4/3]"
+                                                        style={{ borderColor: 'var(--fm-line)' }}
+                                                      >
+                                                        <img
+                                                          src={src}
+                                                          alt={`Page ${imIdx + 1}`}
+                                                          onClick={() => setCqLightboxSrc(src)}
+                                                          className="w-full h-full object-cover cursor-pointer"
+                                                        />
+                                                        <span className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/75 text-[9px] font-bold text-white pointer-events-none">
+                                                          {isBn ? `পৃষ্ঠা ${imIdx + 1}` : `Page ${imIdx + 1}`}
+                                                        </span>
+                                                        <button
+                                                          type="button"
+                                                          onClick={() =>
+                                                            setPackCqImages((prev) => ({
+                                                              ...prev,
+                                                              [item.id]: (prev[item.id] || []).filter((_, k) => k !== imIdx),
+                                                            }))
+                                                          }
+                                                          className="absolute top-1 right-1 w-5 h-5 rounded-full bg-rose-600/90 text-white flex items-center justify-center cursor-pointer"
+                                                          title={isBn ? 'ছবি মুছুন' : 'Remove photo'}
+                                                        >
+                                                          <X className="w-3 h-3" />
+                                                        </button>
+                                                      </div>
+                                                    ))}
+                                                  </div>
+                                                )}
+                                              </div>
+
+                                              {/* Optional Typed Notes */}
+                                              <div className="text-xs font-extrabold flex items-center gap-1.5 pt-1" style={{ color: 'var(--fm-cyan)' }}>
                                                 <PenLine className="w-4 h-4" />
                                                 <span>
                                                   {isBn
-                                                    ? `${qIdx + 1} নং প্রশ্নের উত্তর লিখুন (${partLabels.join(', ')}):`
-                                                    : `Write your CQ answers (${partLabels.join(', ')}):`}
+                                                    ? `অথবা চাইলে এখানে লিখুন — ${qIdx + 1} নং (${partLabels.join(', ')}) [ঐচ্ছিক]:`
+                                                    : `Or type notes/answers (${partLabels.join(', ')}) [Optional]:`}
                                                 </span>
                                               </div>
                                               <div className="space-y-2.5">
@@ -2660,7 +2902,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                                       {lbl} {isBn ? 'এর উত্তর:' : 'Answer:'}
                                                     </label>
                                                     <textarea
-                                                      rows={lbl === 'ক' ? 2 : 4}
+                                                      rows={lbl === 'ক' ? 2 : 3}
                                                       value={packCqAnswers[item.id]?.[lbl] || ''}
                                                       onChange={(e) => {
                                                         const val = e.target.value;
@@ -2674,8 +2916,8 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                                       }}
                                                       placeholder={
                                                         isBn
-                                                          ? `${lbl} নং প্রশ্নের উত্তর এখানে লিখুন...`
-                                                          : `Write part ${lbl} solution here...`
+                                                          ? `${lbl} নং উত্তর লিখতে চাইলে এখানে লিখুন (ছবি দিলে ফাঁকা রাখতে পারেন)...`
+                                                          : `Optional typed answer for part ${lbl}...`
                                                       }
                                                       className="fm-input w-full px-3 py-2 text-sm leading-relaxed"
                                                     />
@@ -2683,22 +2925,54 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                                 ))}
                                               </div>
                                             </div>
-                                          )}
+                                            );
+                                          })()}
 
-                                          {/* Student's Submitted Written Answer (shown once Creator publishes CQ result) */}
-                                          {isPublishedByCreator && studentWrittenCq && (
-                                            <div
-                                              className="p-4 rounded-xl border space-y-1.5"
-                                              style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-gold)' }}
-                                            >
-                                              <div className="text-xs font-extrabold" style={{ color: 'var(--fm-gold)' }}>
-                                                {isBn ? '✍️ আপনার জমা দেওয়া উত্তর' : '✍️ Your Submitted Answer'}
+                                          {/* Student's Submitted Answer & Photos (shown once Creator publishes CQ result) */}
+                                          {isPublishedByCreator && (() => {
+                                            const submittedPhotos = (latestCloudResult?.writtenAnswerImages || []).filter(
+                                              (im) => im.qIndex === qIdx
+                                            );
+                                            if (!studentWrittenCq && submittedPhotos.length === 0) return null;
+                                            return (
+                                              <div
+                                                className="p-4 rounded-xl border space-y-2.5"
+                                                style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-gold)' }}
+                                              >
+                                                <div className="text-xs font-extrabold" style={{ color: 'var(--fm-gold)' }}>
+                                                  {isBn ? '✍️ আপনার জমা দেওয়া উত্তর ও খাতার ছবি' : '✍️ Your Submitted Answer & Photos'}
+                                                </div>
+                                                {submittedPhotos.length > 0 && (
+                                                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
+                                                    {submittedPhotos.map((im, imIdx) => (
+                                                      <button
+                                                        key={`${item.id}-subimg-${imIdx}`}
+                                                        type="button"
+                                                        onClick={() => setCqLightboxSrc(im.dataUrl)}
+                                                        className="relative rounded-lg overflow-hidden border bg-black/30 aspect-[4/3] cursor-pointer"
+                                                        style={{ borderColor: 'var(--fm-line)' }}
+                                                      >
+                                                        <img
+                                                          src={im.dataUrl}
+                                                          alt={`Submitted Page ${imIdx + 1}`}
+                                                          className="w-full h-full object-cover"
+                                                        />
+                                                        <span className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/75 text-[9px] font-bold text-white flex items-center gap-0.5">
+                                                          <ZoomIn className="w-2.5 h-2.5" />
+                                                          {isBn ? `পৃষ্ঠা ${imIdx + 1}` : `P${imIdx + 1}`}
+                                                        </span>
+                                                      </button>
+                                                    ))}
+                                                  </div>
+                                                )}
+                                                {studentWrittenCq && (
+                                                  <div className="text-sm whitespace-pre-wrap leading-relaxed" style={{ color: 'var(--fm-text)' }}>
+                                                    {studentWrittenCq}
+                                                  </div>
+                                                )}
                                               </div>
-                                              <div className="text-sm whitespace-pre-wrap leading-relaxed" style={{ color: 'var(--fm-text)' }}>
-                                                {studentWrittenCq}
-                                              </div>
-                                            </div>
-                                          )}
+                                            );
+                                          })()}
 
                                           {/* View CQ Solution Toggle Button */}
                                           {canShowAnswersInPack && (
@@ -2720,6 +2994,40 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                                     : isBn ? `${qIdx + 1} নং প্রশ্নের উত্তর ও সমাধান দেখুন` : `View Question ${qIdx + 1} Solution`}
                                                 </span>
                                               </button>
+
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  setExpandedCqReader({
+                                                    packTitle: pack.title,
+                                                    subject: pack.subject,
+                                                    qNumber: qIdx + 1,
+                                                    stem: displayQuestion,
+                                                    subQuestions: cqInfo.subQuestions,
+                                                    expectedParts: cqInfo.expectedParts,
+                                                    solutionParts: cqInfo.solutionParts,
+                                                    cleanedAnswer: cqInfo.cleanedAnswer || item.answer,
+                                                    explanation: explanationText || item.explanation,
+                                                    canShowSolution: canShowAnswersInPack,
+                                                    studentWrittenCq,
+                                                    submittedPhotos: isPublishedByCreator
+                                                      ? (latestCloudResult?.writtenAnswerImages || []).filter(
+                                                          (im) => im.qIndex === qIdx
+                                                        )
+                                                      : undefined,
+                                                  })
+                                                }
+                                                className="px-3 py-2 rounded-lg border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition hover:opacity-90"
+                                                style={{
+                                                  background: 'var(--fm-input)',
+                                                  borderColor: 'var(--fm-line)',
+                                                  color: 'var(--fm-text)',
+                                                }}
+                                                title={isBn ? 'উত্তর বড় করে পড়ুন' : 'Read Answer Larger'}
+                                              >
+                                                <ExternalLink className="w-4 h-4" />
+                                                <span>{isBn ? 'বড় করে পড়ুন' : 'Expand'}</span>
+                                              </button>
                                             </div>
                                           )}
 
@@ -2736,9 +3044,44 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                                     {isBn ? `${qIdx + 1} নং প্রশ্নের উত্তর ও সমাধান` : `Model Solution — Question ${qIdx + 1}`}
                                                   </span>
                                                 </div>
-                                                <span className="text-[11px] font-bold" style={{ color: 'var(--fm-muted)' }}>
-                                                  {cqInfo.expectedParts === 3 ? 'ক, খ, গ' : 'ক, খ, গ, ঘ'}
-                                                </span>
+                                                <div className="flex items-center gap-2">
+                                                  <span className="text-[11px] font-bold" style={{ color: 'var(--fm-muted)' }}>
+                                                    {cqInfo.expectedParts === 3 ? 'ক, খ, গ' : 'ক, খ, গ, ঘ'}
+                                                  </span>
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      setExpandedCqReader({
+                                                        packTitle: pack.title,
+                                                        subject: pack.subject,
+                                                        qNumber: qIdx + 1,
+                                                        stem: displayQuestion,
+                                                        subQuestions: cqInfo.subQuestions,
+                                                        expectedParts: cqInfo.expectedParts,
+                                                        solutionParts: cqInfo.solutionParts,
+                                                        cleanedAnswer: cqInfo.cleanedAnswer || item.answer,
+                                                        explanation: explanationText || item.explanation,
+                                                        canShowSolution: canShowAnswersInPack,
+                                                        studentWrittenCq,
+                                                        submittedPhotos: isPublishedByCreator
+                                                          ? (latestCloudResult?.writtenAnswerImages || []).filter(
+                                                              (im) => im.qIndex === qIdx
+                                                            )
+                                                          : undefined,
+                                                      })
+                                                    }
+                                                    className="p-1.5 rounded-lg border transition hover:opacity-90 cursor-pointer"
+                                                    style={{
+                                                      background: 'var(--fm-surface)',
+                                                      borderColor: 'var(--fm-line)',
+                                                      color: 'var(--fm-text)',
+                                                    }}
+                                                    title={isBn ? 'বড় পর্দায় উত্তর পড়ুন' : 'Expand Solution Reader'}
+                                                    aria-label={isBn ? 'বড় পর্দায় উত্তর পড়ুন' : 'Expand Solution Reader'}
+                                                  >
+                                                    <ExternalLink className="w-4 h-4" />
+                                                  </button>
+                                                </div>
                                               </div>
 
                                               {cqInfo.solutionParts && cqInfo.solutionParts.length > 0 ? (
@@ -3169,116 +3512,344 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
               )}
             </div>
 
-            {/* Study Resource & PDF Library (IndexedDB) */}
-            <div className="fm-card p-6 space-y-3">
-              <h2 className="font-display text-base font-extrabold flex items-center gap-2">
-                <FolderOpen className="w-4 h-4" style={{ color: 'var(--fm-green)' }} />
-                <span>{isBn ? 'রিসোর্স ও PDF লাইব্রেরি (IndexedDB)' : 'Study Resource & PDF Library'}</span>
-              </h2>
+            {/* Study Resource & PDF Library — strictly hidden from regular students (Creator/Admin only) */}
+            {state.settings.userRole === 'admin' && (
+              <div className="fm-card p-6 space-y-3">
+                <h2 className="font-display text-base font-extrabold flex items-center gap-2">
+                  <FolderOpen className="w-4 h-4" style={{ color: 'var(--fm-green)' }} />
+                  <span>{isBn ? 'রিসোর্স ও PDF লাইব্রেরি (Creator)' : 'Study Resource & PDF Library (Creator)'}</span>
+                </h2>
 
-              <div className="space-y-2">
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    type="text"
-                    value={resTitle}
-                    onChange={(e) => setResTitle(e.target.value)}
-                    placeholder={isBn ? 'নোট/পিডিএফ নাম...' : 'Resource title...'}
-                    className="fm-input px-3 py-2 text-xs"
-                  />
-                  <select
-                    value={resSubject}
-                    onChange={(e) => setResSubject(e.target.value)}
-                    className="fm-input px-2.5 py-2 text-xs"
-                  >
-                    {allSubjects.map((s) => (
-                      <option key={s} value={s}>{s}</option>
-                    ))}
-                  </select>
+                <div className="space-y-2">
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      value={resTitle}
+                      onChange={(e) => setResTitle(e.target.value)}
+                      placeholder={isBn ? 'নোট/পিডিএফ নাম...' : 'Resource title...'}
+                      className="fm-input px-3 py-2 text-xs"
+                    />
+                    <select
+                      value={resSubject}
+                      onChange={(e) => setResSubject(e.target.value)}
+                      className="fm-input px-2.5 py-2 text-xs"
+                    >
+                      {allSubjects.map((s) => (
+                        <option key={s} value={s}>{s}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="flex gap-2">
+                    <input
+                      type="url"
+                      value={resUrl}
+                      onChange={(e) => setResUrl(e.target.value)}
+                      placeholder="https://... (Optional Web Link)"
+                      className="fm-input flex-1 px-3 py-2 text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!resUrl.trim()) return;
+                        onAddResource({
+                          title: resTitle.trim() || resUrl.trim(),
+                          subject: resSubject,
+                          kind: 'link',
+                          urlOrFilename: resUrl.trim(),
+                        });
+                        setResTitle('');
+                        setResUrl('');
+                      }}
+                      className="fm-btn-secondary px-3 py-2 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                    >
+                      <Link2 className="w-3.5 h-3.5" />
+                      <span>{isBn ? 'লিংক' : 'Link'}</span>
+                    </button>
+                  </div>
+
+                  <label className="fm-btn-primary w-full py-2 px-3 text-xs flex items-center justify-center gap-1.5 cursor-pointer">
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>{isBn ? 'PDF / ফাইল আপলোড' : 'Upload PDF / Document'}</span>
+                    <input type="file" accept=".pdf,.txt,.md,.png,.jpg,.jpeg" onChange={handleUploadPDFResource} className="hidden" />
+                  </label>
+
+                  {resNotice && (
+                    <div className="text-[11px] font-semibold" style={{ color: 'var(--fm-cyan)' }}>
+                      {resNotice}
+                    </div>
+                  )}
                 </div>
 
-                <div className="flex gap-2">
-                  <input
-                    type="url"
-                    value={resUrl}
-                    onChange={(e) => setResUrl(e.target.value)}
-                    placeholder="https://... (Optional Web Link)"
-                    className="fm-input flex-1 px-3 py-2 text-xs"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!resUrl.trim()) return;
-                      onAddResource({
-                        title: resTitle.trim() || resUrl.trim(),
-                        subject: resSubject,
-                        kind: 'link',
-                        urlOrFilename: resUrl.trim(),
-                      });
-                      setResTitle('');
-                      setResUrl('');
-                    }}
-                    className="fm-btn-secondary px-3 py-2 text-xs font-bold flex items-center gap-1 cursor-pointer"
-                  >
-                    <Link2 className="w-3.5 h-3.5" />
-                    <span>{isBn ? 'লিংক' : 'Link'}</span>
-                  </button>
-                </div>
-
-                <label className="fm-btn-primary w-full py-2 px-3 text-xs flex items-center justify-center gap-1.5 cursor-pointer">
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>{isBn ? 'PDF / ফাইল আপলোড (অফলাইন IndexedDB)' : 'Upload PDF / Document (IndexedDB)'}</span>
-                  <input type="file" accept=".pdf,.txt,.md,.png,.jpg,.jpeg" onChange={handleUploadPDFResource} className="hidden" />
-                </label>
-
-                {resNotice && (
-                  <div className="text-[11px] font-semibold" style={{ color: 'var(--fm-cyan)' }}>
-                    {resNotice}
-                  </div>
-                )}
-              </div>
-
-              <div className="space-y-2 max-h-44 overflow-y-auto">
-                {state.resources.length === 0 ? (
-                  <div className="text-xs text-center py-3" style={{ color: 'var(--fm-muted)' }}>
-                    {isBn ? 'কোনো PDF বা স্টাডি লিংক যুক্ত নেই।' : 'No PDFs or study links saved yet.'}
-                  </div>
-                ) : (
-                  state.resources.map((r) => (
-                    <div key={r.id} className="p-2.5 rounded-xl border flex items-center justify-between gap-2 text-xs" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
-                      <div className="min-w-0">
-                        <div className="font-bold truncate">{r.title}</div>
-                        <div className="text-[10px]" style={{ color: 'var(--fm-muted)' }}>
-                          {r.subject} · {r.kind.toUpperCase()} {r.fileSizeKb ? `(${r.fileSizeKb} KB)` : ''}
+                <div className="space-y-2 max-h-44 overflow-y-auto">
+                  {state.resources.length === 0 ? (
+                    <div className="text-xs text-center py-3" style={{ color: 'var(--fm-muted)' }}>
+                      {isBn ? 'কোনো PDF বা স্টাডি লিংক যুক্ত নেই।' : 'No PDFs or study links saved yet.'}
+                    </div>
+                  ) : (
+                    state.resources.map((r) => (
+                      <div key={r.id} className="p-2.5 rounded-xl border flex items-center justify-between gap-2 text-xs" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
+                        <div className="min-w-0">
+                          <div className="font-bold truncate">{r.title}</div>
+                          <div className="text-[10px]" style={{ color: 'var(--fm-muted)' }}>
+                            {r.subject} · {r.kind.toUpperCase()} {r.fileSizeKb ? `(${r.fileSizeKb} KB)` : ''}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenResource(r)}
+                            className="fm-btn-secondary px-2 py-1 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                            style={{ color: 'var(--fm-cyan)' }}
+                          >
+                            <Download className="w-3 h-3" />
+                            <span>{r.kind === 'link' ? (isBn ? 'খুলুন' : 'Open') : (isBn ? 'ডাউনলোড' : 'Get')}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (r.idbKey) await deleteResourceFileFromIDB(r.idbKey).catch(() => {});
+                              onDeleteResource(r.id);
+                            }}
+                            className="p-1 cursor-pointer"
+                            style={{ color: 'var(--fm-red)' }}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
                         </div>
                       </div>
-                      <div className="flex items-center gap-1 shrink-0">
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* Full-Screen Spacious CQ Question & Solution Reader Modal */}
+      {expandedCqReader && (() => {
+        const textSizeClass =
+          cqReaderScale === 'xl'
+            ? 'text-lg sm:text-[21px] leading-[2.15]'
+            : cqReaderScale === 'lg'
+            ? 'text-base sm:text-[18px] leading-[2.0]'
+            : 'text-sm sm:text-base leading-[1.85]';
+
+        return (
+          <div
+            className="fixed inset-0 z-[215] bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-5"
+            onClick={() => setExpandedCqReader(null)}
+          >
+            <div
+              className="fm-card w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden border shadow-2xl"
+              style={{ borderColor: 'var(--fm-cyan)', background: 'var(--fm-surface)' }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Modal Top Bar */}
+              <div
+                className="px-4 sm:px-6 py-3.5 border-b flex flex-wrap items-center justify-between gap-3 shrink-0"
+                style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}
+              >
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className="px-2.5 py-0.5 rounded-md text-xs font-extrabold"
+                      style={{ background: 'rgba(56, 189, 248, 0.16)', color: 'var(--fm-cyan)' }}
+                    >
+                      {isBn ? `${expandedCqReader.qNumber} নং সৃজনশীল` : `CQ #${expandedCqReader.qNumber}`}
+                    </span>
+                    <span className="text-xs font-bold" style={{ color: 'var(--fm-gold)' }}>
+                      {expandedCqReader.subject}
+                    </span>
+                    <span className="text-[11px] font-bold" style={{ color: 'var(--fm-muted)' }}>
+                      · {expandedCqReader.expectedParts === 3 ? 'ক, খ, গ' : 'ক, খ, গ, ঘ'}
+                    </span>
+                  </div>
+                  <div className="text-xs sm:text-sm font-bold truncate mt-1" style={{ color: 'var(--fm-text)' }}>
+                    {expandedCqReader.packTitle}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  {/* Text Size Controls */}
+                  <div
+                    className="flex items-center rounded-lg border p-0.5"
+                    style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
+                  >
+                    {(['md', 'lg', 'xl'] as const).map((sz) => {
+                      const active = cqReaderScale === sz;
+                      const label = sz === 'md' ? 'A-' : sz === 'lg' ? 'A' : 'A+';
+                      return (
                         <button
+                          key={sz}
                           type="button"
-                          onClick={() => handleOpenResource(r)}
-                          className="fm-btn-secondary px-2 py-1 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-                          style={{ color: 'var(--fm-cyan)' }}
-                        >
-                          <Download className="w-3 h-3" />
-                          <span>{r.kind === 'link' ? (isBn ? 'খুলুন' : 'Open') : (isBn ? 'ডাউনলোড' : 'Get')}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            if (r.idbKey) await deleteResourceFileFromIDB(r.idbKey).catch(() => {});
-                            onDeleteResource(r.id);
+                          onClick={() => setCqReaderScale(sz)}
+                          className="px-2.5 py-1 rounded-md text-xs font-extrabold cursor-pointer transition"
+                          style={{
+                            background: active ? 'var(--fm-cyan)' : 'transparent',
+                            color: active ? '#04121d' : 'var(--fm-muted)',
                           }}
-                          className="p-1 cursor-pointer"
-                          style={{ color: 'var(--fm-red)' }}
+                          title={isBn ? 'লেখার সাইজ পরিবর্তন করুন' : 'Adjust reading size'}
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          {label}
                         </button>
+                      );
+                    })}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setExpandedCqReader(null)}
+                    className="fm-btn-secondary px-3 py-1.5 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                    <span>{isBn ? 'বন্ধ করুন' : 'Close'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Scrollable Reading Body */}
+              <div className="p-4 sm:p-7 overflow-y-auto space-y-6">
+                {/* উদ্দীপক + উপ-প্রশ্ন */}
+                <div
+                  className="p-4 sm:p-5 rounded-2xl border space-y-4"
+                  style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}
+                >
+                  <div className="text-xs font-extrabold uppercase tracking-wider" style={{ color: 'var(--fm-cyan)' }}>
+                    {isBn ? 'উদ্দীপক ও প্রশ্ন' : 'Question Stem'}
+                  </div>
+                  <div className={`font-semibold overflow-x-auto ${textSizeClass}`}>
+                    <MathText text={expandedCqReader.stem} className="whitespace-pre-line block" />
+                  </div>
+
+                  {expandedCqReader.subQuestions.length > 0 && (
+                    <div className="space-y-2.5 pt-2 border-t" style={{ borderColor: 'var(--fm-line)' }}>
+                      {expandedCqReader.subQuestions.map((sq, sqIdx) => (
+                        <div
+                          key={`modal-sq-${sqIdx}`}
+                          className={`p-3.5 rounded-xl border overflow-x-auto ${textSizeClass}`}
+                          style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
+                        >
+                          <MathText text={sq} className="whitespace-pre-line block" />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Student's Submitted Work (if published) */}
+                {(expandedCqReader.studentWrittenCq ||
+                  (expandedCqReader.submittedPhotos && expandedCqReader.submittedPhotos.length > 0)) && (
+                  <div
+                    className="p-4 sm:p-5 rounded-2xl border space-y-3"
+                    style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-gold)' }}
+                  >
+                    <div className="text-xs font-extrabold" style={{ color: 'var(--fm-gold)' }}>
+                      {isBn ? '✍️ আপনার জমা দেওয়া উত্তর ও খাতার ছবি' : '✍️ Your Submitted Work'}
+                    </div>
+                    {expandedCqReader.submittedPhotos && expandedCqReader.submittedPhotos.length > 0 && (
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                        {expandedCqReader.submittedPhotos.map((im, imIdx) => (
+                          <button
+                            key={`modal-subimg-${imIdx}`}
+                            type="button"
+                            onClick={() => setCqLightboxSrc(im.dataUrl)}
+                            className="relative rounded-xl overflow-hidden border bg-black/30 aspect-[4/3] cursor-pointer"
+                            style={{ borderColor: 'var(--fm-line)' }}
+                          >
+                            <img src={im.dataUrl} alt={`Page ${imIdx + 1}`} className="w-full h-full object-cover" />
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {expandedCqReader.studentWrittenCq && (
+                      <div className={`whitespace-pre-wrap ${textSizeClass}`} style={{ color: 'var(--fm-text)' }}>
+                        {expandedCqReader.studentWrittenCq}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Full Solution Section */}
+                {expandedCqReader.canShowSolution && (
+                  <div
+                    className="p-4 sm:p-6 rounded-2xl border space-y-4"
+                    style={{ background: 'rgba(78, 205, 196, 0.06)', borderColor: 'var(--fm-green)' }}
+                  >
+                    <div className="flex items-center justify-between gap-2 pb-2 border-b" style={{ borderColor: 'var(--fm-line)' }}>
+                      <div className="text-sm sm:text-base font-extrabold flex items-center gap-2" style={{ color: 'var(--fm-green)' }}>
+                        <CheckCircle2 className="w-5 h-5 shrink-0" />
+                        <span>
+                          {isBn ? `${expandedCqReader.qNumber} নং প্রশ্নের বিস্তারিত সমাধান` : `Detailed Solution — Q${expandedCqReader.qNumber}`}
+                        </span>
                       </div>
                     </div>
-                  ))
+
+                    {expandedCqReader.solutionParts && expandedCqReader.solutionParts.length > 0 ? (
+                      <div className="space-y-4">
+                        {expandedCqReader.solutionParts.map((sp) => (
+                          <div
+                            key={`modal-sol-${sp.label}`}
+                            className="p-4 sm:p-5 rounded-xl border space-y-2.5 overflow-x-auto"
+                            style={{ background: 'var(--fm-surface)', borderColor: 'rgba(78, 205, 196, 0.4)' }}
+                          >
+                            <div className="text-sm sm:text-base font-extrabold flex items-center gap-2" style={{ color: 'var(--fm-cyan)' }}>
+                              <span
+                                className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-sm font-extrabold"
+                                style={{ background: 'rgba(56, 189, 248, 0.16)', color: 'var(--fm-cyan)' }}
+                              >
+                                {sp.label}
+                              </span>
+                              <span>{isBn ? `${sp.label} নং অংশের সমাধান` : `Part ${sp.label} Solution`}</span>
+                            </div>
+                            <div className={`whitespace-pre-line ${textSizeClass}`} style={{ color: 'var(--fm-text)' }}>
+                              <MathText text={sp.content} />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className={`whitespace-pre-line overflow-x-auto ${textSizeClass}`} style={{ color: 'var(--fm-text)' }}>
+                        <MathText text={expandedCqReader.cleanedAnswer} />
+                      </div>
+                    )}
+
+                    {expandedCqReader.explanation && (
+                      <div
+                        className={`pt-3 border-t whitespace-pre-line ${textSizeClass}`}
+                        style={{ borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}
+                      >
+                        <strong style={{ color: 'var(--fm-text)' }}>{isBn ? 'বিশেষ নোট / ব্যাখ্যা:' : 'Notes / Explanation:'}</strong>{' '}
+                        <MathText text={expandedCqReader.explanation} />
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
             </div>
-          </section>
+          </div>
+        );
+      })()}
+
+      {cqLightboxSrc && (
+        <div
+          className="fixed inset-0 z-[220] bg-black/90 flex items-center justify-center p-4"
+          onClick={() => setCqLightboxSrc(null)}
+        >
+          <button
+            type="button"
+            onClick={() => setCqLightboxSrc(null)}
+            className="absolute top-4 right-4 p-2 rounded-full bg-white/15 text-white hover:bg-white/25 cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+          <img
+            src={cqLightboxSrc}
+            alt="Handwritten Answer Preview"
+            className="max-w-full max-h-[90vh] object-contain rounded-xl shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          />
         </div>
       )}
     </div>

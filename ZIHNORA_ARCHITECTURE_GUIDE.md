@@ -32,58 +32,51 @@ This document provides a complete file-by-file breakdown of the **ZIHNORA — Pe
 
 ### Core Entry & State Management
 - **`src/App.tsx`**: Root React component.
-  - Manages application state (`FocusmateState`), local accounts, authentication gates (`AuthGateway`), screen lock, and active navigation (`activeNav`).
-  - Sets up Firebase Auth listener (`onAuthStateChanged`) and Google redirect result handler.
+  - Manages application state (`FocusmateState`), local accounts, authentication gates (`AuthGateway`), screen lock, and single-arrow navigation (`activeNav` + back button to Dashboard).
+  - Sets up Firebase Auth listener (`onAuthStateChanged`), hydrates & merges full cloud workspace backups before syncing, subscribes to live Creator Packs & Dynamic Custom Batches, and flushes pending workspace changes before sign-out.
   - Tracks student attendance login on session start and logout on sign-out.
-  - Renders the sticky **"← ড্যাশবোর্ডে ফিরুন"** (Back to Dashboard) navigation bar on mobile/desktop whenever the user enters any non-dashboard section.
 - **`src/firebase.ts`**: Firebase integration module.
   - Exports `db`, `auth`, and Google Auth provider.
-  - Implements privacy-masked Gmail helper (`maskGmailAddress`: e.g., `rahi***@gmail.com`).
-  - Implements automatic attendance tracking (`recordStudentAttendanceLogin`, `recordStudentAttendanceLogout`, `subscribeStudentAttendance`).
-  - Implements exam result submission (`submitExamResultToFirestore`, `subscribeExamResults`).
-  - Implements live creator announcement publishing (`publishLiveAnnouncementToFirestore`, `subscribeLiveAnnouncement`).
+  - Implements full per-user workspace cloud backup & restore (`syncFullWorkspaceToFirestore`, `loadFullWorkspaceFromFirestore` at `/users/{uid}/workspace/fullbackup`), dynamic batch sync (`/system/customBatches`), privacy-masked Gmail helper (`maskGmailAddress`), attendance tracking, exam result & handwritten CQ image submission (`submitExamResultToFirestore`), Creator result grading/publishing (`publishReviewedExamResult`), and live announcements.
 - **`src/types.ts`**: Global TypeScript type definitions and interfaces.
 - **`src/index.css`**: Tailwind CSS `@import "tailwindcss";` and custom theme CSS variables (`--fm-bg`, `--fm-accent`, `--fm-cyan`, `--fm-gold`, `--fm-green`, `--fm-red`).
 
 ### Utilities (`/src/utils`)
-- **`storage.ts`**: LocalStorage state persistence, streak calculations, backup JSON export/import.
-- **`challengeEvaluator.ts`**: Phonetic and Banglish answer evaluator for Challenge Arena and Focus Exit Gate. Supports Bangla, English, and Romanized Banglish (numbers, units, synonyms, and Bengali conjuncts like ক্ষ, জ্ঞ).
+- **`storage.ts`**: LocalStorage state persistence, lossless cloud/local workspace merge (`mergeCloudAndLocalWorkspace`), streak & focus duration formatting (`formatFocusDuration`), custom batch catalog, and backup JSON export/import.
+- **`cqHelpers.ts`**: Creative Question (CQ) utilities — Math 3-part (`ক, খ, গ`) vs General 4-part (`ক, খ, গ, ঘ`) parser & normalizer, student CQ part serializer, and client-side Canvas JPEG compressor (`compressHandwrittenAnswerImage`) for handwritten exam photos.
+- **`challengeEvaluator.ts`**: Phonetic and Banglish answer evaluator for Challenge Arena and Focus Exit Gate.
 - **`salah.ts`**: Islamic prayer times calculator, juristic calculation methods, and city presets.
 - **`audio.ts`**: Web Audio API chimes, Mishary Alafasy Quran recitation player, and Adhan stream player.
 - **`weather.ts`**: Open-Meteo live weather integration and IP geolocation.
-- **`idb.ts`**: IndexedDB local vault backup mirror.
-- **`usePWAInstall.ts`**: PWA install prompt and offline status hook.
+- **`idb.ts`**: IndexedDB offline file vault & state mirror (`FocusmateState` + uploaded PDFs/resources).
+- **`cryptoVault.ts` & `offlineDownload.ts` & `usePWAInstall.ts`**: Local passcode hashing, offline resource export, and PWA install/status handling.
 
 ### Components (`/src/components`)
-- **`Sidebar.tsx`**: Navigation sidebar with responsive mobile drawer and quick action buttons.
-- **`Dashboard.tsx`**: Overview hub with live weather, next salah countdown, daily Quran reflection, productivity metrics, and pinned Creator Live Announcement Banner.
-- **`AuthGateway.tsx`**: Google sign-in (restricted to `emmansibe123@gmail.com` for admin role), local account switcher, and secure passcode login.
-- **`StudyPlanner.tsx`**: Academic tasks, exam countdowns, syllabus tracker, flashcards, digital notes, mistake log, and **Interactive Creator MCQ Exam Student Runner** (auto-submitting scores to Firestore `examResults`).
-- **`CreatorStudioModal.tsx`**: Advanced Creator Studio Pro featuring:
-  1. *Converter & Editor*: Auto-converts raw text/files (.txt, .md, .csv, .json, .pdf) or camera photos (OCR) into structured MCQ/CQ/SQ/Notes.
-  2. *AI Topic Generator*: Automatically generates high-yield board-standard questions via Gemini.
-  3. *Exam Settings*: Duration, marks per question, negative marking, shuffling, publish/draft toggle.
-  4. *Attendance Sheet (`📋 অ্যাটেনডেন্স শিট`)*: Total students, Present (green) / Absent (red) indicators, privacy-masked Gmails, and UTF-8 BOM CSV/Excel download.
-  5. *Exam Result Merit List (`🏆 এক্সাম রেজাল্ট শিট`)*: Ranked student leaderboards (`1st`, `2nd`, `3rd`...), scores, correct/wrong counts, and CSV download.
-  6. *Live Notice Banner (`📢 লাইভ নোটিশ`)*: Pinned announcement publisher (`urgent`, `exam`, `info`).
-- **`FocusRoom.tsx` & `FocusOverlay.tsx`**: Pomodoro / deep work timers, ambient sound generator, and strict focus lock exit gate challenges.
-- **`SalahHub.tsx`**: Salah tracking, Quran Hifz, adhkar, and audio player.
-- **`AIAssistant.tsx`**: Streaming AI study tutor chat with voice input, image OCR attachment, and automatic flashcard generator.
-- **`ChallengeArena.tsx`**: Math, English, and IQ practice drills with Banglish answer evaluation.
-- **`Insights.tsx`, `LifeManager.tsx`, `StudentProfile.tsx`, `SettingsView.tsx`, `CommandPalette.tsx`, `ScientificCalculator.tsx`, `DigitalScholarIdCard.tsx`, `AppUpdatePopup.tsx`, `CreatorContentPopup.tsx`, etc.**
+- **`Sidebar.tsx` & `Dashboard.tsx`**: Responsive sidebar and Dashboard hub with live weather, next salah countdown, daily focus formatting (`hours + mins` when >= 60m), Quran reflection, and pinned Creator Live Announcement Banner.
+- **`AuthGateway.tsx` & `LockScreen.tsx`**: Google Sign-In (`emmansibe123@gmail.com` Creator verification), local account switcher, and passcode lock gate.
+- **`StudyPlanner.tsx`**: Study tasks, exam countdowns, syllabus tracker, SRS 2.0 flashcards, digital notes, mistake notebook, IndexedDB resource vault, and **Interactive Exam & Practice Runner** (100-MCQ study sheets with serial explanations, 30-MCQ blind exams awaiting Creator review, and CQ exams with camera/gallery handwritten photo upload + zoom lightbox).
+- **`CreatorStudioModal.tsx`**: Creator Content & Auto-Converter Studio Pro:
+  1. *Converter & Editor*: Auto-converts MCQ (with bulk 1–100 serial Answer & Explanation Sheet support), CQ (Math 3-part vs Standard 4-part), SQ, and Notes from paste/files/AI OCR.
+  2. *AI Topic Generator*: Generates 5–50+ MCQs (chunked batching), CQs, or SQs via Gemini.
+  3. *Exam Settings & Dynamic Batch Manager*: Duration, marks/negative marks, option shuffling, drafts, and cloud-synced batch codes.
+  4. *Attendance Sheet (`📋 অ্যাটেনডেন্স শিট`)*, *Exam Results & CQ Inspection Drawer (`🏆 এক্সাম রেজাল্ট শিট`)* (with handwritten photo zoom, manual CQ grading, compliment notes, single & bulk publish), and *Live Notice Banner (`📢 লাইভ নোটিশ`)*.
+- **`FocusRoom.tsx` & `FocusOverlay.tsx`**: Pomodoro / deep work timers, ambient audio, non-lock free timer start/stop toggle, and strict focus lock exit challenges.
+- **`SalahHub.tsx` & `LifeManager.tsx`**: 5 daily Salah + Nafl + Adhkar + Quran Hifz + Habits + Wellness + Goals + Journal + Book shelf + Expense tracker.
+- **`AIAssistant.tsx`**: Live streaming AI Study Tutor, Voice/Photo OCR, Board CQ Master, Flashcard & Timed MCQ Generator, Weakness Coach, and **All-Class AI Study Planner** (Class 6–12 + Admission: subject, lecture count, duration -> day-by-day schedule, subject tips, self-study hacks, 1-click Task & Syllabus export).
+- **`ChallengeArena.tsx`, `Insights.tsx`, `EntertainmentHub.tsx`, `StudentProfile.tsx`, `SettingsView.tsx`, `CommandPalette.tsx`, `ScientificCalculator.tsx`, `DigitalScholarIdCard.tsx`, `AppUpdatePopup.tsx`, `CreatorContentPopup.tsx`, `MathText.tsx`**.
 
 ---
 
 ## 4. Troubleshooting & Debugging Guide
 
 1. **Google Login / Creator Role Not Working on Vercel:**
-   - Ensure your Vercel domain (e.g., `zihnora-os.vercel.app`) is added to **Firebase Console → Authentication → Settings → Authorized Domains**.
-   - Verify that only `emmansibe123@gmail.com` is used for Creator Google Login to receive the `admin` role.
+   - Ensure your domain is added to **Firebase Console → Authentication → Settings → Authorized Domains**.
+   - Verify that `emmansibe123@gmail.com` is used for Creator Google Login to receive the `admin` role.
 
 2. **AI Assistant Returning Errors or 503:**
-   - Check Vercel/Netlify Environment Variables to ensure `GEMINI_API_KEY` (or `GEMINI_API_KEY_2`, etc.) is correctly configured and active.
-   - If rate limits are hit (429), the app automatically rotates through secondary API keys or falls back to `gemini-3.1-flash-lite`.
+   - Check Hosting Environment Variables (`GEMINI_API_KEY`, `GEMINI_API_KEY_2`, etc.).
+   - The backend rotates healthy keys and falls back to `gemini-3.1-flash-lite` on high demand or timeout.
 
 3. **Firestore Permission Denied / Missing Data:**
-   - Check that `firestore.rules` is published in your Firebase Console and matches the collections (`users`, `creatorPacks`, `studentAttendance`, `examResults`, `announcements`, `system`).
-   - Ensure the user is signed in with a verified email when interacting with protected cloud collections.
+   - Deploy `firestore.rules` matching `firebase-blueprint.json` (`users/{uid}/workspace/fullbackup`, `creatorPacks`, `studentAttendance`, `examResults`, `announcements`, `system`).
+   - Verified Google Sign-In automatically syncs and restores user workspace state across updates and devices.

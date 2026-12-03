@@ -203,3 +203,54 @@ export function serializeStudentCqAnswers(
   }
   return chunks.join('\n\n').slice(0, 11500);
 }
+
+/**
+ * Compresses a student's handwritten notebook photo into a sharp, legible JPEG Data URL
+ * sized safely (< ~90 KB) for Firestore exam submission storage.
+ */
+export async function compressHandwrittenAnswerImage(file: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const renderAt = (maxSide: number, quality: number): string => {
+          let width = img.width;
+          let height = img.height;
+          if (width > maxSide || height > maxSide) {
+            const ratio = Math.min(maxSide / width, maxSide / height);
+            width = Math.max(1, Math.round(width * ratio));
+            height = Math.max(1, Math.round(height * ratio));
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) throw new Error('Canvas unavailable');
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, width, height);
+          ctx.drawImage(img, 0, 0, width, height);
+          return canvas.toDataURL('image/jpeg', quality);
+        };
+
+        try {
+          let out = renderAt(1080, 0.65);
+          if (out.length > 105_000) {
+            out = renderAt(880, 0.52);
+          }
+          if (out.length > 135_000) {
+            out = renderAt(740, 0.42);
+          }
+          resolve(out);
+        } catch (err) {
+          reject(err);
+        }
+      };
+      img.onerror = () => reject(new Error('Invalid image file'));
+      img.src = String(reader.result);
+    };
+    reader.onerror = () => reject(new Error('Failed to read image file'));
+    reader.readAsDataURL(file);
+  });
+}
+

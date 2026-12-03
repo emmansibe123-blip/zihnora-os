@@ -548,12 +548,258 @@ export function loadState(): FocusmateState {
   return fallback;
 }
 
+const LOCAL_STATE_SAVED_AT_KEY = 'zihnora_state_saved_at';
+export const LAST_CLOUD_UID_KEY = 'zihnora_last_cloud_uid';
+
+export function getLocalStateSavedAt(): number {
+  try {
+    const raw = localStorage.getItem(LOCAL_STATE_SAVED_AT_KEY);
+    return raw ? Number(raw) || 0 : 0;
+  } catch {
+    return 0;
+  }
+}
+
 export function saveState(state: FocusmateState): void {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    localStorage.setItem(LOCAL_STATE_SAVED_AT_KEY, String(Date.now()));
   } catch {
     // Ignore quota errors
   }
+}
+
+function mergeById<T extends { id: string; updatedAt?: number; createdAt?: number }>(
+  localArr: T[],
+  cloudArr: T[],
+  preferCloudOnTie: boolean
+): T[] {
+  const map = new Map<string, T>();
+  for (const item of cloudArr) {
+    if (item && item.id) map.set(item.id, item);
+  }
+  for (const item of localArr) {
+    if (!item || !item.id) continue;
+    const existing = map.get(item.id);
+    if (!existing) {
+      map.set(item.id, item);
+    } else {
+      const localTs = Number(item.updatedAt ?? item.createdAt ?? 0);
+      const cloudTs = Number(existing.updatedAt ?? existing.createdAt ?? 0);
+      if (localTs > cloudTs) {
+        map.set(item.id, item);
+      } else if (cloudTs > localTs) {
+        map.set(item.id, existing);
+      } else {
+        map.set(item.id, preferCloudOnTie ? existing : item);
+      }
+    }
+  }
+  return Array.from(map.values());
+}
+
+export function mergeCloudAndLocalWorkspace(
+  localRaw: FocusmateState,
+  cloudSnapshot: Partial<FocusmateState> | null,
+  options: {
+    cloudClientUpdatedAt: number;
+    legacySummary?: { xp: number; totalFocusMinutes: number; unlockedBatches: string[] };
+    replaceLocalForDifferentUser?: boolean;
+    isCreator?: boolean;
+  }
+): FocusmateState {
+  const local = mergeWithDefaults(localRaw);
+  const { cloudClientUpdatedAt, legacySummary, replaceLocalForDifferentUser, isCreator } = options;
+
+  if (!cloudSnapshot) {
+    if (!legacySummary) return local;
+    const unionBatches = Array.from(
+      new Set([...(local.settings.unlockedBatches || []), ...(legacySummary.unlockedBatches || [])])
+    );
+    return {
+      ...local,
+      xp: Math.max(local.xp, legacySummary.xp || 0),
+      settings: {
+        ...local.settings,
+        unlockedBatches: unionBatches,
+        ...(isCreator !== undefined ? { userRole: isCreator ? 'admin' : 'user' } : {}),
+      },
+    };
+  }
+
+  const cloud = mergeWithDefaults(cloudSnapshot);
+  if (replaceLocalForDifferentUser) {
+    return {
+      ...cloud,
+      creatorPacks: local.creatorPacks,
+      activeSession: null,
+      settings: {
+        ...cloud.settings,
+        ...(isCreator !== undefined ? { userRole: isCreator ? 'admin' : 'user' } : {}),
+      },
+    };
+  }
+
+  const localSavedAt = getLocalStateSavedAt();
+  const isFreshLocal =
+    Object.keys(local.days).length === 0 &&
+    local.tasks.length === 0 &&
+    local.chapters.length === 0 &&
+    local.digitalNotes.length === 0 &&
+    local.flashcards.length === 0 &&
+    local.xp === 0;
+  const preferCloud = isFreshLocal || cloudClientUpdatedAt >= localSavedAt;
+
+  // Merge days non-destructively (max per date + max per subject)
+  const mergedDays: Record<string, DayStats> = { ...cloud.days };
+  for (const [dateKey, lDay] of Object.entries(local.days)) {
+    const cDay = mergedDays[dateKey];
+    if (!cDay) {
+      mergedDays[dateKey] = lDay;
+    } else {
+      const mergedSubjects: Record<string, number> = { ...(cDay.subjects || {}) };
+      for (const [subj, mins] of Object.entries(lDay.subjects || {})) {
+        mergedSubjects[subj] = Math.max(mergedSubjects[subj] || 0, mins || 0);
+      }
+      mergedDays[dateKey] = {
+        focusMinutes: Math.max(cDay.focusMinutes || 0, lDay.focusMinutes || 0),
+        breakMinutes: Math.max(cDay.breakMinutes || 0, lDay.breakMinutes || 0),
+        sessions: Math.max(cDay.sessions || 0, lDay.sessions || 0),
+        cycles: Math.max(cDay.cycles || 0, lDay.cycles || 0),
+        longestSession: Math.max(cDay.longestSession || 0, lDay.longestSession || 0),
+        subjects: mergedSubjects,
+      };
+    }
+  }
+
+  // Merge Salah logs (logical OR so completed prayers never vanish)
+  const mergedSalahLogs: Record<string, SalahDayLog> = { ...cloud.salahLogs };
+  for (const [dateKey, lLog] of Object.entries(local.salahLogs)) {
+    const cLog = mergedSalahLogs[dateKey];
+    if (!cLog) {
+      mergedSalahLogs[dateKey] = lLog;
+    } else {
+      mergedSalahLogs[dateKey] = {
+        Fajr: Boolean(cLog.Fajr || lLog.Fajr),
+        Dhuhr: Boolean(cLog.Dhuhr || lLog.Dhuhr),
+        Asr: Boolean(cLog.Asr || lLog.Asr),
+        Maghrib: Boolean(cLog.Maghrib || lLog.Maghrib),
+        Isha: Boolean(cLog.Isha || lLog.Isha),
+        jamaahCount: Math.max(cLog.jamaahCount || 0, lLog.jamaahCount || 0),
+      };
+    }
+  }
+
+  // Merge date-keyed string arrays (adhkarLogs & habitLogs)
+  const mergeStringListRecord = (
+    a: Record<string, string[]>,
+    b: Record<string, string[]>
+  ): Record<string, string[]> => {
+    const out: Record<string, string[]> = { ...a };
+    for (const [k, arr] of Object.entries(b)) {
+      out[k] = Array.from(new Set([...(out[k] || []), ...(arr || [])]));
+    }
+    return out;
+  };
+
+  const mergedProfile: StudentProfile = { ...local.studentProfile };
+  for (const [k, v] of Object.entries(cloud.studentProfile) as Array<[keyof StudentProfile, unknown]>) {
+    const localVal = mergedProfile[k];
+    const cloudHasValue = v !== null && v !== undefined && String(v).trim() !== '';
+    const localIsDefault =
+      localVal === null ||
+      localVal === undefined ||
+      String(localVal).trim() === '' ||
+      (k === 'fullName' && localVal === 'Student Scholar');
+    if (cloudHasValue && (preferCloud || localIsDefault)) {
+      (mergedProfile as unknown as Record<string, unknown>)[k] = v;
+    }
+  }
+
+  const baseSettings = preferCloud ? cloud.settings : local.settings;
+  const unionBatches = Array.from(
+    new Set([
+      ...(local.settings.unlockedBatches || []),
+      ...(cloud.settings.unlockedBatches || []),
+    ])
+  );
+
+  const mergedQuranHifz: QuranHifzState = {
+    juzCompleted: Array.from(
+      new Set([...(cloud.quranHifz?.juzCompleted || []), ...(local.quranHifz?.juzCompleted || [])])
+    ),
+    lastSurahRead: preferCloud
+      ? cloud.quranHifz?.lastSurahRead || local.quranHifz?.lastSurahRead || 1
+      : local.quranHifz?.lastSurahRead || cloud.quranHifz?.lastSurahRead || 1,
+    hifzRevisions: mergeById(
+      local.quranHifz?.hifzRevisions || [],
+      cloud.quranHifz?.hifzRevisions || [],
+      preferCloud
+    ),
+    ramadanDaysDone: Array.from(
+      new Set([...(cloud.quranHifz?.ramadanDaysDone || []), ...(local.quranHifz?.ramadanDaysDone || [])])
+    ),
+    naflToday: preferCloud ? cloud.quranHifz.naflToday : local.quranHifz.naflToday,
+  };
+
+  return mergeWithDefaults({
+    ...(preferCloud ? cloud : local),
+    days: mergedDays,
+    history: mergeById(local.history, cloud.history, preferCloud)
+      .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
+      .slice(0, 300),
+    tasks: mergeById(local.tasks, cloud.tasks, preferCloud),
+    notes: mergeById(local.notes, cloud.notes, preferCloud),
+    exams: mergeById(local.exams, cloud.exams, preferCloud),
+    chapters: mergeById(local.chapters, cloud.chapters, preferCloud),
+    flashcards: mergeById(local.flashcards, cloud.flashcards, preferCloud),
+    digitalNotes: mergeById(local.digitalNotes, cloud.digitalNotes, preferCloud),
+    mistakes: mergeById(local.mistakes, cloud.mistakes, preferCloud),
+    mockTests: mergeById(local.mockTests, cloud.mockTests, preferCloud),
+    resources: mergeById(local.resources, cloud.resources, preferCloud),
+    creatorPacks: local.creatorPacks,
+    contentVersion: Math.max(local.contentVersion || 1, cloud.contentVersion || 1),
+    distractionLogs: mergeById(local.distractionLogs, cloud.distractionLogs, preferCloud).slice(0, 200),
+    spacedRepetition: mergeById(local.spacedRepetition, cloud.spacedRepetition, preferCloud),
+    review:
+      (cloud.review?.updatedAt || 0) > (local.review?.updatedAt || 0) ? cloud.review : local.review,
+    customSubjects: Array.from(new Set([...(local.customSubjects || []), ...(cloud.customSubjects || [])])),
+    schedules: mergeById(local.schedules, cloud.schedules, preferCloud),
+    salahLogs: mergedSalahLogs,
+    adhkarLogs: mergeStringListRecord(cloud.adhkarLogs || {}, local.adhkarLogs || {}),
+    quranHifz: mergedQuranHifz,
+    salahSettings: preferCloud ? cloud.salahSettings : local.salahSettings,
+    habits: mergeById(local.habits, cloud.habits, preferCloud),
+    habitLogs: mergeStringListRecord(cloud.habitLogs || {}, local.habitLogs || {}),
+    wellnessLogs: preferCloud
+      ? { ...local.wellnessLogs, ...cloud.wellnessLogs }
+      : { ...cloud.wellnessLogs, ...local.wellnessLogs },
+    goals: mergeById(local.goals, cloud.goals, preferCloud),
+    journals: mergeById(local.journals, cloud.journals, preferCloud),
+    books: mergeById(local.books, cloud.books, preferCloud),
+    expenses: mergeById(local.expenses, cloud.expenses, preferCloud),
+    studentProfile: mergedProfile,
+    entertainStats: {
+      memoryBestLevel: Math.max(local.entertainStats.memoryBestLevel || 0, cloud.entertainStats.memoryBestLevel || 0),
+      stroopBestScore: Math.max(local.entertainStats.stroopBestScore || 0, cloud.entertainStats.stroopBestScore || 0),
+      triviaCorrect: Math.max(local.entertainStats.triviaCorrect || 0, cloud.entertainStats.triviaCorrect || 0),
+      breathingSessions: Math.max(local.entertainStats.breathingSessions || 0, cloud.entertainStats.breathingSessions || 0),
+    },
+    settings: {
+      ...baseSettings,
+      unlockedBatches: unionBatches,
+      ...(isCreator !== undefined ? { userRole: isCreator ? 'admin' : 'user' } : {}),
+    },
+    activeSession: local.activeSession,
+    longestStreakEver: Math.max(local.longestStreakEver || 0, cloud.longestStreakEver || 0),
+    xp: Math.max(local.xp || 0, cloud.xp || 0),
+    unlockedAchievements: Array.from(
+      new Set([...(local.unlockedAchievements || []), ...(cloud.unlockedAchievements || [])])
+    ),
+    bookmarkedReflections: Array.from(
+      new Set([...(local.bookmarkedReflections || []), ...(cloud.bookmarkedReflections || [])])
+    ),
+  });
 }
 
 export function loadLocalAccounts(): LocalAccount[] {

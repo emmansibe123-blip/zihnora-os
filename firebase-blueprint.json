@@ -90,6 +90,35 @@
       },
       "required": ["uid", "appVersion", "xp", "totalFocusMinutes", "updatedAt"]
     },
+    "UserFullWorkspace": {
+      "title": "User Full Cloud Workspace Backup",
+      "description": "Authenticated user's complete native-Map personal ZIHNORA workspace snapshot (all study, Salah, habits, profile, and settings data).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "appVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "clientUpdatedAt": {
+          "type": "integer"
+        },
+        "snapshot": {
+          "type": "object"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "appVersion", "clientUpdatedAt", "snapshot", "updatedAt"]
+    },
     "CreatorPack": {
       "title": "Creator Published Study Pack",
       "description": "Native-structure study pack published by the verified Creator admin.",
@@ -315,6 +344,9 @@
         "writtenAnswers": {
           "type": "array"
         },
+        "writtenAnswerImages": {
+          "type": "array"
+        },
         "resultPublished": {
           "type": "boolean"
         },
@@ -388,6 +420,24 @@
         }
       },
       "required": ["id", "title", "message", "priority", "active", "authorUid", "updatedAt"]
+    },
+    "SystemConfigDoc": {
+      "title": "System Manifest, Alert & Custom Batches",
+      "description": "Publicly readable system metadata (appManifest, contentAlert, customBatches) managed solely by Creator Admin.",
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "batches": {
+          "type": "array"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
     }
   },
   "firestore": {
@@ -400,8 +450,8 @@
       "description": "PII-isolated private profile record (docId = 'info'), readable and writable only by owner or verified admin."
     },
     "/users/{userId}/workspace/{docId}": {
-      "schema": { "$ref": "#/entities/UserStudyBackup" },
-      "description": "Personal study sync state (docId = 'state'), strictly owned by userId."
+      "schema": { "$ref": "#/entities/UserFullWorkspace" },
+      "description": "Personal study sync state ('state' summary and 'fullbackup' complete workspace), strictly owned by userId."
     },
     "/creatorPacks/{packId}": {
       "schema": { "$ref": "#/entities/CreatorPack" },
@@ -413,11 +463,15 @@
     },
     "/examResults/{resultId}": {
       "schema": { "$ref": "#/entities/ExamResult" },
-      "description": "Immutable student exam submissions for Creator merit list."
+      "description": "Immutable student exam submissions (MCQ + handwritten CQ answers/images) for Creator merit list."
     },
     "/announcements/{announcementId}": {
       "schema": { "$ref": "#/entities/Announcement" },
       "description": "Pinned live announcement banner managed by verified Creator admin."
+    },
+    "/system/{docId}": {
+      "schema": { "$ref": "#/entities/SystemConfigDoc" },
+      "description": "System app manifest, content alert, and dynamic Creator batch catalog."
     },
     "/admins/{userId}": {
       "schema": { "$ref": "#/entities/AdminMarker" },

@@ -5,6 +5,7 @@ import {
   AlertCircle,
   BookMarked,
   Bot,
+  CalendarDays,
   Check,
   CheckCircle2,
   ClipboardList,
@@ -13,11 +14,13 @@ import {
   FileText,
   ImagePlus,
   Layers,
+  Lightbulb,
   Loader2,
   MessageSquareText,
   Mic,
   MicOff,
   NotebookPen,
+  Plus,
   RotateCcw,
   Send,
   Sparkles,
@@ -27,6 +30,7 @@ import {
   Volume2,
   VolumeX,
   X,
+  Zap,
 } from 'lucide-react';
 import type {
   AcademicLevel,
@@ -34,17 +38,31 @@ import type {
   FlashcardItem,
   FocusmateState,
   MistakeEntry,
+  PriorityLevel,
 } from '../types';
-import { compressStudyImageForAI, getDateKey } from '../utils/storage';
+import { addDaysToDateKey, compressStudyImageForAI, getDateKey } from '../utils/storage';
 
 interface AIAssistantProps {
   state: FocusmateState;
   onSaveToNotebook: (note: Omit<DigitalNote, 'id' | 'updatedAt'>) => void;
   onAddFlashcard?: (item: Omit<FlashcardItem, 'id' | 'createdAt' | 'reviewCount'>) => void;
   onAddMistake?: (entry: Omit<MistakeEntry, 'id' | 'createdAt'>) => void;
+  onAddTask?: (
+    title: string,
+    subject: string,
+    priority: PriorityLevel,
+    date: string,
+    recurring?: 'none' | 'daily' | 'weekly'
+  ) => void;
+  onAddChapter?: (
+    subject: string,
+    chapterName: string,
+    lecturesTotal?: number,
+    lectureAvgMinutes?: number
+  ) => void;
 }
 
-type AssistantMode = 'chat' | 'explain' | 'cq' | 'notes' | 'flashcards' | 'mcq' | 'strategy';
+type AssistantMode = 'chat' | 'planner' | 'explain' | 'cq' | 'notes' | 'flashcards' | 'mcq' | 'strategy';
 type DepthMode = 'quick' | 'board' | 'admission';
 
 interface GeneratedMCQ {
@@ -59,6 +77,54 @@ interface GeneratedFlashcard {
   back: string;
   topic: string;
 }
+
+interface PlannerScheduleRow {
+  dayLabel: string;
+  lecturesRange: string;
+  focusTopic: string;
+  selfStudyTask: string;
+  durationLabel: string;
+}
+
+interface GeneratedStudyPlan {
+  planTitle: string;
+  summary: string;
+  dailyPaceLabel: string;
+  schedule: PlannerScheduleRow[];
+  subjectTips: string[];
+  selfStudyHacks: Array<{ title: string; howTo: string }>;
+  bonusRule: string;
+}
+
+const ALL_CLASS_OPTIONS: Array<{ id: string; level: AcademicLevel; bn: string; en: string }> = [
+  { id: 'Class 6', level: 'junior', bn: '৬ষ্ঠ শ্রেণি (Class 6)', en: 'Class 6 (Junior)' },
+  { id: 'Class 7', level: 'junior', bn: '৭ম শ্রেণি (Class 7)', en: 'Class 7 (Junior)' },
+  { id: 'Class 8', level: 'junior', bn: '৮ম শ্রেণি (Class 8)', en: 'Class 8 (Junior)' },
+  { id: 'Class 9 (SSC)', level: 'ssc', bn: '৯ম শ্রেণি (SSC)', en: 'Class 9 (SSC)' },
+  { id: 'Class 10 (SSC)', level: 'ssc', bn: '১০ম শ্রেণি (SSC Board)', en: 'Class 10 (SSC Board)' },
+  { id: 'Class 11 (HSC 1st Year)', level: 'hsc', bn: 'একাদশ (HSC 1st Year)', en: 'Class 11 (HSC 1st Year)' },
+  { id: 'Class 12 (HSC 2nd Year)', level: 'hsc', bn: 'দ্বাদশ (HSC Board)', en: 'Class 12 (HSC Board)' },
+  { id: 'Medical Admission', level: 'admission', bn: 'মেডিকেল এডমিশন', en: 'Medical Admission' },
+  { id: 'Engineering Admission', level: 'admission', bn: 'ইঞ্জিনিয়ারিং (BUET/CKRUET)', en: 'Engineering Admission' },
+  { id: 'University Admission', level: 'admission', bn: 'ভার্সিটি ভর্তি (DU/GST/JU)', en: 'Varsity Admission' },
+];
+
+const ALL_CLASS_SUBJECTS = [
+  'Physics',
+  'Chemistry',
+  'Biology',
+  'Higher Mathematics',
+  'General Mathematics',
+  'General Science',
+  'English',
+  'Bangla',
+  'ICT',
+  'BGS (বাংলাদেশ ও বিশ্বপরিচয়)',
+  'Accounting',
+  'Finance & Banking',
+  'Economics',
+  'General Knowledge',
+];
 
 interface ChatMessage {
   id: string;
@@ -258,12 +324,30 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
   onSaveToNotebook,
   onAddFlashcard,
   onAddMistake,
+  onAddTask,
+  onAddChapter,
 }) => {
   const isBn = state.settings.language === 'bn';
   const [mode, setMode] = useState<AssistantMode>('chat');
   const [depth, setDepth] = useState<DepthMode>('board');
   const [subject, setSubject] = useState(state.customSubjects[0] ?? 'Biology');
   const [academicLevel, setAcademicLevel] = useState<AcademicLevel>(state.settings.academicLevel || 'hsc');
+  const [plannerClassGrade, setPlannerClassGrade] = useState<string>(() => {
+    const lvl = state.settings.academicLevel || 'hsc';
+    if (lvl === 'junior') return 'Class 8';
+    if (lvl === 'ssc') return 'Class 10 (SSC)';
+    if (lvl === 'admission') return 'Medical Admission';
+    return 'Class 11 (HSC 1st Year)';
+  });
+  const [customSubjectInput, setCustomSubjectInput] = useState('');
+  const [lectureCount, setLectureCount] = useState<number>(12);
+  const [durationDays, setDurationDays] = useState<number>(7);
+  const [dailyMinutes, setDailyMinutes] = useState<number>(90);
+  const [plannerGoal, setPlannerGoal] = useState('');
+  const [plannerResult, setPlannerResult] = useState<GeneratedStudyPlan | null>(null);
+  const [addedPlannerTasks, setAddedPlannerTasks] = useState(false);
+  const [addedPlannerChapter, setAddedPlannerChapter] = useState(false);
+
   const [mcqCount, setMcqCount] = useState<5 | 10 | 20 | 25 | 30>(10);
   const [prompt, setPrompt] = useState('');
   const [imageAttachment, setImageAttachment] = useState<{
@@ -755,17 +839,21 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
     }
   };
 
+  const activeSubject = customSubjectInput.trim() || subject;
+
   const handleAskAI = async (e: React.FormEvent) => {
     e.preventDefault();
     const effectivePrompt =
-      prompt.trim() ||
-      (imageAttachment
-        ? isBn
-          ? 'সংযুক্ত বই বা প্রশ্নের ছবিটি পড়ে ধাপে ধাপে সম্পূর্ণ সমাধান দাও।'
-          : 'Carefully read the attached textbook/question photo and solve it completely.'
-        : mode === 'strategy'
-          ? 'Analyze my weak chapters and unresolved mistakes, and build a focused 7-day study recovery plan.'
-          : '');
+      mode === 'planner'
+        ? plannerGoal.trim() || `${plannerClassGrade} - ${activeSubject} (${lectureCount} lectures in ${durationDays} days)`
+        : prompt.trim() ||
+          (imageAttachment
+            ? isBn
+              ? 'সংযুক্ত বই বা প্রশ্নের ছবিটি পড়ে ধাপে ধাপে সম্পূর্ণ সমাধান দাও।'
+              : 'Carefully read the attached textbook/question photo and solve it completely.'
+            : mode === 'strategy'
+              ? 'Analyze my weak chapters and unresolved mistakes, and build a focused 7-day study recovery plan.'
+              : '');
     if (!effectivePrompt && !imageAttachment) return;
 
     setLoading(true);
@@ -780,6 +868,11 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
     setLoggedMistakeCount(null);
     setSavedToNotes(false);
     setSavedMcqSet(false);
+    if (mode === 'planner') {
+      setPlannerResult(null);
+      setAddedPlannerTasks(false);
+      setAddedPlannerChapter(false);
+    }
 
     try {
       const res = await fetch(`${API_BASE}/api/ai/assist`, {
@@ -789,12 +882,22 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
           mode,
           depth,
           language: state.settings.language,
-          subject,
+          subject: activeSubject,
           academicLevel,
           count: mode === 'mcq' ? mcqCount : undefined,
           prompt: effectivePrompt,
           image: imageAttachment ? { mimeType: imageAttachment.mimeType, data: imageAttachment.data } : undefined,
-          contextSummary: mode === 'strategy' ? buildStudyContext() : undefined,
+          contextSummary: mode === 'strategy' || mode === 'planner' ? buildStudyContext() : undefined,
+          plannerConfig:
+            mode === 'planner'
+              ? {
+                  classGrade: plannerClassGrade,
+                  lectureCount,
+                  durationDays,
+                  dailyMinutes,
+                  chapterOrGoal: plannerGoal.trim(),
+                }
+              : undefined,
         }),
       });
       const contentType = res.headers.get('content-type') || '';
@@ -814,7 +917,9 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
           ? data.mcqs
           : null;
 
-      if (mode === 'mcq' && mcqList) {
+      if (mode === 'planner' && data?.plan) {
+        setPlannerResult(data.plan as GeneratedStudyPlan);
+      } else if (mode === 'mcq' && mcqList) {
         setMcqs(mcqList);
       } else if (mode === 'flashcards' && Array.isArray(data?.flashcards)) {
         setFlashcards(data.flashcards);
@@ -878,6 +983,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
 
   const modeTabs: Array<{ id: AssistantMode; label: string; icon: React.ReactNode }> = [
     { id: 'chat', label: isBn ? 'AI চ্যাট (Live)' : 'AI Chat (Live)', icon: <MessageSquareText className="w-4 h-4" /> },
+    { id: 'planner', label: isBn ? 'AI প্ল্যানার (All Class)' : 'All-Class Planner', icon: <CalendarDays className="w-4 h-4" /> },
     { id: 'explain', label: isBn ? 'টপিক ব্যাখ্যা' : 'Topic Explainer', icon: <BookMarked className="w-4 h-4" /> },
     { id: 'cq', label: isBn ? 'সৃজনশীল (CQ)' : 'Board CQ Master', icon: <FileText className="w-4 h-4" /> },
     { id: 'notes', label: isBn ? 'লেকচার → নোটস' : 'Lecture → Notes', icon: <NotebookPen className="w-4 h-4" /> },
@@ -887,6 +993,29 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
   ];
 
   const showDepthSelector = mode === 'explain' || mode === 'cq' || mode === 'notes';
+
+  const formatPlannerMarkdown = (plan: GeneratedStudyPlan): string => {
+    const lines = [
+      `# ${plan.planTitle}`,
+      `**Class:** ${plannerClassGrade} | **Subject:** ${activeSubject} | **Lectures:** ${lectureCount} | **Duration:** ${durationDays} Days (${dailyMinutes}m/day)`,
+      `> ${plan.summary}`,
+      `**Daily Pace:** ${plan.dailyPaceLabel}`,
+      '',
+      `## Schedule`,
+      ...plan.schedule.map(
+        (row) => `- **${row.dayLabel}** (${row.lecturesRange} · ${row.durationLabel}): ${row.focusTopic} — *${row.selfStudyTask}*`
+      ),
+      '',
+      `## Subject Tips`,
+      ...plan.subjectTips.map((t) => `- ${t}`),
+      '',
+      `## Self-Study Hacks`,
+      ...plan.selfStudyHacks.map((h) => `- **${h.title}:** ${h.howTo}`),
+      '',
+      `> **Rule:** ${plan.bonusRule}`,
+    ];
+    return lines.join('\n');
+  };
 
   return (
     <div className="space-y-6">
@@ -974,7 +1103,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
       )}
 
       <section className="fm-card p-6 space-y-5">
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
           {modeTabs.map((item) => (
             <button
               key={item.id}
@@ -1340,8 +1469,397 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
               </button>
             </form>
           </div>
+        ) : mode === 'planner' ? (
+          /* ALL-CLASS AI STUDY PLANNER + TIPS & SELF-STUDY HACKS */
+          <div className="space-y-5">
+            <form onSubmit={handleAskAI} className="p-4 sm:p-5 rounded-2xl border space-y-4" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm sm:text-base font-extrabold flex items-center gap-2" style={{ color: 'var(--fm-cyan)' }}>
+                    <CalendarDays className="w-4 h-4" />
+                    <span>{isBn ? 'অল-ক্লাস AI স্টাডি প্ল্যানার ও সেল্ফ-স্টাডি গাইড' : 'All-Class AI Study Planner & Self-Study Hacks'}</span>
+                  </h2>
+                  <p className="text-[11px] mt-0.5" style={{ color: 'var(--fm-muted)' }}>
+                    {isBn
+                      ? 'শ্রেণি (Class 6–12 / Admission), বিষয়, লেকচার সংখ্যা ও সময়সীমা দিন — রুটিন, টিপস ও স্মার্ট হ্যাকস রেডি হবে।'
+                      : 'Select your class, subject, lecture count, and duration to generate a custom schedule, tips & self-study hacks.'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--fm-muted)' }}>
+                    {isBn ? 'শ্রেণি / লেভেল (All Class)' : 'Class / Level (All Class)'}
+                  </label>
+                  <select
+                    value={plannerClassGrade}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setPlannerClassGrade(val);
+                      const matched = ALL_CLASS_OPTIONS.find((c) => c.id === val);
+                      if (matched) setAcademicLevel(matched.level);
+                    }}
+                    className="fm-input w-full px-3 py-2 text-xs font-semibold"
+                  >
+                    {ALL_CLASS_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {isBn ? opt.bn : opt.en}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--fm-muted)' }}>
+                    {isBn ? 'বিষয় (Subject)' : 'Subject'}
+                  </label>
+                  <select
+                    value={subject}
+                    onChange={(e) => {
+                      setSubject(e.target.value);
+                      setCustomSubjectInput('');
+                    }}
+                    className="fm-input w-full px-3 py-2 text-xs font-semibold"
+                  >
+                    {Array.from(new Set([...ALL_CLASS_SUBJECTS, ...state.customSubjects])).map((s) => (
+                      <option key={s} value={s}>{s}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--fm-muted)' }}>
+                    {isBn ? 'অন্য বিষয় (ঐচ্ছিক)' : 'Custom Subject (Optional)'}
+                  </label>
+                  <input
+                    type="text"
+                    value={customSubjectInput}
+                    onChange={(e) => setCustomSubjectInput(e.target.value)}
+                    placeholder={isBn ? 'যেমন: ইসলাম শিক্ষা / সমাজ' : 'e.g. Sociology / History'}
+                    className="fm-input w-full px-3 py-2 text-xs"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--fm-muted)' }}>
+                    {isBn ? 'দৈনিক সময় (Daily Time)' : 'Daily Study Time'}
+                  </label>
+                  <select
+                    value={dailyMinutes}
+                    onChange={(e) => setDailyMinutes(Number(e.target.value))}
+                    className="fm-input w-full px-3 py-2 text-xs font-semibold"
+                  >
+                    <option value={45}>{isBn ? '৪৫ মিনিট/দিন' : '45 mins/day'}</option>
+                    <option value={60}>{isBn ? '১ ঘণ্টা/দিন (60m)' : '1 hour/day (60m)'}</option>
+                    <option value={90}>{isBn ? '১.৫ ঘণ্টা/দিন (90m)' : '1.5 hours/day (90m)'}</option>
+                    <option value={120}>{isBn ? '২ ঘণ্টা/দিন (120m)' : '2 hours/day (120m)'}</option>
+                    <option value={180}>{isBn ? '৩ ঘণ্টা/দিন (180m)' : '3 hours/day (180m)'}</option>
+                    <option value={240}>{isBn ? '৪ ঘণ্টা/দিন (240m)' : '4 hours/day (240m)'}</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3">
+                <div className="lg:col-span-3 space-y-1.5">
+                  <label className="block text-[11px] font-bold" style={{ color: 'var(--fm-muted)' }}>
+                    {isBn ? 'মোট লেকচার সংখ্যা' : 'Number of Lectures'}
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={200}
+                    value={lectureCount}
+                    onChange={(e) => setLectureCount(Math.max(1, Math.min(200, Number(e.target.value) || 1)))}
+                    className="fm-input w-full px-3 py-2 text-xs font-mono-num font-bold"
+                  />
+                  <div className="flex flex-wrap gap-1">
+                    {[5, 10, 15, 20, 30].map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => setLectureCount(n)}
+                        className="px-2 py-0.5 rounded border text-[10px] font-bold cursor-pointer"
+                        style={{
+                          background: lectureCount === n ? 'var(--fm-accent-soft)' : 'var(--fm-surface)',
+                          borderColor: lectureCount === n ? 'var(--fm-accent)' : 'var(--fm-line)',
+                          color: lectureCount === n ? 'var(--fm-accent)' : 'var(--fm-muted)',
+                        }}
+                      >
+                        {n}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="lg:col-span-3 space-y-1.5">
+                  <label className="block text-[11px] font-bold" style={{ color: 'var(--fm-muted)' }}>
+                    {isBn ? 'সময়সীমা (Duration দিন)' : 'Duration (Days)'}
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={90}
+                    value={durationDays}
+                    onChange={(e) => setDurationDays(Math.max(1, Math.min(90, Number(e.target.value) || 1)))}
+                    className="fm-input w-full px-3 py-2 text-xs font-mono-num font-bold"
+                  />
+                  <div className="flex flex-wrap gap-1">
+                    {[3, 7, 14, 21, 30].map((d) => (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => setDurationDays(d)}
+                        className="px-2 py-0.5 rounded border text-[10px] font-bold cursor-pointer"
+                        style={{
+                          background: durationDays === d ? 'var(--fm-accent-soft)' : 'var(--fm-surface)',
+                          borderColor: durationDays === d ? 'var(--fm-accent)' : 'var(--fm-line)',
+                          color: durationDays === d ? 'var(--fm-accent)' : 'var(--fm-muted)',
+                        }}
+                      >
+                        {isBn ? `${d} দিন` : `${d}d`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="sm:col-span-2 lg:col-span-6 space-y-1.5">
+                  <label className="block text-[11px] font-bold" style={{ color: 'var(--fm-muted)' }}>
+                    {isBn ? 'অধ্যায় বা বিশেষ লক্ষ্য (ঐচ্ছিক)' : 'Specific Chapter or Exam Goal (Optional)'}
+                  </label>
+                  <input
+                    type="text"
+                    value={plannerGoal}
+                    onChange={(e) => setPlannerGoal(e.target.value)}
+                    placeholder={
+                      isBn
+                        ? 'যেমন: ভেক্টর + গতিবিদ্যা শেষ করা এবং বোর্ড CQ-MCQ প্র্যাকটিস...'
+                        : 'e.g., Complete Organic Chemistry + solve past 5 years board questions...'
+                    }
+                    className="fm-input w-full px-3 py-2 text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <span className="text-[11px] font-mono-num" style={{ color: 'var(--fm-gold)' }}>
+                  {isBn
+                    ? `হিসাব: গড়ে প্রতিদিন ~${(lectureCount / Math.max(1, durationDays)).toFixed(1)}টি লেকচার + রিভিশন (${dailyMinutes} মি.)`
+                    : `Pace: ~${(lectureCount / Math.max(1, durationDays)).toFixed(1)} lectures/day + active recall (${dailyMinutes}m)`}
+                </span>
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="fm-btn-primary px-5 py-2.5 text-xs font-bold flex items-center gap-2 cursor-pointer disabled:opacity-60"
+                >
+                  {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+                  <span>
+                    {loading
+                      ? isBn ? 'প্ল্যান ও টিপস তৈরি হচ্ছে...' : 'Building Plan...'
+                      : isBn ? '📅 AI প্ল্যান ও টিপস তৈরি করুন' : '📅 Generate Plan & Hacks'}
+                  </span>
+                </button>
+              </div>
+            </form>
+
+            {plannerResult && (
+              <div className="space-y-4">
+                {/* Plan Header + Quick Exports */}
+                <div className="p-5 rounded-2xl border space-y-3" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-cyan)' }}>
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-1 flex-1 min-w-[240px]">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm sm:text-base font-extrabold" style={{ color: 'var(--fm-cyan)' }}>
+                          {cleanMathText(plannerResult.planTitle)}
+                        </span>
+                        <span
+                          className="text-[10px] font-bold px-2.5 py-0.5 rounded-full border"
+                          style={{ background: 'rgba(78, 205, 196, 0.12)', borderColor: 'var(--fm-green)', color: 'var(--fm-green)' }}
+                        >
+                          {plannerResult.dailyPaceLabel}
+                        </span>
+                      </div>
+                      <p className="text-xs leading-relaxed" style={{ color: 'var(--fm-text)' }}>
+                        {cleanMathText(plannerResult.summary)}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    {onAddTask && plannerResult.schedule?.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={addedPlannerTasks}
+                        onClick={() => {
+                          const baseKey = getDateKey();
+                          plannerResult.schedule.forEach((row, idx) => {
+                            onAddTask(
+                              `${row.dayLabel}: ${row.lecturesRange} — ${row.focusTopic}`,
+                              activeSubject,
+                              idx < 2 ? 'High' : 'Medium',
+                              addDaysToDateKey(baseKey, idx),
+                              'none'
+                            );
+                          });
+                          setAddedPlannerTasks(true);
+                        }}
+                        className="fm-btn-primary px-3.5 py-1.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-70"
+                      >
+                        {addedPlannerTasks ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                        <span>
+                          {addedPlannerTasks
+                            ? isBn ? 'Study Tasks-এ সব দিন যোগ হয়েছে!' : 'All Days Added to Study Tasks!'
+                            : isBn ? 'Study Tasks-এ রুটিন যোগ করুন' : 'Add Schedule to Study Tasks'}
+                        </span>
+                      </button>
+                    )}
+
+                    {onAddChapter && (
+                      <button
+                        type="button"
+                        disabled={addedPlannerChapter}
+                        onClick={() => {
+                          onAddChapter(
+                            activeSubject,
+                            plannerGoal.trim() || `${plannerResult.planTitle} (${plannerClassGrade})`,
+                            lectureCount,
+                            Math.max(25, Math.min(90, Math.round(dailyMinutes / Math.max(1, lectureCount / durationDays))))
+                          );
+                          setAddedPlannerChapter(true);
+                        }}
+                        className="fm-btn-secondary px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-70"
+                        style={{ color: addedPlannerChapter ? 'var(--fm-green)' : 'var(--fm-cyan)' }}
+                      >
+                        {addedPlannerChapter ? <Check className="w-3.5 h-3.5" /> : <BookMarked className="w-3.5 h-3.5" />}
+                        <span>
+                          {addedPlannerChapter
+                            ? isBn ? 'Syllabus Tracker-এ যোগ হয়েছে' : 'Added to Syllabus'
+                            : isBn ? 'Syllabus Tracker-এ যোগ করুন' : 'Add to Syllabus Tracker'}
+                        </span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSaveToNotebook({
+                          title: plannerResult.planTitle,
+                          subject: activeSubject,
+                          chapter: `${plannerClassGrade} Plan`,
+                          content: formatPlannerMarkdown(plannerResult),
+                          bookmarked: true,
+                        });
+                        setSavedToNotes(true);
+                      }}
+                      className="fm-btn-secondary px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                      style={{ color: savedToNotes ? 'var(--fm-green)' : 'var(--fm-gold)' }}
+                    >
+                      <NotebookPen className="w-3.5 h-3.5" />
+                      <span>{savedToNotes ? (isBn ? 'নোটবুকে সেভ হয়েছে' : 'Saved to Notebook') : (isBn ? 'নোটবুকে সেভ' : 'Save Note')}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleCopyText('planner-copy', formatPlannerMarkdown(plannerResult))}
+                      className="fm-btn-secondary px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                      style={{ color: copiedId === 'planner-copy' ? 'var(--fm-green)' : 'var(--fm-muted)' }}
+                    >
+                      {copiedId === 'planner-copy' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{copiedId === 'planner-copy' ? (isBn ? 'কপি হয়েছে' : 'Copied') : (isBn ? 'কপি' : 'Copy')}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Day-by-Day Lecture Schedule */}
+                <div className="space-y-2.5">
+                  <div className="text-xs font-extrabold flex items-center gap-1.5" style={{ color: 'var(--fm-gold)' }}>
+                    <Clock className="w-4 h-4" />
+                    <span>{isBn ? 'ধাপে ধাপে লেকচার ও সেল্ফ-স্টাডি রুটিন' : 'Day-by-Day Lecture & Self-Study Schedule'}</span>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                    {(plannerResult.schedule || []).map((row, rIdx) => (
+                      <div
+                        key={rIdx}
+                        className="p-3.5 rounded-xl border space-y-1.5"
+                        style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-extrabold" style={{ color: 'var(--fm-cyan)' }}>
+                            {row.dayLabel} · {row.lecturesRange}
+                          </span>
+                          <span
+                            className="text-[10px] font-mono-num font-bold px-2 py-0.5 rounded border"
+                            style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)', color: 'var(--fm-gold)' }}
+                          >
+                            {row.durationLabel}
+                          </span>
+                        </div>
+                        <div className="text-xs font-bold">{cleanMathText(row.focusTopic)}</div>
+                        <div className="text-[11px] leading-relaxed" style={{ color: 'var(--fm-muted)' }}>
+                          <strong style={{ color: 'var(--fm-green)' }}>{isBn ? 'সেল্ফ-স্টাডি:' : 'Self-Study:'}</strong>{' '}
+                          {cleanMathText(row.selfStudyTask)}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Subject Study Tips + Self-Study Hacks */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  <div className="p-4 rounded-xl border space-y-2.5" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
+                    <div className="text-xs font-extrabold flex items-center gap-1.5" style={{ color: 'var(--fm-gold)' }}>
+                      <Lightbulb className="w-4 h-4" />
+                      <span>{isBn ? `${activeSubject} পড়ার স্মার্ট টিপস` : `${activeSubject} Mastery Tips`}</span>
+                    </div>
+                    <ul className="space-y-1.5 text-xs leading-relaxed">
+                      {(plannerResult.subjectTips || []).map((tip, idx) => (
+                        <li key={idx} className="flex items-start gap-2">
+                          <span className="font-mono-num font-bold shrink-0" style={{ color: 'var(--fm-gold)' }}>
+                            {idx + 1}.
+                          </span>
+                          <span>{cleanMathText(tip)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <div className="p-4 rounded-xl border space-y-2.5" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
+                    <div className="text-xs font-extrabold flex items-center gap-1.5" style={{ color: 'var(--fm-green)' }}>
+                      <Zap className="w-4 h-4" />
+                      <span>{isBn ? 'সেরা সেল্ফ-স্টাডি হ্যাকস (Self-Study Hacks)' : 'Proven Self-Study Hacks'}</span>
+                    </div>
+                    <div className="space-y-2">
+                      {(plannerResult.selfStudyHacks || []).map((hack, idx) => (
+                        <div key={idx} className="p-2.5 rounded-lg border space-y-0.5" style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}>
+                          <div className="text-xs font-extrabold" style={{ color: 'var(--fm-cyan)' }}>
+                            ⚡ {cleanMathText(hack.title)}
+                          </div>
+                          <div className="text-[11px] leading-relaxed" style={{ color: 'var(--fm-muted)' }}>
+                            {cleanMathText(hack.howTo)}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {plannerResult.bonusRule && (
+                  <div
+                    className="p-3.5 rounded-xl border text-xs font-semibold flex items-start gap-2"
+                    style={{ background: 'rgba(78, 205, 196, 0.08)', borderColor: 'var(--fm-green)', color: 'var(--fm-text)' }}
+                  >
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" style={{ color: 'var(--fm-green)' }} />
+                    <div>
+                      <strong style={{ color: 'var(--fm-green)' }}>{isBn ? 'গোল্ডেন রুল:' : 'Golden Rule:'}</strong>{' '}
+                      {cleanMathText(plannerResult.bonusRule)}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         ) : (
-          /* MODES 2-7: EXPLAINER / CQ / NOTES / FLASHCARDS / MCQ ARENA / STRATEGY */
+          /* MODES 3-8: EXPLAINER / CQ / NOTES / FLASHCARDS / MCQ ARENA / STRATEGY */
           <>
             <form onSubmit={handleAskAI} className="space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
@@ -1350,7 +1868,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
                   onChange={(e) => setSubject(e.target.value)}
                   className="fm-input sm:col-span-3 px-3 py-2.5 text-xs"
                 >
-                  {['Physics', 'Chemistry', 'Biology', 'Higher Mathematics', 'English', 'ICT', 'General Knowledge', ...state.customSubjects].map((s) => (
+                  {Array.from(new Set([...ALL_CLASS_SUBJECTS, ...state.customSubjects])).map((s) => (
                     <option key={s} value={s}>{s}</option>
                   ))}
                 </select>

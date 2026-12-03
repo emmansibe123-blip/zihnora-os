@@ -4,6 +4,7 @@ import {
   Award,
   BookOpen,
   Bot,
+  Camera,
   Check,
   CheckCircle2,
   ClipboardList,
@@ -28,6 +29,7 @@ import {
   Upload,
   Users,
   X,
+  ZoomIn,
 } from 'lucide-react';
 import type {
   AcademicLevel,
@@ -47,9 +49,11 @@ import {
   getLocalDateKey,
   publishLiveAnnouncementToFirestore,
   publishReviewedExamResult,
+  subscribeCustomBatches,
   subscribeExamResults,
   subscribeLiveAnnouncement,
   subscribeStudentAttendance,
+  syncCustomBatchesToFirestore,
   type AnnouncementPriority,
   type ExamResultRecord,
   type LiveAnnouncement,
@@ -902,6 +906,7 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
   const [publishingResultId, setPublishingResultId] = useState<string | null>(null);
   const [bulkPublishingResults, setBulkPublishingResults] = useState(false);
   const [reviewingResultRow, setReviewingResultRow] = useState<ExamResultRecord | null>(null);
+  const [inspectImgSrc, setInspectImgSrc] = useState<string | null>(null);
   const [liveNotice, setLiveNotice] = useState<LiveAnnouncement | null>(null);
   const [noticeTitle, setNoticeTitle] = useState('');
   const [noticeMessage, setNoticeMessage] = useState('');
@@ -974,10 +979,15 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
         setNoticePriority(notice.priority);
       }
     });
+    const unsubBatches = subscribeCustomBatches((batches) => {
+      saveCustomBatches(batches);
+      setCustomBatchesList(batches);
+    });
     return () => {
       unsubAtt();
       unsubRes();
       unsubNotice();
+      unsubBatches();
     };
   }, [creatorUser]);
 
@@ -1343,6 +1353,11 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
           if (!title.trim()) {
             setTitle(`${aiTopic.trim()} — ${contentType.toUpperCase()}`);
           }
+          if (contentType === 'cq') {
+            setExamMarks(10);
+            setExamNegative(0);
+            setExamDuration(Math.max(20, (parsed.length || 1) * 20));
+          }
           setStudioTab('editor');
           setStatusMsg({
             text: isBn
@@ -1631,6 +1646,7 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
     const updated = [...customBatchesList.filter((b) => b.code.toUpperCase() !== cleanCode), newBatch];
     setCustomBatchesList(updated);
     saveCustomBatches(updated);
+    void syncCustomBatchesToFirestore(updated, creatorUser ?? null);
     setNewBatchCode('');
     setNewBatchTag('');
     setNewBatchTitleBn('');
@@ -1646,6 +1662,7 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
     const updated = customBatchesList.filter((b) => b.code.toUpperCase() !== code.toUpperCase());
     setCustomBatchesList(updated);
     saveCustomBatches(updated);
+    void syncCustomBatchesToFirestore(updated, creatorUser ?? null);
   };
 
   const filteredPacks = useMemo(() => {
@@ -2077,7 +2094,9 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
             try {
               const comment = (examComments[row.id] ?? row.creatorComment ?? '').trim();
               const isCqRow =
-                row.contentType === 'cq' || (row.writtenAnswers && row.writtenAnswers.length > 0);
+                row.contentType === 'cq' ||
+                (row.writtenAnswers && row.writtenAnswers.length > 0) ||
+                (row.writtenAnswerImages && row.writtenAnswerImages.length > 0);
               const rawScoreInput = examScores[row.id];
               const hasScoreOverride =
                 rawScoreInput !== undefined && rawScoreInput.trim() !== '' && Number.isFinite(Number(rawScoreInput));
@@ -2250,6 +2269,7 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                 const isCqInspection =
                   reviewingResultRow.contentType === 'cq' ||
                   (reviewingResultRow.writtenAnswers && reviewingResultRow.writtenAnswers.length > 0) ||
+                  (reviewingResultRow.writtenAnswerImages && reviewingResultRow.writtenAnswerImages.length > 0) ||
                   reviewedPack?.contentType === 'cq';
                 const currentScoreInput =
                   examScores[reviewingResultRow.id] ?? String(reviewingResultRow.score ?? 0);
@@ -2278,17 +2298,28 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                   </div>
 
                   {isCqInspection ? (
-                    <div className="space-y-3 max-h-[380px] overflow-y-auto pr-1">
+                    <div className="space-y-3 max-h-[420px] overflow-y-auto pr-1">
                       {(reviewedPack?.items ||
-                        (reviewingResultRow.writtenAnswers || []).map((_, idx) => ({
-                          id: `cq-fallback-${idx}`,
-                          type: 'cq' as const,
-                          question: `${idx + 1} নং প্রশ্ন`,
-                          subQuestions: undefined,
-                          answer: '',
-                        }))
+                        Array.from(
+                          {
+                            length: Math.max(
+                              reviewingResultRow.writtenAnswers?.length || 0,
+                              ...(reviewingResultRow.writtenAnswerImages?.map((im) => im.qIndex + 1) || [0])
+                            ),
+                          },
+                          (_, idx) => ({
+                            id: `cq-fallback-${idx}`,
+                            type: 'cq' as const,
+                            question: `${idx + 1} নং প্রশ্ন`,
+                            subQuestions: undefined,
+                            answer: '',
+                          })
+                        )
                       ).map((item, qIdx) => {
                         const studentAns = reviewingResultRow.writtenAnswers?.[qIdx] || '';
+                        const qImages = (reviewingResultRow.writtenAnswerImages || []).filter(
+                          (im) => im.qIndex === qIdx
+                        );
                         const normCq = normalizeCqItemForDisplay(
                           item.subQuestions,
                           item.answer,
@@ -2315,13 +2346,52 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                                 ))}
                               </ul>
                             )}
+
+                            {/* Handwritten Uploaded Photos */}
+                            {qImages.length > 0 && (
+                              <div
+                                className="p-2.5 rounded-lg border space-y-2"
+                                style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-cyan)' }}
+                              >
+                                <div className="text-[10px] font-extrabold flex items-center gap-1.5" style={{ color: 'var(--fm-cyan)' }}>
+                                  <Camera className="w-3.5 h-3.5" />
+                                  <span>
+                                    {isBn
+                                      ? `📸 শিক্ষার্থীর হাতে লেখা খাতার ছবি (${qImages.length} পৃষ্ঠা — বড় করে দেখতে ক্লিক করুন)`
+                                      : `📸 Handwritten Answer Photos (${qImages.length} page(s) — click to zoom)`}
+                                  </span>
+                                </div>
+                                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                                  {qImages.map((img, imIdx) => (
+                                    <button
+                                      key={`${item.id}-img-${imIdx}`}
+                                      type="button"
+                                      onClick={() => setInspectImgSrc(img.dataUrl)}
+                                      className="group relative rounded-lg overflow-hidden border cursor-pointer bg-black/40 aspect-[4/3]"
+                                      style={{ borderColor: 'var(--fm-line)' }}
+                                    >
+                                      <img
+                                        src={img.dataUrl}
+                                        alt={`Q${qIdx + 1} Page ${imIdx + 1}`}
+                                        className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                                      />
+                                      <span className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/75 text-[9px] font-bold text-white flex items-center gap-0.5">
+                                        <ZoomIn className="w-2.5 h-2.5" />
+                                        {isBn ? `পৃষ্ঠা ${imIdx + 1}` : `P${imIdx + 1}`}
+                                      </span>
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-1">
                               <div className="p-2.5 rounded-lg border space-y-1" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-gold)' }}>
                                 <div className="text-[10px] font-extrabold" style={{ color: 'var(--fm-gold)' }}>
-                                  {isBn ? '✍️ শিক্ষার্থীর লেখা উত্তর' : '✍️ Student Written Answer'}
+                                  {isBn ? '✍️ শিক্ষার্থীর লেখা উত্তর / নোট' : '✍️ Student Typed Answer / Note'}
                                 </div>
                                 <div className="text-xs whitespace-pre-wrap leading-relaxed" style={{ color: studentAns ? 'var(--fm-text)' : 'var(--fm-muted)' }}>
-                                  {studentAns || (isBn ? 'কোনো উত্তর লেখেনি।' : 'No answer written.')}
+                                  {studentAns || (qImages.length > 0 ? (isBn ? '(উপরের হাতে লেখা ছবি দেখুন)' : '(See uploaded handwritten photos above)') : (isBn ? 'কোনো উত্তর লেখেনি।' : 'No answer written.'))}
                                 </div>
                               </div>
                               <div className="p-2.5 rounded-lg border space-y-1" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-green)' }}>
@@ -2468,7 +2538,10 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                         const secs = row.durationSeconds % 60;
                         const commentVal = examComments[row.id] ?? row.creatorComment ?? '';
                         const isCqRow =
-                          row.contentType === 'cq' || (row.writtenAnswers && row.writtenAnswers.length > 0);
+                          row.contentType === 'cq' ||
+                          (row.writtenAnswers && row.writtenAnswers.length > 0) ||
+                          (row.writtenAnswerImages && row.writtenAnswerImages.length > 0);
+                        const cqPhotoCount = row.writtenAnswerImages?.length ?? 0;
                         const scoreVal = examScores[row.id] ?? String(row.score ?? 0);
                         const isBusy = publishingResultId === row.id;
                         return (
@@ -2482,11 +2555,16 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                               <div className="text-[10px] font-mono-num" style={{ color: 'var(--fm-muted)' }}>⏱ {mins}m {secs}s</div>
                             </td>
                             <td className="py-2.5 px-3">
-                              <div className="font-semibold flex items-center gap-1.5">
+                              <div className="font-semibold flex flex-wrap items-center gap-1.5">
                                 <span>{row.examTitle}</span>
                                 {isCqRow && (
                                   <span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
                                     CQ লিখিত
+                                  </span>
+                                )}
+                                {cqPhotoCount > 0 && (
+                                  <span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                                    📸 {cqPhotoCount} {isBn ? 'ছবি' : 'photos'}
                                   </span>
                                 )}
                               </div>
@@ -3724,6 +3802,27 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
         </div>
         )}
       </div>
+
+      {inspectImgSrc && (
+        <div
+          className="fixed inset-0 z-[220] bg-black/90 flex items-center justify-center p-4"
+          onClick={() => setInspectImgSrc(null)}
+        >
+          <button
+            type="button"
+            onClick={() => setInspectImgSrc(null)}
+            className="absolute top-4 right-4 p-2 rounded-full bg-white/15 text-white hover:bg-white/25 cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+          <img
+            src={inspectImgSrc}
+            alt="Student Handwritten Answer Zoom"
+            className="max-w-full max-h-[90vh] object-contain rounded-xl shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          />
+        </div>
+      )}
     </div>
   );
 };

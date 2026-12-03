@@ -29,8 +29,10 @@ import type {
   CreatorContentPack,
   CreatorContentType,
   CreatorQuestionItem,
+  FocusmateState,
 } from './types';
 import { ZIHNORA_VERSION } from './data/version';
+import type { BatchCatalogItem } from './utils/storage';
 
 export const CREATOR_OWNER_EMAIL = 'emmansibe123@gmail.com';
 
@@ -280,6 +282,235 @@ export async function syncStudyWorkspaceSummary(
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, workspacePath);
   }
+}
+
+function stripUndefinedDeep(val: unknown): unknown {
+  if (val === undefined) return undefined;
+  if (val === null) return null;
+  if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+  if (typeof val === 'string' || typeof val === 'boolean') return val;
+  if (Array.isArray(val)) {
+    return val.map(stripUndefinedDeep).filter((item) => item !== undefined);
+  }
+  if (typeof val === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      if (!k) continue;
+      const cleaned = stripUndefinedDeep(v);
+      if (cleaned !== undefined) {
+        out[k] = cleaned;
+      }
+    }
+    return out;
+  }
+  return undefined;
+}
+
+function trimDateRecord<T>(rec: Record<string, T> | undefined, maxKeys: number): Record<string, T> {
+  if (!rec || typeof rec !== 'object') return {};
+  const keys = Object.keys(rec).sort().reverse().slice(0, maxKeys);
+  const out: Record<string, T> = {};
+  for (const k of keys) {
+    out[k] = rec[k];
+  }
+  return out;
+}
+
+function buildCloudWorkspaceSnapshot(state: FocusmateState): Record<string, unknown> {
+  const safeAvatar =
+    state.studentProfile.avatarDataUrl &&
+    state.studentProfile.avatarDataUrl.length <= 65_000
+      ? state.studentProfile.avatarDataUrl
+      : null;
+
+  const rawSnapshot = {
+    days: trimDateRecord(state.days, 730),
+    history: state.history.slice(0, 300),
+    tasks: state.tasks.slice(0, 400),
+    notes: state.notes.slice(0, 200),
+    exams: state.exams.slice(0, 100),
+    chapters: state.chapters.slice(0, 400),
+    flashcards: state.flashcards.slice(0, 500),
+    digitalNotes: state.digitalNotes.slice(0, 250).map((dn) => ({
+      ...dn,
+      content: String(dn.content || '').slice(0, 25_000),
+    })),
+    mistakes: state.mistakes.slice(0, 300),
+    mockTests: state.mockTests.slice(0, 200),
+    resources: state.resources.slice(0, 100),
+    contentVersion: state.contentVersion ?? 1,
+    distractionLogs: state.distractionLogs.slice(0, 200),
+    spacedRepetition: state.spacedRepetition.slice(0, 300),
+    review: state.review,
+    customSubjects: state.customSubjects.slice(0, 50),
+    schedules: state.schedules.slice(0, 50),
+    salahLogs: trimDateRecord(state.salahLogs, 730),
+    adhkarLogs: trimDateRecord(state.adhkarLogs, 365),
+    quranHifz: state.quranHifz,
+    salahSettings: state.salahSettings,
+    habits: state.habits.slice(0, 40),
+    habitLogs: trimDateRecord(state.habitLogs, 365),
+    wellnessLogs: trimDateRecord(state.wellnessLogs, 365),
+    goals: state.goals.slice(0, 100),
+    journals: state.journals.slice(0, 250),
+    books: state.books.slice(0, 200),
+    expenses: state.expenses.slice(0, 500),
+    studentProfile: {
+      ...state.studentProfile,
+      avatarDataUrl: safeAvatar,
+    },
+    entertainStats: state.entertainStats,
+    settings: state.settings,
+    longestStreakEver: state.longestStreakEver ?? 0,
+    xp: state.xp ?? 0,
+    unlockedAchievements: state.unlockedAchievements.slice(0, 100),
+    bookmarkedReflections: state.bookmarkedReflections.slice(0, 200),
+  };
+
+  const cleaned = stripUndefinedDeep(rawSnapshot) as Record<string, unknown>;
+  try {
+    if (JSON.stringify(cleaned).length > 850_000) {
+      cleaned.digitalNotes = (state.digitalNotes || []).slice(0, 80).map((dn) => ({
+        ...dn,
+        content: String(dn.content || '').slice(0, 6000),
+      }));
+      cleaned.history = (state.history || []).slice(0, 120);
+      cleaned.journals = (state.journals || []).slice(0, 80);
+    }
+  } catch {
+    // Keep cleaned snapshot
+  }
+  return cleaned;
+}
+
+export async function syncFullWorkspaceToFirestore(
+  user: User,
+  state: FocusmateState,
+  clientUpdatedAt = Date.now()
+): Promise<boolean> {
+  if (typeof window === 'undefined' || window.location.protocol === 'file:') return false;
+  if (!user.emailVerified) return false;
+
+  const path = `users/${user.uid}/workspace/fullbackup`;
+  const ref = doc(db, 'users', user.uid, 'workspace', 'fullbackup');
+  const snapshot = buildCloudWorkspaceSnapshot(state);
+
+  try {
+    await setDoc(ref, {
+      uid: user.uid,
+      appVersion: ZIHNORA_VERSION.slice(0, 32),
+      clientUpdatedAt: Math.max(0, Math.round(clientUpdatedAt)),
+      snapshot,
+      updatedAt: serverTimestamp(),
+    });
+    return true;
+  } catch (error) {
+    console.warn(`Full workspace sync warning (${path}):`, error);
+    return false;
+  }
+}
+
+export async function loadFullWorkspaceFromFirestore(user: User): Promise<{
+  snapshot: Partial<FocusmateState> | null;
+  clientUpdatedAt: number;
+  legacySummary?: { xp: number; totalFocusMinutes: number; unlockedBatches: string[] };
+}> {
+  if (typeof window === 'undefined' || window.location.protocol === 'file:') {
+    return { snapshot: null, clientUpdatedAt: 0 };
+  }
+  try {
+    const fullRef = doc(db, 'users', user.uid, 'workspace', 'fullbackup');
+    const fullSnap = await getDoc(fullRef);
+    if (fullSnap.exists()) {
+      const d = fullSnap.data();
+      const snapshot =
+        d.snapshot && typeof d.snapshot === 'object'
+          ? (d.snapshot as Partial<FocusmateState>)
+          : null;
+      return {
+        snapshot,
+        clientUpdatedAt: Number(d.clientUpdatedAt) || tsToMillis(d.updatedAt),
+      };
+    }
+
+    const legacyRef = doc(db, 'users', user.uid, 'workspace', 'state');
+    const legacySnap = await getDoc(legacyRef);
+    if (legacySnap.exists()) {
+      const ld = legacySnap.data();
+      return {
+        snapshot: null,
+        clientUpdatedAt: tsToMillis(ld.updatedAt),
+        legacySummary: {
+          xp: Number(ld.xp) || 0,
+          totalFocusMinutes: Number(ld.totalFocusMinutes) || 0,
+          unlockedBatches: Array.isArray(ld.unlockedBatches)
+            ? ld.unlockedBatches.map((b: unknown) => String(b))
+            : [],
+        },
+      };
+    }
+  } catch (error) {
+    console.warn('Could not load cloud workspace backup:', error);
+  }
+  return { snapshot: null, clientUpdatedAt: 0 };
+}
+
+export async function syncCustomBatchesToFirestore(
+  batches: BatchCatalogItem[],
+  user: User | null
+): Promise<void> {
+  if (!isVerifiedCreatorUser(user)) return;
+  const cleanBatches = batches.slice(0, 50).map((b) => ({
+    code: String(b.code || '').trim().toUpperCase().slice(0, 40),
+    tag: String(b.tag || '').trim().slice(0, 64),
+    titleEn: String(b.titleEn || '').trim().slice(0, 140),
+    titleBn: String(b.titleBn || '').trim().slice(0, 140),
+    level:
+      b.level === 'junior' || b.level === 'ssc' || b.level === 'admission'
+        ? b.level
+        : 'hsc',
+  }));
+  try {
+    await setDoc(doc(db, 'system', 'customBatches'), {
+      batches: cleanBatches,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    console.warn('Custom batches cloud sync failed:', error);
+  }
+}
+
+export function subscribeCustomBatches(
+  onBatches: (batches: BatchCatalogItem[]) => void
+): () => void {
+  if (typeof window === 'undefined' || window.location.protocol === 'file:') {
+    return () => {};
+  }
+  return onSnapshot(
+    doc(db, 'system', 'customBatches'),
+    (docSnap) => {
+      if (!docSnap.exists()) return;
+      const d = docSnap.data();
+      if (Array.isArray(d.batches)) {
+        const cleaned: BatchCatalogItem[] = d.batches
+          .filter((b: unknown): b is BatchCatalogItem => Boolean(b && typeof b === 'object' && 'code' in b))
+          .map((b) => ({
+            code: String(b.code || '').trim().toUpperCase(),
+            tag: String(b.tag || b.code || '').trim(),
+            titleEn: String(b.titleEn || b.code || ''),
+            titleBn: String(b.titleBn || b.code || ''),
+            level: (
+              b.level === 'junior' || b.level === 'ssc' || b.level === 'admission'
+                ? b.level
+                : 'hsc'
+            ) as AcademicLevel,
+          }))
+          .filter((b) => b.code && b.code !== 'ZHN-ACS26');
+        onBatches(cleaned);
+      }
+    },
+    () => {}
+  );
 }
 
 function sanitizeQuestionItem(item: CreatorQuestionItem): Record<string, unknown> {
@@ -708,6 +939,11 @@ export function subscribeStudentAttendance(
 // =========================================================================
 // Live Exam Results & Creator Merit List
 // =========================================================================
+export interface WrittenAnswerImageItem {
+  qIndex: number;
+  dataUrl: string;
+}
+
 export interface ExamResultRecord {
   id: string;
   uid: string;
@@ -726,6 +962,7 @@ export interface ExamResultRecord {
   contentType?: 'mcq' | 'cq';
   selectedAnswers?: number[];
   writtenAnswers?: string[];
+  writtenAnswerImages?: WrittenAnswerImageItem[];
   resultPublished: boolean;
   creatorComment?: string;
   reviewedAt?: number;
@@ -746,6 +983,7 @@ export async function submitExamResultToFirestore(
     contentType?: 'mcq' | 'cq';
     selectedAnswers?: number[];
     writtenAnswers?: string[];
+    writtenAnswerImages?: WrittenAnswerImageItem[];
     studentName?: string;
   },
   user: User | null
@@ -778,6 +1016,22 @@ export async function submitExamResultToFirestore(
   const safeWrittenAnswers = Array.isArray(payload.writtenAnswers)
     ? payload.writtenAnswers.slice(0, 100).map((v) => String(v || '').slice(0, 11800))
     : [];
+  const safeWrittenImages: WrittenAnswerImageItem[] = [];
+  if (Array.isArray(payload.writtenAnswerImages)) {
+    let totalImgChars = 0;
+    for (const img of payload.writtenAnswerImages.slice(0, 18)) {
+      const qIdx = Math.max(0, Math.min(100, Math.round(Number(img?.qIndex) || 0)));
+      const dataUrl = typeof img?.dataUrl === 'string' ? img.dataUrl.trim() : '';
+      if (
+        /^data:image\/(jpeg|jpg|png|webp);base64,/i.test(dataUrl) &&
+        dataUrl.length <= 180_000 &&
+        totalImgChars + dataUrl.length <= 760_000
+      ) {
+        safeWrittenImages.push({ qIndex: qIdx, dataUrl });
+        totalImgChars += dataUrl.length;
+      }
+    }
+  }
   const safeContentType: 'mcq' | 'cq' = payload.contentType === 'cq' ? 'cq' : 'mcq';
 
   try {
@@ -799,6 +1053,7 @@ export async function submitExamResultToFirestore(
       contentType: safeContentType,
       selectedAnswers: safeAnswers,
       writtenAnswers: safeWrittenAnswers,
+      ...(safeWrittenImages.length > 0 ? { writtenAnswerImages: safeWrittenImages } : {}),
       resultPublished: false,
       creatorComment: '',
       submittedAt: serverTimestamp(),
@@ -856,6 +1111,17 @@ function mapExamResultDoc(docSnap: { id: string; data: () => Record<string, unkn
   const writtenAnswers = Array.isArray(d.writtenAnswers)
     ? d.writtenAnswers.map((v) => String(v ?? ''))
     : undefined;
+  const writtenAnswerImages = Array.isArray(d.writtenAnswerImages)
+    ? d.writtenAnswerImages
+        .filter((it): it is { qIndex: number; dataUrl: string } =>
+          Boolean(it && typeof it === 'object' && 'dataUrl' in it)
+        )
+        .map((it) => ({
+          qIndex: Number(it.qIndex) || 0,
+          dataUrl: String(it.dataUrl || ''),
+        }))
+        .filter((it) => it.dataUrl.startsWith('data:image/'))
+    : undefined;
   return {
     id: String(d.id || docSnap.id),
     uid: String(d.uid || ''),
@@ -872,11 +1138,16 @@ function mapExamResultDoc(docSnap: { id: string; data: () => Record<string, unkn
     percentage: Number(d.percentage) || 0,
     durationSeconds: Number(d.durationSeconds) || 0,
     contentType:
-      d.contentType === 'cq' || (writtenAnswers && writtenAnswers.length > 0) ? 'cq' : 'mcq',
+      d.contentType === 'cq' ||
+      (writtenAnswers && writtenAnswers.length > 0) ||
+      (writtenAnswerImages && writtenAnswerImages.length > 0)
+        ? 'cq'
+        : 'mcq',
     selectedAnswers: Array.isArray(d.selectedAnswers)
       ? d.selectedAnswers.map((v) => (typeof v === 'number' ? v : -1))
       : undefined,
     writtenAnswers,
+    writtenAnswerImages,
     // Backwards compatibility: legacy rows created before resultPublished existed remain visible
     resultPublished: typeof d.resultPublished === 'boolean' ? d.resultPublished : true,
     creatorComment: typeof d.creatorComment === 'string' ? d.creatorComment : '',

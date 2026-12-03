@@ -94,11 +94,19 @@ export function getGeminiClient(): GoogleGenAI | null {
   return createGeminiClient(keys[0]);
 }
 
-export type AssistMode = 'explain' | 'notes' | 'mcq' | 'strategy' | 'cq' | 'flashcards';
+export type AssistMode = 'explain' | 'notes' | 'mcq' | 'strategy' | 'cq' | 'flashcards' | 'planner';
 
 export interface ImageAttachmentPayload {
   mimeType?: string;
   data?: string;
+}
+
+export interface PlannerConfigPayload {
+  classGrade?: string;
+  lectureCount?: number;
+  durationDays?: number;
+  dailyMinutes?: number;
+  chapterOrGoal?: string;
 }
 
 export interface AssistRequestBody {
@@ -111,6 +119,7 @@ export interface AssistRequestBody {
   contextSummary?: string;
   count?: number;
   image?: ImageAttachmentPayload | null;
+  plannerConfig?: PlannerConfigPayload | null;
 }
 
 export interface ChatRequestBody {
@@ -420,7 +429,7 @@ export async function processAssistPayload(
     };
   }
 
-  const validModes: AssistMode[] = ['explain', 'notes', 'mcq', 'strategy', 'cq', 'flashcards'];
+  const validModes: AssistMode[] = ['explain', 'notes', 'mcq', 'strategy', 'cq', 'flashcards', 'planner'];
   const mode: AssistMode = body.mode && validModes.includes(body.mode) ? body.mode : 'explain';
   const language = body.language === 'bn' ? 'bn' : 'en';
   const subject = typeof body.subject === 'string' ? body.subject.trim().slice(0, 80) : 'General Study';
@@ -438,7 +447,7 @@ export async function processAssistPayload(
 
   const mcqCount = Math.min(50, Math.max(5, Math.round(Number(body.count ?? 6) || 6)));
 
-  if (!userPrompt && !imagePart && mode !== 'strategy') {
+  if (!userPrompt && !imagePart && mode !== 'strategy' && mode !== 'planner') {
     return { status: 400, data: { error: 'Please enter a topic, question, or attach a textbook photo first.' } };
   }
 
@@ -542,6 +551,111 @@ export async function processAssistPayload(
         data: {
           mode: 'flashcards',
           flashcards: Array.isArray(parsed.flashcards) ? parsed.flashcards : [],
+        },
+      };
+    }
+
+    if (mode === 'planner') {
+      const pCfg = body.plannerConfig ?? {};
+      const classGrade =
+        typeof pCfg.classGrade === 'string' && pCfg.classGrade.trim()
+          ? pCfg.classGrade.trim().slice(0, 80)
+          : levelLabel;
+      const lectureCount = Math.min(200, Math.max(1, Math.round(Number(pCfg.lectureCount ?? 10) || 10)));
+      const durationDays = Math.min(90, Math.max(1, Math.round(Number(pCfg.durationDays ?? 7) || 7)));
+      const dailyMinutes = Math.min(720, Math.max(20, Math.round(Number(pCfg.dailyMinutes ?? 90) || 90)));
+      const chapterOrGoal =
+        typeof pCfg.chapterOrGoal === 'string' && pCfg.chapterOrGoal.trim()
+          ? enrichBanglishPrompt(pCfg.chapterOrGoal.trim().slice(0, 600))
+          : enrichedPrompt || 'Complete syllabus mastery with lectures, active recall, and practice';
+
+      const scheduleCountHint =
+        durationDays <= 14
+          ? `Create EXACTLY ${durationDays} daily schedule entries (Day 1 through Day ${durationDays})`
+          : `Group the ${durationDays} days cleanly into 10 to 14 structured phases/blocks covering Day 1 through Day ${durationDays} (making sure every lecture from 1 to ${lectureCount} plus dedicated revision/practice days are explicitly included)`;
+
+      const plannerPrompt = `Student Class / Target Level: ${classGrade} (${levelLabel})
+Subject: ${subject}
+Total Lectures to Complete: ${lectureCount} lectures
+Target Duration: ${durationDays} days
+Daily Available Study Time for this Subject: ${dailyMinutes} minutes/day
+Chapter / Focus Goal: ${chapterOrGoal}
+${contextSummary ? `\nStudent Progress Context:\n${contextSummary}` : ''}
+
+Build a realistic, high-execution study blueprint:
+1. ${scheduleCountHint} distributing all ${lectureCount} lectures evenly while keeping final slot(s) for full revision, CQ/MCQ practice, and mistake check.
+2. Provide 5–6 sharp, practical Subject Study Tips specifically tailored to ${subject} for ${classGrade}.
+3. Provide 5–6 proven Self-Study Hacks (e.g., Active Recall, Blurting/Feynman, Spaced Repetition 1-3-7, Timed MCQ/CQ Drill, Note Condensation) tailored to self-studying ${subject} without falling behind.
+4. Provide 1 crisp Bonus Consistency Rule to finish all ${lectureCount} lectures in ${durationDays} days.`;
+
+      const response = await runWithModelRetry(
+        (ai, model, thinkingLevel) =>
+          ai.models.generateContent({
+            model,
+            contents: plannerPrompt,
+            config: {
+              systemInstruction: `You are ZIHNORA Elite Academic Strategist for ALL Bangladeshi classes (${classGrade}: Class 6–8, SSC 9–10, HSC 11–12, and Medical/Engineering/Varsity Admission). ${langDirective} ${CLEAN_FORMAT_RULE} Output strictly valid JSON matching the schema.`,
+              ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
+              maxOutputTokens: 6144,
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  planTitle: { type: Type.STRING },
+                  summary: { type: Type.STRING },
+                  dailyPaceLabel: { type: Type.STRING },
+                  schedule: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        dayLabel: { type: Type.STRING },
+                        lecturesRange: { type: Type.STRING },
+                        focusTopic: { type: Type.STRING },
+                        selfStudyTask: { type: Type.STRING },
+                        durationLabel: { type: Type.STRING },
+                      },
+                      required: ['dayLabel', 'lecturesRange', 'focusTopic', 'selfStudyTask', 'durationLabel'],
+                    },
+                  },
+                  subjectTips: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
+                  selfStudyHacks: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        title: { type: Type.STRING },
+                        howTo: { type: Type.STRING },
+                      },
+                      required: ['title', 'howTo'],
+                    },
+                  },
+                  bonusRule: { type: Type.STRING },
+                },
+                required: [
+                  'planTitle',
+                  'summary',
+                  'dailyPaceLabel',
+                  'schedule',
+                  'subjectTips',
+                  'selfStudyHacks',
+                  'bonusRule',
+                ],
+              },
+            },
+          }),
+        'balanced'
+      );
+
+      const parsed = JSON.parse((response.text ?? '{}').trim());
+      return {
+        status: 200,
+        data: {
+          mode: 'planner',
+          plan: parsed,
         },
       };
     }

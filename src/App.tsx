@@ -54,6 +54,7 @@ import type {
 } from './types';
 import {
   CREATOR_ADMIN_LOCAL_HASH_KEY,
+  LAST_CLOUD_UID_KEY,
   STORAGE_KEY,
   addDaysToDateKey,
   calculateStreak,
@@ -70,8 +71,10 @@ import {
   hashPasscode,
   loadLocalAccounts,
   loadState,
+  mergeCloudAndLocalWorkspace,
   mergeWithDefaults,
   resolveBreakMinutes,
+  saveCustomBatches,
   saveLocalAccounts,
   saveState,
   setActiveAuthUserId,
@@ -122,11 +125,14 @@ import {
   consumeGoogleRedirectResult,
   deleteCreatorPackFromFirestore,
   isVerifiedCreatorUser,
+  loadFullWorkspaceFromFirestore,
   publishCreatorPackToFirestore,
   recordStudentAttendanceLogin,
   recordStudentAttendanceLogout,
   signOutFirebase,
   subscribeCreatorPacks,
+  subscribeCustomBatches,
+  syncFullWorkspaceToFirestore,
   syncStudyWorkspaceSummary,
   syncUserProfileToFirestore,
 } from './firebase';
@@ -180,6 +186,10 @@ export default function App() {
   const [creatorStudioOpen, setCreatorStudioOpen] = useState(false);
   const [fbUser, setFbUser] = useState<FirebaseUser | null>(null);
   const [fbAuthReady, setFbAuthReady] = useState(false);
+  const [hydratedCloudUid, setHydratedCloudUid] = useState<string | null>(null);
+  const cloudHydratingUidRef = useRef<string | null>(null);
+  const latestStateRef = useRef<FocusmateState>(state);
+  latestStateRef.current = state;
   const loginTrackedUidRef = useRef<string | null>(null);
   const [activeAuthId, setActiveAuthId] = useState<string | null>(() => getActiveAuthUserId());
   const [quickLockModalOpen, setQuickLockModalOpen] = useState(false);
@@ -329,7 +339,7 @@ export default function App() {
     }
   }, [fbAuthReady, fbUser, state.settings.academicLevel, state.studentProfile.phone, state.studentProfile.fullName]);
 
-  // Live Creator Packs Subscription (active for all students, guests & users)
+  // Live Creator Packs & Custom Batches Subscription (active for all students, guests & users)
   useEffect(() => {
     if (typeof window === 'undefined' || window.location.protocol === 'file:') return;
     const unsubPacks = subscribeCreatorPacks(
@@ -349,12 +359,90 @@ export default function App() {
         console.error('Creator packs sync error:', err);
       }
     );
-    return () => unsubPacks();
+    const unsubBatches = subscribeCustomBatches((cloudBatches) => {
+      if (cloudBatches.length > 0) {
+        saveCustomBatches(cloudBatches);
+      }
+    });
+    return () => {
+      unsubPacks();
+      unsubBatches();
+    };
   }, [fbUser]);
 
-  // Throttled Firestore workspace summary sync for signed-in Google users
+  // Cloud Workspace Hydration on Sign-In (restores ALL user progress BEFORE cloud writes begin)
   useEffect(() => {
-    if (!fbAuthReady || !fbUser) return;
+    if (!fbAuthReady || !fbUser) {
+      if (fbAuthReady && !fbUser) {
+        setHydratedCloudUid(null);
+        cloudHydratingUidRef.current = null;
+      }
+      return;
+    }
+    if (hydratedCloudUid === fbUser.uid || cloudHydratingUidRef.current === fbUser.uid) {
+      return;
+    }
+
+    let cancelled = false;
+    cloudHydratingUidRef.current = fbUser.uid;
+    const isCreator = isVerifiedCreatorUser(fbUser);
+
+    void loadFullWorkspaceFromFirestore(fbUser)
+      .then((cloudRes) => {
+        if (cancelled) return;
+        let lastCloudUid: string | null = null;
+        try {
+          lastCloudUid = localStorage.getItem(LAST_CLOUD_UID_KEY);
+        } catch {}
+        const replaceForDiffUser = Boolean(lastCloudUid && lastCloudUid !== fbUser.uid);
+
+        if (cloudRes.snapshot || cloudRes.legacySummary) {
+          setState((prev) => {
+            const merged = mergeCloudAndLocalWorkspace(prev, cloudRes.snapshot, {
+              cloudClientUpdatedAt: cloudRes.clientUpdatedAt,
+              legacySummary: cloudRes.legacySummary,
+              replaceLocalForDifferentUser: replaceForDiffUser,
+              isCreator,
+            });
+            return {
+              ...merged,
+              settings: {
+                ...merged.settings,
+                ownerName: fbUser.displayName || merged.settings.ownerName,
+                userRole: isCreator ? 'admin' : 'user',
+              },
+              studentProfile: {
+                ...merged.studentProfile,
+                fullName:
+                  merged.studentProfile.fullName && merged.studentProfile.fullName !== 'Student Scholar'
+                    ? merged.studentProfile.fullName
+                    : fbUser.displayName || 'Student Scholar',
+                email: fbUser.email || merged.studentProfile.email,
+                avatarDataUrl: merged.studentProfile.avatarDataUrl || fbUser.photoURL || null,
+              },
+            };
+          });
+        }
+        try {
+          localStorage.setItem(LAST_CLOUD_UID_KEY, fbUser.uid);
+        } catch {}
+        setHydratedCloudUid(fbUser.uid);
+      })
+      .catch((err) => {
+        console.warn('Cloud hydration fallback:', err);
+        if (!cancelled) {
+          setHydratedCloudUid(fbUser.uid);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [fbAuthReady, fbUser, hydratedCloudUid]);
+
+  // Throttled Full Firestore Workspace Sync for signed-in Google users (ALL progress, zero loss)
+  useEffect(() => {
+    if (!fbAuthReady || !fbUser || hydratedCloudUid !== fbUser.uid) return;
     const totalMinutes = Object.values(state.days).reduce(
       (sum, d) => sum + (d?.focusMinutes || 0),
       0
@@ -367,15 +455,24 @@ export default function App() {
       }).catch((err) => {
         console.error(err);
       });
-    }, 2500);
+      void syncFullWorkspaceToFirestore(fbUser, state).catch((err) => {
+        console.error(err);
+      });
+    }, 2000);
     return () => window.clearTimeout(id);
-  }, [
-    fbAuthReady,
-    fbUser,
-    state.xp,
-    state.days,
-    state.settings.unlockedBatches,
-  ]);
+  }, [fbAuthReady, fbUser, hydratedCloudUid, state]);
+
+  // Immediate cloud flush when hiding/leaving tab so nothing is lost
+  useEffect(() => {
+    if (!fbAuthReady || !fbUser || hydratedCloudUid !== fbUser.uid) return;
+    const flushNow = () => {
+      if (document.visibilityState === 'hidden') {
+        void syncFullWorkspaceToFirestore(fbUser, latestStateRef.current);
+      }
+    };
+    document.addEventListener('visibilitychange', flushNow);
+    return () => document.removeEventListener('visibilitychange', flushNow);
+  }, [fbAuthReady, fbUser, hydratedCloudUid]);
 
   useEffect(() => {
     const syncTheme = () => {
@@ -1007,6 +1104,11 @@ export default function App() {
 
   const handleSignOut = useCallback(() => {
     const currentFbUser = fbUser;
+    if (currentFbUser && hydratedCloudUid === currentFbUser.uid) {
+      void syncFullWorkspaceToFirestore(currentFbUser, latestStateRef.current).catch(() => {});
+    }
+    setHydratedCloudUid(null);
+    cloudHydratingUidRef.current = null;
     loginTrackedUidRef.current = null;
     setActiveAuthUserId(null);
     setActiveAuthId(null);
@@ -1047,7 +1149,7 @@ export default function App() {
         void signOutFirebase().catch(() => {});
       }
     }
-  }, [fbUser]);
+  }, [fbUser, hydratedCloudUid]);
 
   const handleLogManualStudy = useCallback((minutes: number, subj: string, label: string) => {
     const dateKey = getDateKey();
@@ -2127,6 +2229,45 @@ export default function App() {
                     ...prev.mistakes,
                   ],
                 }))
+              }
+              onAddTask={(title, subject, priority: PriorityLevel, date) =>
+                setState((prev) => ({
+                  ...prev,
+                  tasks: [
+                    {
+                      id: `task-ai-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                      title,
+                      subject,
+                      priority,
+                      date,
+                      done: false,
+                      recurring: 'none',
+                      createdAt: Date.now(),
+                    },
+                    ...prev.tasks,
+                  ],
+                }))
+              }
+              onAddChapter={(subject, chapterName, lecturesTotal = 10, lectureAvgMinutes = 45) =>
+                setState((prev) =>
+                  withUnlockedAchievements({
+                    ...prev,
+                    chapters: [
+                      {
+                        id: `chap-ai-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                        subject,
+                        chapterName,
+                        progressPercent: 0,
+                        status: 'not-started',
+                        lecturesTotal,
+                        lecturesCompleted: 0,
+                        lectureAvgMinutes,
+                        updatedAt: Date.now(),
+                      },
+                      ...prev.chapters,
+                    ],
+                  })
+                )
               }
             />
           )}

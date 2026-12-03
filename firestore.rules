@@ -30,7 +30,7 @@ service cloud.firestore {
 
     function isAdmin() {
       return isVerifiedUser() && (
-        request.auth.token.email == 'emmansibe123@gmail.com' ||
+        (request.auth.token.email == 'emmansibe123@gmail.com' && request.auth.token.email_verified == true) ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
@@ -114,6 +114,22 @@ service cloud.firestore {
         && data.totalFocusMinutes >= 0
         && data.totalFocusMinutes <= 10000000
         && (!('unlockedBatches' in data) || isValidUnlockedBatches(data.unlockedBatches))
+        && data.updatedAt == request.time;
+    }
+
+    function isValidUserFullWorkspace(data, userId) {
+      return data.keys().hasAll(['uid', 'appVersion', 'clientUpdatedAt', 'snapshot', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'appVersion', 'clientUpdatedAt', 'snapshot', 'updatedAt'])
+        && data.uid is string
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.appVersion is string
+        && data.appVersion.size() >= 1
+        && data.appVersion.size() <= 32
+        && data.clientUpdatedAt is int
+        && data.clientUpdatedAt >= 0
+        && data.snapshot is map
+        && data.snapshot.keys().size() <= 50
         && data.updatedAt == request.time;
     }
 
@@ -204,6 +220,21 @@ service cloud.firestore {
         && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() <= 12000));
     }
 
+    function isValidWrittenAnswerImages(listVal) {
+      return listVal is list
+        && listVal.size() <= 18
+        && (listVal.size() == 0 || (
+          listVal[0] is map
+          && listVal[0].keys().hasAll(['qIndex', 'dataUrl'])
+          && listVal[0].keys().hasOnly(['qIndex', 'dataUrl'])
+          && listVal[0].qIndex is int
+          && listVal[0].qIndex >= 0
+          && listVal[0].qIndex <= 100
+          && listVal[0].dataUrl is string
+          && listVal[0].dataUrl.size() <= 180000
+        ));
+    }
+
     function isValidExamContentType(ct) {
       return ct in ['mcq', 'cq'];
     }
@@ -218,7 +249,7 @@ service cloud.firestore {
           'id', 'uid', 'studentName', 'maskedEmail', 'packId', 'examTitle', 'subject',
           'score', 'maxScore', 'correctCount', 'wrongCount', 'totalQuestions',
           'percentage', 'durationSeconds', 'contentType', 'selectedAnswers', 'writtenAnswers',
-          'resultPublished', 'creatorComment', 'reviewedAt', 'submittedAt'
+          'writtenAnswerImages', 'resultPublished', 'creatorComment', 'reviewedAt', 'submittedAt'
         ])
         && data.id is string
         && data.id == resultId
@@ -264,6 +295,7 @@ service cloud.firestore {
         && (!('contentType' in data) || (data.contentType is string && isValidExamContentType(data.contentType)))
         && (!('selectedAnswers' in data) || isValidSelectedAnswers(data.selectedAnswers))
         && (!('writtenAnswers' in data) || isValidWrittenAnswers(data.writtenAnswers))
+        && (!('writtenAnswerImages' in data) || isValidWrittenAnswerImages(data.writtenAnswerImages))
         && (!('resultPublished' in data) || data.resultPublished is bool)
         && (!('creatorComment' in data) || (data.creatorComment is string && data.creatorComment.size() <= 500))
         && (!('reviewedAt' in data) || data.reviewedAt is timestamp)
@@ -333,24 +365,35 @@ service cloud.firestore {
         allow delete: if false;
       }
 
-      // Personal study workspace state subcollection
+      // Personal study workspace state & full backup subcollection
       match /workspace/{docId} {
-        allow get: if isValidId(userId) && docId == 'state' && isOwner(userId);
+        allow get: if isValidId(userId) && docId in ['state', 'fullbackup'] && isOwner(userId);
         allow list: if false;
 
         allow create: if isVerifiedUser()
           && isValidId(userId)
-          && docId == 'state'
           && isOwner(userId)
-          && isValidUserStudyBackup(incoming(), userId);
+          && (
+            (docId == 'state' && isValidUserStudyBackup(incoming(), userId)) ||
+            (docId == 'fullbackup' && isValidUserFullWorkspace(incoming(), userId))
+          );
 
         allow update: if isVerifiedUser()
           && isValidId(userId)
-          && docId == 'state'
           && isOwner(userId)
-          && isValidUserStudyBackup(incoming(), userId)
-          && incoming().diff(existing()).affectedKeys().hasOnly(['appVersion', 'xp', 'totalFocusMinutes', 'unlockedBatches', 'updatedAt'])
-          && incoming().uid == existing().uid;
+          && incoming().uid == existing().uid
+          && (
+            (
+              docId == 'state'
+              && isValidUserStudyBackup(incoming(), userId)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['appVersion', 'xp', 'totalFocusMinutes', 'unlockedBatches', 'updatedAt'])
+            ) ||
+            (
+              docId == 'fullbackup'
+              && isValidUserFullWorkspace(incoming(), userId)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['appVersion', 'clientUpdatedAt', 'snapshot', 'updatedAt'])
+            )
+          );
 
         allow delete: if false;
       }
@@ -452,7 +495,7 @@ service cloud.firestore {
 
     match /system/{docId} {
       allow read: if true;
-      allow write: if isAdmin() || (isSignedIn() && request.auth.token.email == 'emmansibe123@gmail.com');
+      allow write: if isAdmin();
     }
 
     match /admins/{userId} {
