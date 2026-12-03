@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
+  Award,
   BellRing,
   BookOpen,
   Bookmark,
@@ -39,7 +40,11 @@ import {
   X,
 } from 'lucide-react';
 import type { DashboardWidgetPrefs, FocusmateState, NavSection, SalahSettings } from '../types';
-import { subscribeLiveAnnouncement, type LiveAnnouncement } from '../firebase';
+import {
+  subscribeLiveAnnouncement,
+  type ExamResultRecord,
+  type LiveAnnouncement,
+} from '../firebase';
 import {
   calculateStreak,
   createEmptyDay,
@@ -89,6 +94,8 @@ interface DashboardProps {
   onToggleBookmarkReflection?: (reflectionId: string) => void;
   onUpdateSalahSettings?: (patch: Partial<SalahSettings>) => void;
   onOpenCreatorStudio?: () => void;
+  pendingExamSubmissions?: ExamResultRecord[];
+  onOpenCreatorExamResults?: () => void;
 }
 
 const NextSalahCard: React.FC<{
@@ -169,6 +176,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onToggleBookmarkReflection,
   onUpdateSalahSettings,
   onOpenCreatorStudio,
+  pendingExamSubmissions = [],
+  onOpenCreatorExamResults,
 }) => {
   const isBn = state.settings.language === 'bn';
   const isAdmin = Boolean(isAdminProp);
@@ -729,6 +738,88 @@ export const Dashboard: React.FC<DashboardProps> = ({
         </div>
       )}
 
+      {isAdmin && pendingExamSubmissions.length > 0 && (
+        <div
+          className="px-4 py-3.5 rounded-2xl border space-y-3 shadow-sm"
+          style={{ background: 'rgba(232, 201, 138, 0.1)', borderColor: 'var(--fm-gold)' }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div
+                className="p-2 rounded-xl shrink-0"
+                style={{ background: 'var(--fm-surface)', color: 'var(--fm-gold)' }}
+              >
+                <BellRing className="w-4 h-4 animate-pulse" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full border"
+                    style={{
+                      background: 'var(--fm-surface)',
+                      borderColor: 'var(--fm-gold)',
+                      color: 'var(--fm-gold)',
+                    }}
+                  >
+                    {isBn ? 'লাইভ এক্সাম অ্যালার্ট' : 'LIVE EXAM ALERT'}
+                  </span>
+                  <span className="text-xs sm:text-sm font-extrabold" style={{ color: 'var(--fm-text)' }}>
+                    {isBn
+                      ? `নতুন ${pendingExamSubmissions.length}টি পরীক্ষার উত্তর জমা হয়েছে (রিভিউ বাকি)`
+                      : `${pendingExamSubmissions.length} New Exam Submission(s) Awaiting Review`}
+                  </span>
+                </div>
+                <div className="text-[11px] mt-0.5" style={{ color: 'var(--fm-muted)' }}>
+                  {isBn
+                    ? 'ছাত্রদের উত্তর ও খাতার ছবি দেখে নম্বর/কমপ্লিমেন্ট যোগ করে রেজাল্ট পাবলিশ করুন।'
+                    : 'Inspect student answers / handwritten photos, add compliments, and publish results.'}
+                </div>
+              </div>
+            </div>
+
+            {onOpenCreatorExamResults && (
+              <button
+                type="button"
+                onClick={onOpenCreatorExamResults}
+                className="fm-btn-primary px-3.5 py-2 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer shrink-0"
+              >
+                <Award className="w-4 h-4" />
+                <span>{isBn ? 'রেজাল্ট শীটে দেখুন ও রিভিউ করুন' : 'Review & Publish Results'}</span>
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+            {pendingExamSubmissions.slice(0, 3).map((sub) => (
+              <button
+                key={sub.id}
+                type="button"
+                onClick={() => onOpenCreatorExamResults?.()}
+                className="p-2.5 rounded-xl border text-left transition hover:opacity-90 cursor-pointer flex items-center justify-between gap-2"
+                style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
+              >
+                <div className="min-w-0">
+                  <div className="text-xs font-extrabold truncate" style={{ color: 'var(--fm-text)' }}>
+                    {sub.studentName}
+                  </div>
+                  <div className="text-[10px] truncate" style={{ color: 'var(--fm-cyan)' }}>
+                    {sub.examTitle} · {sub.subject}
+                  </div>
+                </div>
+                <span
+                  className="text-[10px] font-mono-num font-extrabold px-2 py-0.5 rounded-md shrink-0"
+                  style={{ background: 'var(--fm-input)', color: 'var(--fm-gold)' }}
+                >
+                  {sub.contentType === 'cq'
+                    ? isBn ? 'CQ' : 'CQ'
+                    : `${sub.score}/${sub.maxScore}`}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {isAdmin && needsBackupReminder && (
         <div
           className="px-4 py-3 rounded-xl border flex flex-wrap items-center justify-between gap-3"
@@ -972,6 +1063,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 >
                   <Layers className="w-4 h-4" />
                   <span>{isBn ? 'ফাইল আপলোড (Creator)' : 'Creator Studio'}</span>
+                  {pendingExamSubmissions.length > 0 && (
+                    <span
+                      className="ml-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-mono-num font-extrabold"
+                      style={{ background: 'var(--fm-gold)', color: '#111827' }}
+                    >
+                      {pendingExamSubmissions.length}
+                    </span>
+                  )}
                 </button>
               )}
               {onToggleWidget && (

@@ -110,6 +110,7 @@ interface CreatorStudioModalProps {
   packs: CreatorContentPack[];
   creatorUser?: FirebaseUser | null;
   cloudSyncReady?: boolean;
+  initialTab?: 'editor' | 'ai' | 'settings' | 'attendance' | 'results' | 'notice';
   onSavePack: (pack: CreatorContentPack) => void;
   onDeletePack: (id: string) => void;
   onClose: () => void;
@@ -879,6 +880,7 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
   packs,
   creatorUser = null,
   cloudSyncReady = false,
+  initialTab,
   onSavePack,
   onDeletePack,
   onClose,
@@ -888,7 +890,13 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
   // Navigation tab in Creator Studio
   const [studioTab, setStudioTab] = useState<
     'editor' | 'ai' | 'settings' | 'attendance' | 'results' | 'notice'
-  >('editor');
+  >(initialTab || 'editor');
+
+  useEffect(() => {
+    if (initialTab) {
+      setStudioTab(initialTab);
+    }
+  }, [initialTab]);
   const [panelView, setPanelView] = useState<'packs' | 'batches'>('packs');
   const [packFilter, setPackFilter] = useState<'published' | 'draft'>('published');
   const [packSearch, setPackSearch] = useState('');

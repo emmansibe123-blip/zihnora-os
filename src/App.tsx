@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { motion, AnimatePresence } from 'motion/react';
 import {
   ArrowLeft,
+  Award,
   Bell,
   Command,
   Lock,
@@ -132,9 +133,11 @@ import {
   signOutFirebase,
   subscribeCreatorPacks,
   subscribeCustomBatches,
+  subscribeExamResults,
   syncFullWorkspaceToFirestore,
   syncStudyWorkspaceSummary,
   syncUserProfileToFirestore,
+  type ExamResultRecord,
 } from './firebase';
 
 function withUnlockedAchievements(next: FocusmateState): FocusmateState {
@@ -184,6 +187,13 @@ export default function App() {
   const [timerMinimized, setTimerMinimized] = useState(false);
   const [scholarCardOpen, setScholarCardOpen] = useState(false);
   const [creatorStudioOpen, setCreatorStudioOpen] = useState(false);
+  const [creatorStudioInitialTab, setCreatorStudioInitialTab] = useState<
+    'editor' | 'results' | undefined
+  >(undefined);
+  const [creatorExamResults, setCreatorExamResults] = useState<ExamResultRecord[]>([]);
+  const [newExamToast, setNewExamToast] = useState<ExamResultRecord | null>(null);
+  const examSubInitRef = useRef(false);
+  const seenExamIdsRef = useRef<Set<string>>(new Set());
   const [fbUser, setFbUser] = useState<FirebaseUser | null>(null);
   const [fbAuthReady, setFbAuthReady] = useState(false);
   const [hydratedCloudUid, setHydratedCloudUid] = useState<string | null>(null);
@@ -1361,6 +1371,54 @@ export default function App() {
       state.settings.userRole === 'admin';
   const brandTitle = state.settings.customAppName?.trim() || 'ZIHNORA';
 
+  const pendingExamSubmissions = useMemo(
+    () => creatorExamResults.filter((r) => !r.resultPublished),
+    [creatorExamResults]
+  );
+
+  // Real-time Exam Submission Notifications for Verified Creator
+  useEffect(() => {
+    if (!fbAuthReady || !fbUser || !isVerifiedCreatorUser(fbUser)) {
+      setCreatorExamResults([]);
+      setNewExamToast(null);
+      examSubInitRef.current = false;
+      seenExamIdsRef.current.clear();
+      return;
+    }
+
+    const unsub = subscribeExamResults(
+      fbUser,
+      (rows) => {
+        setCreatorExamResults(rows);
+        if (!examSubInitRef.current) {
+          rows.forEach((r) => seenExamIdsRef.current.add(r.id));
+          examSubInitRef.current = true;
+          return;
+        }
+        const newlyArrived = rows.find(
+          (r) => !r.resultPublished && !seenExamIdsRef.current.has(r.id)
+        );
+        rows.forEach((r) => seenExamIdsRef.current.add(r.id));
+        if (newlyArrived) {
+          setNewExamToast(newlyArrived);
+          playChime('focusStart', latestStateRef.current.settings, false);
+          showBrowserNotification(
+            latestStateRef.current.settings.language === 'bn'
+              ? 'নতুন পরীক্ষা জমা হয়েছে!'
+              : 'New Exam Submitted!',
+            `${newlyArrived.studentName} — ${newlyArrived.examTitle} (${newlyArrived.subject})`,
+            latestStateRef.current.settings.notificationsEnabled
+          );
+        }
+      },
+      (err) => {
+        console.warn('Creator live exam alert listener error:', err);
+      }
+    );
+
+    return () => unsub();
+  }, [fbAuthReady, fbUser]);
+
   // Enforce verified creator role & guard Creator-only views + clean non-strict tab counters
   useEffect(() => {
     if (fbAuthReady && !isAdmin && state.settings.userRole === 'admin') {
@@ -1566,7 +1624,10 @@ export default function App() {
           }
         }}
         onSignOut={handleSignOut}
-        onOpenCreatorStudio={() => setCreatorStudioOpen(true)}
+        onOpenCreatorStudio={() => {
+          setCreatorStudioInitialTab('editor');
+          setCreatorStudioOpen(true);
+        }}
         onOpenCommandPalette={() => setCommandOpen(true)}
         onOpenThemeSettings={() => setActiveNav('settings')}
         onExportAppBackup={handleExportBackup}
@@ -1816,7 +1877,15 @@ export default function App() {
                   salahSettings: { ...prev.salahSettings, ...patch },
                 }))
               }
-              onOpenCreatorStudio={() => setCreatorStudioOpen(true)}
+              onOpenCreatorStudio={() => {
+                setCreatorStudioInitialTab('editor');
+                setCreatorStudioOpen(true);
+              }}
+              pendingExamSubmissions={pendingExamSubmissions}
+              onOpenCreatorExamResults={() => {
+                setCreatorStudioInitialTab('results');
+                setCreatorStudioOpen(true);
+              }}
             />
           )}
 
@@ -2494,10 +2563,76 @@ export default function App() {
           packs={state.creatorPacks}
           creatorUser={fbUser}
           cloudSyncReady={Boolean(fbUser && isVerifiedCreatorUser(fbUser))}
+          initialTab={creatorStudioInitialTab}
           onSavePack={handleSaveCreatorPack}
           onDeletePack={handleDeleteCreatorPack}
-          onClose={() => setCreatorStudioOpen(false)}
+          onClose={() => {
+            setCreatorStudioOpen(false);
+            setCreatorStudioInitialTab(undefined);
+          }}
         />
+      )}
+
+      {isAdmin && newExamToast && (
+        <div
+          className="no-print fixed bottom-5 right-5 z-[255] max-w-sm w-[calc(100vw-2.5rem)] fm-card p-4 border shadow-2xl space-y-2.5 animate-in fade-in slide-in-from-bottom-4 duration-200"
+          style={{ borderColor: 'var(--fm-gold)', background: 'var(--fm-surface)' }}
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <div
+                className="p-2 rounded-xl shrink-0"
+                style={{ background: 'rgba(232, 201, 138, 0.16)', color: 'var(--fm-gold)' }}
+              >
+                <Bell className="w-4 h-4 animate-bounce" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-[10px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--fm-gold)' }}>
+                  {isBn ? 'নতুন পরীক্ষা জমা হয়েছে!' : 'New Exam Submitted!'}
+                </div>
+                <div className="text-xs sm:text-sm font-extrabold truncate" style={{ color: 'var(--fm-text)' }}>
+                  {newExamToast.studentName}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setNewExamToast(null)}
+              className="p-1 rounded-lg cursor-pointer"
+              style={{ color: 'var(--fm-muted)' }}
+              aria-label="Close notification"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="text-xs leading-relaxed" style={{ color: 'var(--fm-muted)' }}>
+            <strong style={{ color: 'var(--fm-cyan)' }}>{newExamToast.examTitle}</strong> · {newExamToast.subject}{' '}
+            ({newExamToast.contentType === 'cq'
+              ? isBn ? 'লিখিত CQ' : 'Written CQ'
+              : `${newExamToast.score}/${newExamToast.maxScore}`})
+          </div>
+          <div className="flex items-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                setNewExamToast(null);
+                setCreatorStudioInitialTab('results');
+                setCreatorStudioOpen(true);
+              }}
+              className="fm-btn-primary flex-1 py-2 px-3 text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Award className="w-3.5 h-3.5" />
+              <span>{isBn ? 'এখনই রিভিউ করুন' : 'Review Now'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setNewExamToast(null)}
+              className="fm-btn-secondary py-2 px-3 text-xs font-bold cursor-pointer"
+            >
+              {isBn ? 'পরে' : 'Later'}
+            </button>
+          </div>
+        </div>
       )}
 
       <ScientificCalculator
