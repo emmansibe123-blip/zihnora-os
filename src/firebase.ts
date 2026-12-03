@@ -317,7 +317,7 @@ export async function publishCreatorPackToFirestore(
   const visibility =
     !normalizedBatch || /^public/i.test(normalizedBatch) ? 'public' : 'batch';
 
-  const sanitizedItems = pack.items.slice(0, 120).map(sanitizeQuestionItem);
+  const sanitizedItems = pack.items.slice(0, 200).map(sanitizeQuestionItem);
   if (sanitizedItems.length === 0) return;
 
   try {
@@ -327,6 +327,7 @@ export async function publishCreatorPackToFirestore(
       subject: pack.subject.trim().slice(0, 80) || 'General',
       level: pack.level,
       contentType: pack.contentType,
+      packMode: pack.packMode || (pack.contentType === 'mcq' && pack.items.length > 40 ? 'study' : 'exam'),
       batchTag: normalizedBatch,
       visibility,
       items: sanitizedItems,
@@ -415,6 +416,7 @@ export function subscribeCreatorPacks(
           level: (d.level as AcademicLevel) || 'hsc',
           batchTag: String(d.batchTag || 'Public'),
           contentType: d.contentType || 'note',
+          packMode: d.packMode === 'study' || d.packMode === 'exam' ? d.packMode : undefined,
           items: Array.isArray(d.items) ? (d.items as CreatorQuestionItem[]) : [],
           rawSourceName: typeof d.rawSourceName === 'string' ? d.rawSourceName : undefined,
           examSettings: d.examSettings,
@@ -721,6 +723,10 @@ export interface ExamResultRecord {
   totalQuestions: number;
   percentage: number;
   durationSeconds: number;
+  selectedAnswers?: number[];
+  resultPublished: boolean;
+  creatorComment?: string;
+  reviewedAt?: number;
   submittedAt: number;
 }
 
@@ -735,6 +741,7 @@ export async function submitExamResultToFirestore(
     wrongCount: number;
     totalQuestions: number;
     durationSeconds: number;
+    selectedAnswers?: number[];
     studentName?: string;
   },
   user: User | null
@@ -759,6 +766,11 @@ export async function submitExamResultToFirestore(
     (payload.studentName || user.displayName || user.email.split('@')[0] || 'Scholar')
       .trim()
       .slice(0, 120) || 'Scholar';
+  const safeAnswers = Array.isArray(payload.selectedAnswers)
+    ? payload.selectedAnswers
+        .slice(0, 200)
+        .map((v) => (typeof v === 'number' && Number.isInteger(v) && v >= -1 && v <= 10 ? v : -1))
+    : [];
 
   try {
     await setDoc(doc(db, 'examResults', safeResultId), {
@@ -776,12 +788,62 @@ export async function submitExamResultToFirestore(
       totalQuestions: Math.max(1, Math.min(500, Math.round(payload.totalQuestions || 1))),
       percentage: clampedPct,
       durationSeconds: Math.max(0, Math.min(86400, Math.round(payload.durationSeconds || 0))),
+      selectedAnswers: safeAnswers,
+      resultPublished: false,
+      creatorComment: '',
       submittedAt: serverTimestamp(),
     });
     return { savedToCloud: true, resultId: safeResultId };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
+}
+
+export async function publishReviewedExamResult(
+  resultId: string,
+  payload: { resultPublished: boolean; creatorComment: string },
+  user: User | null
+): Promise<void> {
+  if (!isVerifiedCreatorUser(user)) return;
+  const safeId = resultId.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 128);
+  const path = `examResults/${safeId}`;
+  try {
+    await updateDoc(doc(db, 'examResults', safeId), {
+      resultPublished: Boolean(payload.resultPublished),
+      creatorComment: String(payload.creatorComment || '').trim().slice(0, 500),
+      reviewedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+function mapExamResultDoc(docSnap: { id: string; data: () => Record<string, unknown> }): ExamResultRecord {
+  const d = docSnap.data();
+  return {
+    id: String(d.id || docSnap.id),
+    uid: String(d.uid || ''),
+    studentName: String(d.studentName || 'Scholar'),
+    maskedEmail: String(d.maskedEmail || 'stu***@gmail.com'),
+    packId: String(d.packId || ''),
+    examTitle: String(d.examTitle || 'Creator Exam'),
+    subject: String(d.subject || 'General'),
+    score: Number(d.score) || 0,
+    maxScore: Number(d.maxScore) || 1,
+    correctCount: Number(d.correctCount) || 0,
+    wrongCount: Number(d.wrongCount) || 0,
+    totalQuestions: Number(d.totalQuestions) || 1,
+    percentage: Number(d.percentage) || 0,
+    durationSeconds: Number(d.durationSeconds) || 0,
+    selectedAnswers: Array.isArray(d.selectedAnswers)
+      ? d.selectedAnswers.map((v) => (typeof v === 'number' ? v : -1))
+      : undefined,
+    // Backwards compatibility: legacy rows created before resultPublished existed remain visible
+    resultPublished: typeof d.resultPublished === 'boolean' ? d.resultPublished : true,
+    creatorComment: typeof d.creatorComment === 'string' ? d.creatorComment : '',
+    reviewedAt: tsToMillis(d.reviewedAt),
+    submittedAt: tsToMillis(d.submittedAt),
+  };
 }
 
 export function subscribeExamResults(
@@ -799,37 +861,43 @@ export function subscribeExamResults(
   return onSnapshot(
     collection(db, 'examResults'),
     (snapshot) => {
-      const rows: ExamResultRecord[] = snapshot.docs.map((docSnap) => {
-        const d = docSnap.data();
-        return {
-          id: String(d.id || docSnap.id),
-          uid: String(d.uid || ''),
-          studentName: String(d.studentName || 'Scholar'),
-          maskedEmail: String(d.maskedEmail || 'stu***@gmail.com'),
-          packId: String(d.packId || ''),
-          examTitle: String(d.examTitle || 'Creator Exam'),
-          subject: String(d.subject || 'General'),
-          score: Number(d.score) || 0,
-          maxScore: Number(d.maxScore) || 1,
-          correctCount: Number(d.correctCount) || 0,
-          wrongCount: Number(d.wrongCount) || 0,
-          totalQuestions: Number(d.totalQuestions) || 1,
-          percentage: Number(d.percentage) || 0,
-          durationSeconds: Number(d.durationSeconds) || 0,
-          submittedAt: tsToMillis(d.submittedAt),
-        };
-      });
+      const rows: ExamResultRecord[] = snapshot.docs.map(mapExamResultDoc);
       rows.sort((a, b) => {
+        if (b.submittedAt !== a.submittedAt) return b.submittedAt - a.submittedAt;
         if (b.percentage !== a.percentage) return b.percentage - a.percentage;
-        if (b.score !== a.score) return b.score - a.score;
-        if (a.durationSeconds !== b.durationSeconds) return a.durationSeconds - b.durationSeconds;
-        return b.submittedAt - a.submittedAt;
+        return b.score - a.score;
       });
       onRows(rows);
     },
     (error) => {
       if (onError) onError(error);
       else handleFirestoreError(error, OperationType.LIST, 'examResults');
+    }
+  );
+}
+
+export function subscribeMyExamResults(
+  user: User | null,
+  onRows: (rows: ExamResultRecord[]) => void
+): () => void {
+  if (typeof window === 'undefined' || window.location.protocol === 'file:') {
+    return () => {};
+  }
+  if (!user?.uid) {
+    onRows([]);
+    return () => {};
+  }
+
+  const myQuery = query(collection(db, 'examResults'), where('uid', '==', user.uid));
+  return onSnapshot(
+    myQuery,
+    (snapshot) => {
+      const rows = snapshot.docs.map(mapExamResultDoc);
+      rows.sort((a, b) => b.submittedAt - a.submittedAt);
+      onRows(rows);
+    },
+    () => {
+      // Ignore permission transient if signed out mid-flight
     }
   );
 }

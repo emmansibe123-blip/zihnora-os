@@ -25,6 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Language, NavSection } from '../types';
+import { formatFocusDuration } from '../utils/storage';
 import { ZihnoraLogo } from './ZihnoraLogo';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -233,8 +234,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
             <div className="mt-0.5 text-[11px] tabular-nums" style={{ color: 'var(--fm-muted)' }}>
               {isBn
-                ? 'আজ ' + todayMinutes + ' মি. · ' + streak + ' দিন'
-                : todayMinutes + 'm today · ' + streak + 'd streak'}
+                ? 'আজ ' + formatFocusDuration(todayMinutes, true) + ' · ' + streak + ' দিন'
+                : formatFocusDuration(todayMinutes, false) + ' today · ' + streak + 'd streak'}
             </div>
           </div>
         </div>

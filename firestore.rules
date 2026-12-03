@@ -47,6 +47,10 @@ service cloud.firestore {
       return ct in ['mcq', 'cq', 'sq', 'note'];
     }
 
+    function isValidPackMode(mode) {
+      return mode in ['study', 'exam'];
+    }
+
     function isValidVisibility(vis) {
       return vis in ['public', 'batch'];
     }
@@ -116,7 +120,7 @@ service cloud.firestore {
     function isValidPackItems(items) {
       return items is list
         && items.size() >= 1
-        && items.size() <= 120
+        && items.size() <= 200
         && items[0] is map;
     }
 
@@ -126,7 +130,7 @@ service cloud.firestore {
           'batchTag', 'visibility', 'items', 'authorUid', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'id', 'title', 'subject', 'level', 'contentType',
+          'id', 'title', 'subject', 'level', 'contentType', 'packMode',
           'batchTag', 'visibility', 'items', 'rawSourceName', 'examSettings', 'status', 'authorUid', 'createdAt', 'updatedAt'
         ])
         && data.id is string
@@ -142,6 +146,7 @@ service cloud.firestore {
         && isValidAcademicLevel(data.level)
         && data.contentType is string
         && isValidCreatorContentType(data.contentType)
+        && (!('packMode' in data) || (data.packMode is string && isValidPackMode(data.packMode)))
         && data.batchTag is string
         && data.batchTag.size() <= 64
         && data.visibility is string
@@ -187,6 +192,12 @@ service cloud.firestore {
         && data.lastActiveAt == request.time;
     }
 
+    function isValidSelectedAnswers(listVal) {
+      return listVal is list
+        && listVal.size() <= 200
+        && (listVal.size() == 0 || (listVal[0] is int && listVal[0] >= -1 && listVal[0] <= 10));
+    }
+
     function isValidExamResult(data, resultId) {
       return data.keys().hasAll([
           'id', 'uid', 'studentName', 'maskedEmail', 'packId', 'examTitle', 'subject',
@@ -196,13 +207,12 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'uid', 'studentName', 'maskedEmail', 'packId', 'examTitle', 'subject',
           'score', 'maxScore', 'correctCount', 'wrongCount', 'totalQuestions',
-          'percentage', 'durationSeconds', 'submittedAt'
+          'percentage', 'durationSeconds', 'selectedAnswers', 'resultPublished', 'creatorComment', 'reviewedAt', 'submittedAt'
         ])
         && data.id is string
         && data.id == resultId
         && isValidId(data.id)
         && data.uid is string
-        && data.uid == request.auth.uid
         && isValidId(data.uid)
         && data.studentName is string
         && data.studentName.size() >= 1
@@ -240,7 +250,11 @@ service cloud.firestore {
         && data.durationSeconds is int
         && data.durationSeconds >= 0
         && data.durationSeconds <= 86400
-        && data.submittedAt == request.time;
+        && (!('selectedAnswers' in data) || isValidSelectedAnswers(data.selectedAnswers))
+        && (!('resultPublished' in data) || data.resultPublished is bool)
+        && (!('creatorComment' in data) || (data.creatorComment is string && data.creatorComment.size() <= 500))
+        && (!('reviewedAt' in data) || data.reviewedAt is timestamp)
+        && data.submittedAt is timestamp;
     }
 
     function isValidAnnouncement(data, announcementId) {
@@ -341,7 +355,7 @@ service cloud.firestore {
         && isValidId(packId)
         && isValidCreatorPack(incoming(), packId)
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'title', 'subject', 'level', 'contentType',
+          'title', 'subject', 'level', 'contentType', 'packMode',
           'batchTag', 'visibility', 'items', 'rawSourceName', 'examSettings', 'status', 'updatedAt'
         ])
         && incoming().id == existing().id
@@ -375,13 +389,26 @@ service cloud.firestore {
 
     match /examResults/{resultId} {
       allow get: if isValidId(resultId) && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
-      allow list: if isAdmin();
+      allow list: if isAdmin() || (isSignedIn() && existing().uid == request.auth.uid);
 
       allow create: if isVerifiedUser()
         && isValidId(resultId)
-        && isValidExamResult(incoming(), resultId);
+        && isValidExamResult(incoming(), resultId)
+        && incoming().uid == request.auth.uid
+        && incoming().submittedAt == request.time
+        && (!('resultPublished' in incoming()) || incoming().resultPublished == false)
+        && (!('creatorComment' in incoming()) || incoming().creatorComment == '')
+        && !('reviewedAt' in incoming());
 
-      allow update: if false;
+      allow update: if isAdmin()
+        && isValidId(resultId)
+        && isValidExamResult(incoming(), resultId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['resultPublished', 'creatorComment', 'reviewedAt'])
+        && incoming().id == existing().id
+        && incoming().uid == existing().uid
+        && incoming().submittedAt == existing().submittedAt
+        && (!('reviewedAt' in incoming()) || incoming().reviewedAt == request.time);
+
       allow delete: if isAdmin() && isValidId(resultId);
     }
 

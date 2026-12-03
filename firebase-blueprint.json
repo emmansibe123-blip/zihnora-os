@@ -119,6 +119,10 @@
           "type": "string",
           "enum": ["mcq", "cq", "sq", "note"]
         },
+        "packMode": {
+          "type": "string",
+          "enum": ["study", "exam"]
+        },
         "batchTag": {
           "type": "string",
           "maxLength": 64
@@ -300,6 +304,20 @@
         },
         "durationSeconds": {
           "type": "integer"
+        },
+        "selectedAnswers": {
+          "type": "array"
+        },
+        "resultPublished": {
+          "type": "boolean"
+        },
+        "creatorComment": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "reviewedAt": {
+          "type": "string",
+          "format": "date-time"
         },
         "submittedAt": {
           "type": "string",

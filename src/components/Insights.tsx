@@ -22,6 +22,7 @@ import {
   calculateStreak,
   createEmptySalahLog,
   downloadTextFile,
+  formatFocusDuration,
   getDateKey,
   getRecentDateKeys,
 } from '../utils/storage';
@@ -334,7 +335,7 @@ export const Insights: React.FC<InsightsProps> = ({ state, onSaveReview }) => {
             <Clock className="w-4 h-4" style={{ color: 'var(--fm-accent)' }} />
           </div>
           <div className="font-mono-num text-2xl font-extrabold mt-2">
-            {summary.longestSession}m
+            {formatFocusDuration(summary.longestSession, isBn)}
           </div>
           <div className="text-[11px] mt-1" style={{ color: 'var(--fm-muted)' }}>
             {isBn ? `মোট সাইকেল: ${summary.totalCycles}` : `${summary.totalCycles} total cycles`}
@@ -347,7 +348,7 @@ export const Insights: React.FC<InsightsProps> = ({ state, onSaveReview }) => {
             <Trophy className="w-4 h-4" style={{ color: 'var(--fm-cyan)' }} />
           </div>
           <div className="font-mono-num text-2xl font-extrabold mt-2" style={{ color: 'var(--fm-cyan)' }}>
-            {summary.bestDayMins}m
+            {formatFocusDuration(summary.bestDayMins, isBn)}
           </div>
           <div className="text-[11px] font-mono-num mt-1" style={{ color: 'var(--fm-muted)' }}>
             {summary.bestDayKey || '—'}
@@ -390,7 +391,7 @@ export const Insights: React.FC<InsightsProps> = ({ state, onSaveReview }) => {
                 {isBn ? 'সাপ্তাহিক ফোকাস চার্ট (৭ দিন)' : 'Weekly Focus Chart (7 Days)'}
               </h2>
               <p className="text-xs" style={{ color: 'var(--fm-muted)' }}>
-                {summary.weeklyMins}m / {reviewMetrics.weeklyGoal}m ({reviewMetrics.weeklyPct}%)
+                {formatFocusDuration(summary.weeklyMins, isBn)} / {formatFocusDuration(reviewMetrics.weeklyGoal, isBn)} ({reviewMetrics.weeklyPct}%)
               </p>
             </div>
             <Target className="w-4 h-4" style={{ color: 'var(--fm-accent)' }} />
@@ -400,7 +401,7 @@ export const Insights: React.FC<InsightsProps> = ({ state, onSaveReview }) => {
             {weeklyChart.map((bar) => (
               <div key={bar.key} className="flex-1 flex flex-col items-center gap-1.5 h-full justify-end">
                 <span className="font-mono-num text-[10px] font-bold" style={{ color: 'var(--fm-muted)' }}>
-                  {bar.minutes}m
+                  {formatFocusDuration(bar.minutes, isBn)}
                 </span>
                 <div className="w-full max-w-[36px] h-28 rounded-lg overflow-hidden flex items-end" style={{ background: 'var(--fm-input)' }}>
                   <div
@@ -429,7 +430,7 @@ export const Insights: React.FC<InsightsProps> = ({ state, onSaveReview }) => {
                 {isBn ? 'মাসিক ফোকাস চার্ট (৩০ দিন)' : 'Monthly Focus Chart (30 Days)'}
               </h2>
               <p className="text-xs" style={{ color: 'var(--fm-muted)' }}>
-                {summary.monthlyMins}m / {reviewMetrics.monthlyGoal}m ({reviewMetrics.monthlyPct}%)
+                {formatFocusDuration(summary.monthlyMins, isBn)} / {formatFocusDuration(reviewMetrics.monthlyGoal, isBn)} ({reviewMetrics.monthlyPct}%)
               </p>
             </div>
             <Award className="w-4 h-4" style={{ color: 'var(--fm-cyan)' }} />
@@ -439,7 +440,7 @@ export const Insights: React.FC<InsightsProps> = ({ state, onSaveReview }) => {
             {monthlyChart.map((bar) => (
               <div
                 key={bar.key}
-                title={`${bar.key}: ${bar.minutes} min`}
+                title={`${bar.key}: ${formatFocusDuration(bar.minutes, isBn)}`}
                 className="flex-1 flex flex-col items-center justify-end h-full gap-1"
               >
                 <div className="w-full h-32 rounded-sm overflow-hidden flex items-end" style={{ background: 'var(--fm-input)' }}>
@@ -479,7 +480,7 @@ export const Insights: React.FC<InsightsProps> = ({ state, onSaveReview }) => {
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-bold truncate pr-2">{item.subject}</span>
                     <span className="font-mono-num font-bold" style={{ color: 'var(--fm-cyan)' }}>
-                      {item.mins}m ({item.pct}%)
+                      {formatFocusDuration(item.mins, isBn)} ({item.pct}%)
                     </span>
                   </div>
                   <div className="h-2 w-full rounded-full overflow-hidden" style={{ background: 'var(--fm-input)' }}>
@@ -732,7 +733,7 @@ export const Insights: React.FC<InsightsProps> = ({ state, onSaveReview }) => {
             return (
               <div
                 key={key}
-                title={`${key}: ${mins} min`}
+                title={`${key}: ${formatFocusDuration(mins, isBn)}`}
                 className="aspect-square rounded-md border"
                 style={{ background: bg, borderColor: 'var(--fm-line)' }}
               />

@@ -543,8 +543,8 @@ export const FocusRoom: React.FC<FocusRoomProps> = ({
                           ? 'স্ট্রিক্ট লক চালু: ট্যাব বদলালে সময় ও সংখ্যা গণনা হবে এবং অ্যালার্ম বাজবে; সময়ের আগে বের হতে Math/English/IQ গেট সমাধান করতে হবে।'
                           : 'Strict Lock ON: Tracks tab-leaves and away seconds, alerts on violation, and requires solving the Exit Gate to leave early.'
                         : isBn
-                          ? 'সাধারণ মোড (ডিফল্ট): পোমোডোরো বা ডিপ ওয়ার্ক-এ ট্যাব-সুইচ ট্র্যাকিং বা অ্যালার্ম বাজবে না।'
-                          : 'Normal Mode (Default): Pomodoro & Deep Work run freely without tab-leave tracking or violation alarms.'}
+                          ? 'সাধারণ মোড (লক ছাড়া): ট্যাব-সুইচ অ্যালার্ম বা এক্সিট গেট ছাড়াই যেকোনো সময় টাইমার পজ/চালু ও বন্ধ করতে পারবেন।'
+                          : 'Normal Mode (Lock OFF): Pause, resume, or stop the timer freely anywhere without tab alarms or Exit Gate locks.'}
                     </div>
                   </div>
                 </div>

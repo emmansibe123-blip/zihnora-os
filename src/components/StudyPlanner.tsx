@@ -4,6 +4,7 @@ import {
   ArrowDown,
   ArrowRightCircle,
   ArrowUp,
+  Award,
   BookOpen,
   Bookmark,
   CalendarClock,
@@ -22,6 +23,7 @@ import {
   Link2,
   ListTodo,
   Lock,
+  MessageSquare,
   NotebookPen,
   PenLine,
   Plus,
@@ -67,7 +69,11 @@ import {
   getResourceFileFromIDB,
   saveResourceFileToIDB,
 } from '../utils/idb';
-import { submitExamResultToFirestore } from '../firebase';
+import {
+  submitExamResultToFirestore,
+  subscribeMyExamResults,
+  type ExamResultRecord,
+} from '../firebase';
 import {
   extractMcqOptionsFromText,
   stripLeadingOptionMarker,
@@ -151,6 +157,8 @@ function resolveCreatorPackItems(pack: CreatorContentPack, shuffleSeed: number) 
         }
       }
 
+      let origIndices = [0, 1, 2, 3];
+
       if (mcqOpts.length >= 2) {
         while (mcqOpts.length < 4) {
           mcqOpts.push('—');
@@ -165,19 +173,31 @@ function resolveCreatorPackItems(pack: CreatorContentPack, shuffleSeed: number) 
             [indexed[k], indexed[j]] = [indexed[j], indexed[k]];
           }
           mcqOpts = indexed.map((entry) => entry.text);
+          origIndices = indexed.map((entry) => entry.origIdx);
           const movedIdx = indexed.findIndex((entry) => entry.origIdx === correctIndex);
           if (movedIdx >= 0) correctIndex = movedIdx;
         }
       }
+
+      return {
+        item,
+        displayQuestion,
+        mcqOpts,
+        origIndices,
+        correctIndex,
+        explanationText,
+        hasOptions: mcqOpts.length >= 2,
+      };
     }
 
     return {
       item,
       displayQuestion,
       mcqOpts,
+      origIndices: [0, 1, 2, 3],
       correctIndex,
       explanationText,
-      hasOptions: mcqOpts.length >= 2,
+      hasOptions: false,
     };
   });
 }
@@ -292,6 +312,8 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
   const [mcqAnswers, setMcqAnswers] = useState<Record<string, number>>({});
   const [mcqSubmitted, setMcqSubmitted] = useState(false);
   const [openCQId, setOpenCQId] = useState<string | null>(null);
+  const [showBuiltInBank, setShowBuiltInBank] = useState(false);
+  const [packModeFilter, setPackModeFilter] = useState<'all' | 'exam' | 'study'>('all');
   const [resTitle, setResTitle] = useState('');
   const [resSubject, setResSubject] = useState(allSubjects[0] ?? 'Physics');
   const [resUrl, setResUrl] = useState('');
@@ -311,7 +333,15 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
   const [examCloudStatus, setExamCloudStatus] = useState<
     Record<string, 'saving' | 'saved' | 'local-only' | 'error'>
   >({});
+  const [myExamResults, setMyExamResults] = useState<ExamResultRecord[]>([]);
   const submittedAttemptRef = useRef<Record<string, number>>({});
+
+  useEffect(() => {
+    const unsub = subscribeMyExamResults(authUser ?? null, (rows) => {
+      setMyExamResults(rows);
+    });
+    return () => unsub();
+  }, [authUser]);
 
   useEffect(() => {
     if (!timedExamPackId || timedExamSubmitted[timedExamPackId]) return;
@@ -362,6 +392,13 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
         ? Math.max(1, Math.round((Date.now() - examStartedAtMs[pack.id]) / 1000))
         : Math.max(10, answeredMcqCount * 20);
 
+      // Map display index back to original option index for Creator answer-sheet inspection
+      const selectedOrigAnswers = resolved.map((r) => {
+        const displayIdx = packMcqAnswers[r.item.id];
+        if (displayIdx === undefined) return -1;
+        return r.origIndices[displayIdx] ?? displayIdx;
+      });
+
       onRecordMockTest({
         title: pack.title,
         mode: 'creator',
@@ -371,6 +408,8 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
         durationSeconds: spentSec,
         date: todayKey,
         weakTopics: wrongMcqCount > 0 ? [`${pack.subject}: ${pack.title}`] : [],
+        packId: pack.id,
+        resultPublished: false,
       });
 
       setExamCloudStatus((prev) => ({ ...prev, [pack.id]: 'saving' }));
@@ -385,6 +424,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
           wrongCount: wrongMcqCount,
           totalQuestions: totalMcqCount,
           durationSeconds: spentSec,
+          selectedAnswers: selectedOrigAnswers,
           studentName:
             state.studentProfile.fullName || authUser?.displayName || state.settings.ownerName,
         },
@@ -2070,266 +2110,263 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
         </div>
       )}
 
-      {/* TAB 5: MCQ/CQ MOCK TESTS, CREATOR PACKS & INDEXEDDB STUDY RESOURCE LIBRARY */}
+      {/* TAB 5: CREATOR EXAMS, STUDY SHEETS, RESULTS & RESOURCE LIBRARY */}
       {activeTab === 'practice' && (
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
-          <section className="xl:col-span-7 space-y-6">
-            <div className="fm-card p-6 space-y-5">
+          <section className="xl:col-span-7 space-y-5">
+            {/* Creator Live Exams & Study Packs (Primary Clean Workspace) */}
+            <div className="fm-card p-6 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="font-display text-lg font-extrabold flex items-center gap-2">
-                  <ClipboardCheck className="w-5 h-5" style={{ color: 'var(--fm-accent)' }} />
-                  <span>{isBn ? 'অল-লেভেল MCQ মডেল টেস্ট' : 'Multi-Level MCQ Practice'}</span>
-                </h2>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {(['all', 'junior', 'ssc', 'hsc', 'medical'] as const).map((m) => (
+                <div>
+                  <h2 className="font-display text-lg font-extrabold flex items-center gap-2">
+                    <Sparkles className="w-5 h-5" style={{ color: 'var(--fm-gold)' }} />
+                    <span>{isBn ? 'লাইভ পরীক্ষা ও অনুশীলন শিট' : 'Creator Exams & Study Packs'}</span>
+                  </h2>
+                  <p className="text-[11px] mt-0.5" style={{ color: 'var(--fm-muted)' }}>
+                    {isBn
+                      ? '১০০+ MCQ শিট শুধু পড়ার ও ব্যাখ্যার জন্য; ৩০ MCQ পরীক্ষা দিয়ে সাবমিট করলে ক্রিয়েটর রেজাল্ট পাবলিশ করবেন।'
+                      : 'Study packs include explanations for reading; Exam packs hide answers until Creator reviews & publishes results.'}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl border" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
+                  {(
+                    [
+                      { id: 'all', label: isBn ? `সব (${visibleCreatorPacks.length})` : `All (${visibleCreatorPacks.length})` },
+                      { id: 'exam', label: isBn ? '📝 পরীক্ষা' : '📝 Exams' },
+                      { id: 'study', label: isBn ? '📚 অনুশীলন' : '📚 Study' },
+                    ] as const
+                  ).map((f) => (
                     <button
-                      key={m}
+                      key={f.id}
                       type="button"
-                      onClick={() => {
-                        setMcqModeFilter(m);
-                        setMcqAnswers({});
-                        setMcqSubmitted(false);
-                      }}
-                      className="px-2.5 py-1 rounded-lg border text-xs font-bold uppercase cursor-pointer"
+                      onClick={() => setPackModeFilter(f.id)}
+                      className="px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer"
                       style={{
-                        background: mcqModeFilter === m ? 'var(--fm-accent)' : 'var(--fm-input)',
-                        color: mcqModeFilter === m ? 'var(--fm-accent-text)' : 'var(--fm-muted)',
-                        borderColor: 'var(--fm-line)',
+                        background: packModeFilter === f.id ? 'var(--fm-accent)' : 'transparent',
+                        color: packModeFilter === f.id ? 'var(--fm-accent-text)' : 'var(--fm-muted)',
                       }}
                     >
-                      {m}
+                      {f.label}
                     </button>
                   ))}
                 </div>
               </div>
 
-            <div className="space-y-4 max-h-[460px] overflow-y-auto pr-1">
-              {visibleMCQs.map((q, idx) => {
-                const chosen = mcqAnswers[q.id];
-                return (
-                  <div key={q.id} className="p-4 rounded-xl border space-y-2.5" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
-                    <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--fm-cyan)' }}>
-                      Q{idx + 1} · {q.mode.toUpperCase()} · {q.subject} ({q.topic})
-                    </div>
-                    <div className="text-xs font-bold leading-relaxed">{q.question}</div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {q.options.map((opt, optIdx) => {
-                        const selected = chosen === optIdx;
-                        const isCorrect = optIdx === q.correctIndex;
-                        let borderColor = 'var(--fm-line)';
-                        if (mcqSubmitted) {
-                          if (isCorrect) borderColor = 'var(--fm-green)';
-                          else if (selected) borderColor = 'var(--fm-red)';
-                        } else if (selected) {
-                          borderColor = 'var(--fm-accent)';
-                        }
-                        return (
-                          <button
-                            key={opt}
-                            type="button"
-                            disabled={mcqSubmitted}
-                            onClick={() => setMcqAnswers((prev) => ({ ...prev, [q.id]: optIdx }))}
-                            className="px-3 py-2 rounded-lg border text-left text-xs font-semibold cursor-pointer"
-                            style={{
-                              background: selected ? 'var(--fm-accent-soft)' : 'var(--fm-surface)',
-                              borderColor,
-                            }}
-                          >
-                            {opt}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    {mcqSubmitted && (
-                      <div className="text-[11px] pt-1" style={{ color: chosen === q.correctIndex ? 'var(--fm-green)' : 'var(--fm-gold)' }}>
-                        {q.explanation}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t" style={{ borderColor: 'var(--fm-line)' }}>
-              {mcqSubmitted ? (
-                <>
-                  <span className="text-xs font-extrabold" style={{ color: 'var(--fm-green)' }}>
-                    {isBn ? 'ফলাফল:' : 'Score:'}{' '}
-                    {visibleMCQs.filter((q) => mcqAnswers[q.id] === q.correctIndex).length}/{visibleMCQs.length}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMcqAnswers({});
-                      setMcqSubmitted(false);
-                    }}
-                    className="fm-btn-secondary px-4 py-2 text-xs font-bold cursor-pointer"
-                  >
-                    {isBn ? 'পুনরায় দিন' : 'Retake Quiz'}
-                  </button>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleSubmitMCQTest}
-                  className="fm-btn-primary px-5 py-2.5 text-xs ml-auto cursor-pointer"
-                >
-                  {isBn ? 'সাবমিট ও মূল্যায়ন' : 'Submit & Auto-Log Mistakes'}
-                </button>
-              )}
-            </div>
-            </div>
-
-            {/* Creator Published Packs & Batch Interactive Viewer */}
-            {visibleCreatorPacks.length > 0 && (
-              <div className="fm-card p-6 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="font-display text-base font-extrabold flex items-center gap-2">
-                    <Sparkles className="w-4 h-4" style={{ color: 'var(--fm-gold)' }} />
-                    <span>{isBn ? 'ক্রিয়েটর ও ব্যাচ কন্টেন্ট প্যাক' : 'Creator & Batch Study Packs'}</span>
-                  </h2>
-                  <span className="text-[11px] font-mono-num" style={{ color: 'var(--fm-muted)' }}>
-                    {visibleCreatorPacks.length} {isBn ? 'প্যাক' : 'packs'}
-                  </span>
+              {visibleCreatorPacks.length === 0 ? (
+                <div className="p-8 rounded-xl border text-center space-y-1.5" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
+                  <div className="text-sm font-bold">{isBn ? 'এখনো কোনো প্যাক পাবলিশ করা হয়নি' : 'No Creator Packs Published Yet'}</div>
+                  <p className="text-xs" style={{ color: 'var(--fm-muted)' }}>
+                    {isBn
+                      ? 'ক্রিয়েটর স্টুডিও থেকে নতুন পরীক্ষা বা ১০০ MCQ অনুশীলন শিট পাবলিশ করলে সাথে সাথে এখানে দেখা যাবে।'
+                      : 'Once your mentor publishes an exam or study pack, it will appear neatly right here.'}
+                  </p>
                 </div>
-
+              ) : (
                 <div className="space-y-3">
-                  {visibleCreatorPacks.map((pack: CreatorContentPack) => {
-                    const matchedBatchMeta = getAllBatches().find(
-                      (b) => b.code === pack.batchTag || b.tag === pack.batchTag
-                    );
-                    const batchLocked =
-                      Boolean(pack.batchTag) &&
-                      pack.batchTag !== 'Public' &&
-                      pack.batchTag !== 'Public / All' &&
-                      state.settings.userRole !== 'admin' &&
-                      !state.settings.unlockedBatches.includes(pack.batchTag) &&
-                      !(matchedBatchMeta && (
-                        state.settings.unlockedBatches.includes(matchedBatchMeta.code) ||
-                        state.settings.unlockedBatches.includes(matchedBatchMeta.tag)
-                      ));
-                    const isOpen = activePackId === pack.id;
-                    const examCfg = pack.examSettings;
-                    const marksPerQ = Number(examCfg?.marksPerQuestion ?? 1) || 1;
-                    const negPerQ = Number(examCfg?.negativeMarks ?? 0) || 0;
-                    const durationMins = Number(examCfg?.durationMinutes ?? 15) || 15;
-                    const isTimedActive = timedExamPackId === pack.id;
-                    const isExamLocked = Boolean(timedExamSubmitted[pack.id]);
+                  {visibleCreatorPacks
+                    .filter((pack) => {
+                      const isStudyPack =
+                        pack.packMode === 'study' ||
+                        (!pack.packMode && pack.items.length > 40) ||
+                        pack.contentType !== 'mcq';
+                      if (packModeFilter === 'exam') return !isStudyPack;
+                      if (packModeFilter === 'study') return isStudyPack;
+                      return true;
+                    })
+                    .map((pack: CreatorContentPack) => {
+                      const matchedBatchMeta = getAllBatches().find(
+                        (b) => b.code === pack.batchTag || b.tag === pack.batchTag
+                      );
+                      const batchLocked =
+                        Boolean(pack.batchTag) &&
+                        pack.batchTag !== 'Public' &&
+                        pack.batchTag !== 'Public / All' &&
+                        state.settings.userRole !== 'admin' &&
+                        !state.settings.unlockedBatches.includes(pack.batchTag) &&
+                        !(
+                          matchedBatchMeta &&
+                          (state.settings.unlockedBatches.includes(matchedBatchMeta.code) ||
+                            state.settings.unlockedBatches.includes(matchedBatchMeta.tag))
+                        );
 
-                    const resolvedPackItems = resolveCreatorPackItems(pack, shuffleSeed);
+                      const isStudyOnlyPack =
+                        pack.packMode === 'study' ||
+                        (!pack.packMode && pack.items.length > 40) ||
+                        pack.contentType !== 'mcq';
 
-                    const totalMcqCount = resolvedPackItems.filter((r) => r.hasOptions).length;
-                    const answeredMcqCount = resolvedPackItems.filter(
-                      (r) => r.hasOptions && packMcqAnswers[r.item.id] !== undefined
-                    ).length;
-                    const correctMcqCount = resolvedPackItems.filter(
-                      (r) => r.hasOptions && packMcqAnswers[r.item.id] === r.correctIndex
-                    ).length;
-                    const wrongMcqCount = Math.max(0, answeredMcqCount - correctMcqCount);
-                    const netScore =
-                      Math.round((correctMcqCount * marksPerQ - wrongMcqCount * negPerQ) * 100) / 100;
-                    const maxPossibleScore = Math.round(totalMcqCount * marksPerQ * 100) / 100;
-                    const mm = String(Math.floor(timedExamLeftSec / 60)).padStart(2, '0');
-                    const ss = String(timedExamLeftSec % 60).padStart(2, '0');
-                    const cloudStatus = examCloudStatus[pack.id];
+                      const isOpen = activePackId === pack.id;
+                      const examCfg = pack.examSettings;
+                      const marksPerQ = Number(examCfg?.marksPerQuestion ?? 1) || 1;
+                      const negPerQ = Number(examCfg?.negativeMarks ?? 0) || 0;
+                      const durationMins = Number(examCfg?.durationMinutes ?? 30) || 30;
+                      const isTimedActive = timedExamPackId === pack.id;
+                      const isExamLocked = Boolean(timedExamSubmitted[pack.id]);
 
-                    return (
-                      <div
-                        key={pack.id}
-                        className="p-4 rounded-xl border space-y-3"
-                        style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div>
-                            <div className="text-xs font-extrabold">{pack.title}</div>
-                            <div className="text-[11px]" style={{ color: 'var(--fm-cyan)' }}>
-                              {pack.subject} · {pack.level.toUpperCase()} · {pack.contentType.toUpperCase()} ({pack.items.length})
-                              {pack.batchTag ? ` · ${pack.batchTag}` : ''}
-                              {totalMcqCount > 0 && examCfg
-                                ? ` · ⏱ ${durationMins}m · +${marksPerQ}/-${negPerQ}`
-                                : ''}
-                            </div>
-                          </div>
-                          {batchLocked ? (
-                            <span className="text-[11px] font-bold flex items-center gap-1" style={{ color: 'var(--fm-gold)' }}>
-                              <Lock className="w-3.5 h-3.5" />
-                              {isBn ? 'ব্যাচ কোড প্রয়োজন' : 'Batch Locked'}
-                            </span>
-                          ) : (
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              {totalMcqCount > 0 && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const nowAttempt = Date.now();
-                                    delete submittedAttemptRef.current[pack.id];
-                                    setExamStartedAtMs((prev) => ({ ...prev, [pack.id]: nowAttempt }));
-                                    setExamCloudStatus((prev) => {
-                                      const next = { ...prev };
-                                      delete next[pack.id];
-                                      return next;
-                                    });
-                                    setActivePackId(pack.id);
-                                    setShuffleSeed((s) => s + 1);
-                                    setPackMcqAnswers((prev) => {
-                                      const next = { ...prev };
-                                      resolvedPackItems.forEach((r) => delete next[r.item.id]);
-                                      return next;
-                                    });
-                                    setTimedExamSubmitted((prev) => ({ ...prev, [pack.id]: false }));
-                                    setTimedExamLeftSec(durationMins * 60);
-                                    setTimedExamPackId(pack.id);
+                      const latestCloudResult = myExamResults.find((r) => r.packId === pack.id);
+                      const isPublishedByCreator = Boolean(latestCloudResult?.resultPublished);
+                      const hasPendingCloudResult = Boolean(
+                        latestCloudResult && !latestCloudResult.resultPublished
+                      );
+                      const inBlindExamSession = !isStudyOnlyPack && isTimedActive && !isExamLocked;
+                      const awaitingCreatorReview =
+                        !isStudyOnlyPack && (hasPendingCloudResult || (isExamLocked && !isPublishedByCreator));
+                      const canShowAnswersInPack = isStudyOnlyPack || isPublishedByCreator;
+
+                      const resolvedPackItems = resolveCreatorPackItems(pack, shuffleSeed);
+                      const totalMcqCount = resolvedPackItems.filter((r) => r.hasOptions).length;
+                      const answeredMcqCount = resolvedPackItems.filter(
+                        (r) => r.hasOptions && packMcqAnswers[r.item.id] !== undefined
+                      ).length;
+
+                      const mm = String(Math.floor(timedExamLeftSec / 60)).padStart(2, '0');
+                      const ss = String(timedExamLeftSec % 60).padStart(2, '0');
+                      const cloudStatus = examCloudStatus[pack.id];
+
+                      return (
+                        <div
+                          key={pack.id}
+                          className="p-4 rounded-xl border space-y-3"
+                          style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="space-y-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-xs font-extrabold">{pack.title}</span>
+                                <span
+                                  className="text-[10px] font-bold px-2 py-0.5 rounded-full border"
+                                  style={{
+                                    background: isStudyOnlyPack
+                                      ? 'rgba(232, 201, 138, 0.12)'
+                                      : 'rgba(56, 189, 248, 0.12)',
+                                    borderColor: isStudyOnlyPack ? 'var(--fm-gold)' : 'var(--fm-cyan)',
+                                    color: isStudyOnlyPack ? 'var(--fm-gold)' : 'var(--fm-cyan)',
                                   }}
-                                  className="fm-btn-primary px-2.5 py-1.5 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
                                 >
-                                  <Clock className="w-3 h-3" />
-                                  <span>{isBn ? `পরীক্ষা শুরু (${durationMins}মি.)` : `Start Exam (${durationMins}m)`}</span>
-                                </button>
-                              )}
+                                  {isStudyOnlyPack
+                                    ? isBn ? '📚 অনুশীলন ও ব্যাখ্যা' : '📚 Study Sheet'
+                                    : isBn ? '📝 লাইভ পরীক্ষা' : '📝 Live Exam'}
+                                </span>
+                                {!isStudyOnlyPack && hasPendingCloudResult && (
+                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border bg-amber-500/15 border-amber-500/40 text-amber-300">
+                                    {isBn ? '⏳ রেজাল্ট অপেক্ষমাণ' : '⏳ Pending Review'}
+                                  </span>
+                                )}
+                                {!isStudyOnlyPack && isPublishedByCreator && latestCloudResult && (
+                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border bg-emerald-500/15 border-emerald-500/40 text-emerald-300">
+                                    {isBn
+                                      ? `✅ প্রকাশিত: ${latestCloudResult.score}/${latestCloudResult.maxScore}`
+                                      : `✅ Published: ${latestCloudResult.score}/${latestCloudResult.maxScore}`}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px]" style={{ color: 'var(--fm-muted)' }}>
+                                {pack.subject} · {pack.level.toUpperCase()} · {pack.contentType.toUpperCase()} ({pack.items.length})
+                                {pack.batchTag ? ` · ${pack.batchTag}` : ''}
+                                {!isStudyOnlyPack && totalMcqCount > 0 && examCfg
+                                  ? ` · ⏱ ${durationMins}m · +${marksPerQ}/-${negPerQ}`
+                                  : ''}
+                              </div>
+                            </div>
+
+                            {batchLocked ? (
+                              <span className="text-[11px] font-bold flex items-center gap-1" style={{ color: 'var(--fm-gold)' }}>
+                                <Lock className="w-3.5 h-3.5" />
+                                {isBn ? 'ব্যাচ কোড প্রয়োজন' : 'Batch Locked'}
+                              </span>
+                            ) : isStudyOnlyPack ? (
                               <button
                                 type="button"
                                 onClick={() => setActivePackId(isOpen ? null : pack.id)}
-                                className="fm-btn-secondary px-3 py-1.5 text-xs font-bold cursor-pointer"
+                                className="fm-btn-secondary px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                               >
-                                {isOpen ? (isBn ? 'বন্ধ করুন' : 'Close') : (isBn ? 'অনুশীলন শুরু' : 'Open Pack')}
+                                <BookOpen className="w-3.5 h-3.5" style={{ color: 'var(--fm-gold)' }} />
+                                <span>{isOpen ? (isBn ? 'বন্ধ করুন' : 'Close') : (isBn ? 'পড়ুন ও অনুশীলন করুন' : 'Study with Explanations')}</span>
                               </button>
-                            </div>
-                          )}
-                        </div>
+                            ) : (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {isPublishedByCreator ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => setActivePackId(isOpen ? null : pack.id)}
+                                    className="fm-btn-primary px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                                  >
+                                    <Award className="w-3.5 h-3.5" />
+                                    <span>{isOpen ? (isBn ? 'বন্ধ করুন' : 'Close') : (isBn ? 'রেজাল্ট ও ব্যাখ্যা দেখুন' : 'View Result & Solutions')}</span>
+                                  </button>
+                                ) : awaitingCreatorReview ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => setActivePackId(isOpen ? null : pack.id)}
+                                    className="fm-btn-secondary px-3 py-1.5 text-xs font-bold cursor-pointer"
+                                    style={{ color: 'var(--fm-gold)' }}
+                                  >
+                                    {isOpen ? (isBn ? 'বন্ধ করুন' : 'Close') : (isBn ? 'জমা স্ট্যাটাস দেখুন' : 'Check Status')}
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (inBlindExamSession && isOpen) {
+                                        setActivePackId(null);
+                                        return;
+                                      }
+                                      const nowAttempt = Date.now();
+                                      delete submittedAttemptRef.current[pack.id];
+                                      setExamStartedAtMs((prev) => ({ ...prev, [pack.id]: nowAttempt }));
+                                      setExamCloudStatus((prev) => {
+                                        const next = { ...prev };
+                                        delete next[pack.id];
+                                        return next;
+                                      });
+                                      setActivePackId(pack.id);
+                                      setShuffleSeed((s) => s + 1);
+                                      setPackMcqAnswers((prev) => {
+                                        const next = { ...prev };
+                                        resolvedPackItems.forEach((r) => delete next[r.item.id]);
+                                        return next;
+                                      });
+                                      setTimedExamSubmitted((prev) => ({ ...prev, [pack.id]: false }));
+                                      setTimedExamLeftSec(durationMins * 60);
+                                      setTimedExamPackId(pack.id);
+                                    }}
+                                    className="fm-btn-primary px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                                  >
+                                    <Clock className="w-3.5 h-3.5" />
+                                    <span>
+                                      {inBlindExamSession
+                                        ? isBn ? 'পরীক্ষা চলছে (দেখুন/বন্ধ)' : 'Exam Active'
+                                        : isBn ? `পরীক্ষা শুরু (${durationMins} মি.)` : `Start Exam (${durationMins}m)`}
+                                    </span>
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
 
-                        {isOpen && !batchLocked && (
-                          <div className="space-y-3.5 pt-2 border-t" style={{ borderColor: 'var(--fm-line)' }}>
-                            {totalMcqCount > 0 && (
-                              <div
-                                className="px-3 py-2 rounded-lg border flex flex-wrap items-center justify-between gap-2 text-xs font-bold"
-                                style={{
-                                  background: 'var(--fm-surface)',
-                                  borderColor: isTimedActive ? 'var(--fm-gold)' : 'var(--fm-line)',
-                                }}
-                              >
-                                <span style={{ color: 'var(--fm-cyan)' }}>
-                                  {isBn
-                                    ? `উত্তর: ${answeredMcqCount}/${totalMcqCount} · সঠিক: ${correctMcqCount} · ভুল: ${wrongMcqCount}`
-                                    : `Answered: ${answeredMcqCount}/${totalMcqCount} · Right: ${correctMcqCount} · Wrong: ${wrongMcqCount}`}
-                                </span>
-                                <div className="flex flex-wrap items-center gap-2.5">
-                                  {isTimedActive && (
+                          {isOpen && !batchLocked && (
+                            <div className="space-y-3.5 pt-2 border-t" style={{ borderColor: 'var(--fm-line)' }}>
+                              {/* Active Exam Top Telemetry (NO right/wrong/score revealed during exam!) */}
+                              {inBlindExamSession && totalMcqCount > 0 && (
+                                <div
+                                  className="px-3.5 py-2.5 rounded-lg border flex flex-wrap items-center justify-between gap-2 text-xs font-bold"
+                                  style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-gold)' }}
+                                >
+                                  <span style={{ color: 'var(--fm-cyan)' }}>
+                                    {isBn
+                                      ? `নির্বাচিত উত্তর: ${answeredMcqCount}/${totalMcqCount} (সাবমিট করার আগে উত্তর বদলাতে পারবেন)`
+                                      : `Selected: ${answeredMcqCount}/${totalMcqCount} (you can change options before submit)`}
+                                  </span>
+                                  <div className="flex flex-wrap items-center gap-2.5">
                                     <span
-                                      className="font-mono-num px-2 py-0.5 rounded border"
+                                      className="font-mono-num px-2.5 py-0.5 rounded border"
                                       style={{
                                         borderColor: timedExamLeftSec <= 60 ? 'var(--fm-red)' : 'var(--fm-gold)',
                                         color: timedExamLeftSec <= 60 ? 'var(--fm-red)' : 'var(--fm-gold)',
                                       }}
                                     >
-                                      ⏱ {isExamLocked ? (isBn ? 'সময় শেষ / সাবমিটেড' : 'Submitted') : `${mm}:${ss}`}
+                                      ⏱ {mm}:{ss}
                                     </span>
-                                  )}
-                                  <span style={{ color: 'var(--fm-green)' }}>
-                                    {isBn
-                                      ? `নিট নম্বর: ${netScore}/${maxPossibleScore}`
-                                      : `Net Score: ${netScore}/${maxPossibleScore}`}
-                                  </span>
-                                  {!isExamLocked && (isTimedActive || answeredMcqCount > 0) && (
                                     <button
                                       type="button"
                                       onClick={() => {
@@ -2341,214 +2378,466 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                         }
                                         setTimedExamSubmitted((p) => ({ ...p, [pack.id]: true }));
                                       }}
-                                      className="px-2.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[11px] font-bold cursor-pointer"
+                                      className="px-3 py-1 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-xs font-extrabold cursor-pointer"
                                     >
-                                      {isBn ? 'সাবমিট ও রেজাল্ট পাঠান' : 'Submit Result'}
+                                      {isBn ? 'পরীক্ষা সাবমিট করুন' : 'Submit Exam'}
                                     </button>
-                                  )}
+                                  </div>
                                 </div>
-                              </div>
-                            )}
-                            {isExamLocked && cloudStatus && (
-                              <div
-                                className="px-3 py-2 rounded-lg border text-[11px] font-bold"
-                                style={{
-                                  background:
-                                    cloudStatus === 'saved'
-                                      ? 'rgba(78, 205, 196, 0.12)'
-                                      : 'rgba(232, 201, 138, 0.1)',
-                                  borderColor:
-                                    cloudStatus === 'saved' ? 'var(--fm-green)' : 'var(--fm-gold)',
-                                  color:
-                                    cloudStatus === 'saved' ? 'var(--fm-green)' : 'var(--fm-gold)',
-                                }}
-                              >
-                                {cloudStatus === 'saving'
-                                  ? isBn
-                                    ? 'মেধাতালিকায় রেজাল্ট পাঠানো হচ্ছে...'
-                                    : 'Submitting result to Merit List...'
-                                  : cloudStatus === 'saved'
-                                    ? isBn
-                                      ? '✓ রেজাল্ট সফলভাবে সাবমিট ও ক্রিয়েটর মেধাতালিকায় যুক্ত হয়েছে!'
-                                      : '✓ Result submitted to live Creator Merit List!'
-                                    : cloudStatus === 'local-only'
-                                      ? isBn
-                                        ? '✓ লোকাল রিপোর্টে স্কোর সেভ হয়েছে (লাইভ মেধাতালিকার জন্য Google লগইন করুন)।'
-                                        : '✓ Saved locally (sign in with Google to appear on live Merit List).'
-                                      : isBn
-                                        ? 'লোকাল স্কোর সেভ হয়েছে; ক্লাউড সিঙ্ক ব্যর্থ হয়েছে।'
-                                        : 'Saved locally; cloud sync unavailable.'}
-                              </div>
-                            )}
-                            {resolvedPackItems.map(({ item, displayQuestion, mcqOpts, correctIndex, explanationText, hasOptions }, qIdx) => {
-                              const ansPicked = packMcqAnswers[item.id];
-                              const showSol = Boolean(openPackAnswerIds[item.id]);
+                              )}
 
-                              return (
-                                <div key={item.id} className="p-3.5 rounded-xl border space-y-3" style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}>
-                                  <div className="text-xs font-bold leading-relaxed flex items-start gap-2">
-                                    <span className="shrink-0 px-2 py-0.5 rounded font-mono text-[11px]" style={{ background: 'var(--fm-input)', color: 'var(--fm-cyan)' }}>
-                                      {qIdx + 1}
+                              {/* Pending Creator Review Banner (Score & Answers stay hidden until Creator publishes) */}
+                              {awaitingCreatorReview && (
+                                <div
+                                  className="p-4 rounded-xl border space-y-2 text-xs"
+                                  style={{
+                                    background: 'rgba(250, 204, 21, 0.08)',
+                                    borderColor: 'var(--fm-gold)',
+                                  }}
+                                >
+                                  <div className="font-extrabold flex items-center gap-2" style={{ color: 'var(--fm-gold)' }}>
+                                    <Clock className="w-4 h-4 shrink-0" />
+                                    <span>
+                                      {cloudStatus === 'saving'
+                                        ? isBn ? 'উত্তরপত্র ক্রিয়েটরের কাছে পাঠানো হচ্ছে...' : 'Submitting answers to Creator...'
+                                        : cloudStatus === 'local-only'
+                                          ? isBn ? 'Google লগইন ছাড়া ক্রিয়েটর রিভিউতে পাঠানো যাবে না' : 'Sign in with Google to submit for Creator Review'
+                                          : isBn ? 'পরীক্ষা সফলভাবে জমা হয়েছে — ক্রিয়েটর রিভিউ অপেক্ষমাণ!' : 'Exam Submitted — Pending Creator Review'}
                                     </span>
-                                    <span>{displayQuestion}</span>
                                   </div>
+                                  <p className="text-[11px] leading-relaxed" style={{ color: 'var(--fm-muted)' }}>
+                                    {isBn
+                                      ? 'ক্রিয়েটর আপনার উত্তরপত্র পর্যবেক্ষণ করে কমপ্লিমেন্টসহ ফলাফল পাবলিশ করলে এখানেই আপনার নম্বর, মেধা অবস্থান ও প্রতিটি প্রশ্নের ব্যাখ্যা স্বয়ংক্রিয়ভাবে দেখতে পাবেন।'
+                                      : 'Your answers have been recorded securely. Once the Creator reviews your sheet, adds feedback, and publishes the result, your score and explanations will unlock here automatically.'}
+                                  </p>
+                                </div>
+                              )}
 
-                                  {hasOptions ? (
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2">
-                                      {mcqOpts.map((opt, oi) => {
-                                        const picked = ansPicked === oi;
-                                        const isCorrect = oi === correctIndex;
-                                        const answered = ansPicked !== undefined;
-                                        const revealResult = answered || isExamLocked;
-                                        const labelLetter = isBn ? ['(ক)', '(খ)', '(গ)', '(ঘ)'][oi] || `(${oi + 1})` : ['(A)', '(B)', '(C)', '(D)'][oi] || `(${oi + 1})`;
-
-                                        let btnBg = 'var(--fm-input)';
-                                        let btnBorder = 'var(--fm-line)';
-                                        let btnColor = 'var(--fm-text)';
-
-                                        if (revealResult) {
-                                          if (isCorrect) {
-                                            btnBg = 'rgba(78, 205, 196, 0.15)';
-                                            btnBorder = 'var(--fm-green)';
-                                            btnColor = 'var(--fm-green)';
-                                          } else if (picked) {
-                                            btnBg = 'rgba(255, 107, 107, 0.15)';
-                                            btnBorder = 'var(--fm-red)';
-                                            btnColor = 'var(--fm-red)';
-                                          }
-                                        }
-
-                                        return (
-                                          <button
-                                            key={`${item.id}-${oi}`}
-                                            type="button"
-                                            disabled={answered || isExamLocked}
-                                            onClick={() => setPackMcqAnswers((p) => ({ ...p, [item.id]: oi }))}
-                                            className="px-3 py-2 rounded-lg border text-left text-xs font-medium flex items-center justify-between gap-2 transition-all cursor-pointer disabled:cursor-default"
-                                            style={{ background: btnBg, borderColor: btnBorder, color: btnColor }}
-                                          >
-                                            <span className="flex items-center gap-2 min-w-0">
-                                              <span className="font-bold shrink-0 opacity-80">{labelLetter}</span>
-                                              <span className="break-words">{opt}</span>
-                                            </span>
-                                            {revealResult && isCorrect && <CheckCircle2 className="w-4 h-4 shrink-0" style={{ color: 'var(--fm-green)' }} />}
-                                            {revealResult && picked && !isCorrect && <X className="w-4 h-4 shrink-0" style={{ color: 'var(--fm-red)' }} />}
-                                          </button>
-                                        );
-                                      })}
+                              {/* Published Exam Result Card + Creator Compliment */}
+                              {!isStudyOnlyPack && isPublishedByCreator && latestCloudResult && (
+                                <div
+                                  className="p-4 rounded-xl border space-y-2.5"
+                                  style={{
+                                    background: 'rgba(78, 205, 196, 0.1)',
+                                    borderColor: 'var(--fm-green)',
+                                  }}
+                                >
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="text-xs font-extrabold flex items-center gap-1.5" style={{ color: 'var(--fm-green)' }}>
+                                      <Award className="w-4 h-4" />
+                                      <span>{isBn ? '🎉 ক্রিয়েটর কর্তৃক প্রকাশিত ফলাফল' : '🎉 Published Exam Result'}</span>
                                     </div>
-                                  ) : (
-                                    item.subQuestions && item.subQuestions.length > 0 && (
-                                      <ul className="text-[11px] space-y-1 pl-2" style={{ color: 'var(--fm-muted)' }}>
-                                        {item.subQuestions.map((sq) => <li key={sq}>{sq}</li>)}
-                                      </ul>
-                                    )
-                                  )}
-
-                                  {/* View Answer & Explanation Button */}
-                                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t" style={{ borderColor: 'var(--fm-line)' }}>
-                                    <button
-                                      type="button"
-                                      onClick={() => setOpenPackAnswerIds((p) => ({ ...p, [item.id]: !p[item.id] }))}
-                                      className="text-[11px] font-bold flex items-center gap-1.5 cursor-pointer hover:underline"
-                                      style={{ color: 'var(--fm-gold)' }}
-                                    >
-                                      <Eye className="w-3.5 h-3.5" />
-                                      <span>
-                                        {showSol
-                                          ? (isBn ? 'উত্তর ও ব্যাখ্যা লুকান' : 'Hide Answer & Explanation')
-                                          : (isBn ? 'উত্তর ও ব্যাখ্যা দেখুন' : 'View Answer & Explanation')}
-                                      </span>
-                                    </button>
-
-                                    {!isExamLocked && hasOptions && ansPicked !== undefined && (
-                                      <button
-                                        type="button"
-                                        onClick={() => setPackMcqAnswers((p) => {
-                                          const next = { ...p };
-                                          delete next[item.id];
-                                          return next;
-                                        })}
-                                        className="text-[11px] font-semibold cursor-pointer opacity-70 hover:opacity-100"
-                                      >
-                                        {isBn ? 'পুনরায় চেষ্টা' : 'Retry'}
-                                      </button>
-                                    )}
+                                    <div className="font-mono-num text-sm font-extrabold" style={{ color: 'var(--fm-gold)' }}>
+                                      {latestCloudResult.score} / {latestCloudResult.maxScore} ({latestCloudResult.percentage}%)
+                                    </div>
                                   </div>
-
-                                  {/* Answer & Explanation Box */}
-                                  {showSol && (
-                                    <div className="p-3 rounded-xl border space-y-1.5 text-xs animate-in fade-in duration-200" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-cyan)' }}>
-                                      <div className="font-bold flex items-center gap-1.5" style={{ color: 'var(--fm-green)' }}>
-                                        <CheckCircle2 className="w-4 h-4 shrink-0" />
-                                        <span>
-                                          {isBn ? 'সঠিক উত্তর:' : 'Correct Answer:'}{' '}
-                                          {hasOptions
-                                            ? `${isBn ? ['(ক)', '(খ)', '(গ)', '(ঘ)'][correctIndex] || `(${correctIndex + 1})` : ['(A)', '(B)', '(C)', '(D)'][correctIndex] || `(${correctIndex + 1})`} ${mcqOpts[correctIndex] || item.answer}`
-                                            : item.answer}
-                                        </span>
-                                      </div>
-                                      {(explanationText || item.explanation) && (
-                                        <div className="text-[11px] leading-relaxed pt-1 border-t" style={{ borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>
-                                          <strong style={{ color: 'var(--fm-text)' }}>{isBn ? 'ব্যাখ্যা:' : 'Explanation:'}</strong>{' '}
-                                          {explanationText || item.explanation}
+                                  <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono-num">
+                                    <span className="text-emerald-400 font-bold">✓ {isBn ? 'সঠিক:' : 'Right:'} {latestCloudResult.correctCount}</span>
+                                    <span className="text-rose-400 font-bold">✗ {isBn ? 'ভুল:' : 'Wrong:'} {latestCloudResult.wrongCount}</span>
+                                    <span style={{ color: 'var(--fm-muted)' }}>
+                                      ⏱ {Math.floor(latestCloudResult.durationSeconds / 60)}m {latestCloudResult.durationSeconds % 60}s
+                                    </span>
+                                  </div>
+                                  {latestCloudResult.creatorComment && (
+                                    <div
+                                      className="p-2.5 rounded-lg border text-xs flex items-start gap-2"
+                                      style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-cyan)' }}
+                                    >
+                                      <MessageSquare className="w-4 h-4 shrink-0 mt-0.5" style={{ color: 'var(--fm-cyan)' }} />
+                                      <div>
+                                        <div className="text-[10px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--fm-cyan)' }}>
+                                          {isBn ? 'ক্রিয়েটরের কমপ্লিমেন্ট ও মন্তব্য' : 'Creator Compliment & Feedback'}
                                         </div>
-                                      )}
+                                        <div className="mt-0.5 font-semibold">{latestCloudResult.creatorComment}</div>
+                                      </div>
                                     </div>
                                   )}
                                 </div>
+                              )}
+
+                              {/* Question List (Hidden while awaiting Creator review so answers cannot leak early!) */}
+                              {!awaitingCreatorReview && (
+                                <div className="space-y-3 max-h-[560px] overflow-y-auto pr-1">
+                                  {resolvedPackItems.map(({ item, displayQuestion, mcqOpts, correctIndex, explanationText, hasOptions }, qIdx) => {
+                                    const cloudSavedChoice = isPublishedByCreator
+                                      ? latestCloudResult?.selectedAnswers?.[qIdx]
+                                      : undefined;
+                                    const ansPicked =
+                                      cloudSavedChoice !== undefined && cloudSavedChoice >= 0
+                                        ? cloudSavedChoice
+                                        : packMcqAnswers[item.id];
+                                    const showSol = canShowAnswersInPack && Boolean(openPackAnswerIds[item.id]);
+
+                                    return (
+                                      <div key={item.id} className="p-3.5 rounded-xl border space-y-3" style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}>
+                                        <div className="text-xs font-bold leading-relaxed flex items-start gap-2">
+                                          <span className="shrink-0 px-2 py-0.5 rounded font-mono text-[11px]" style={{ background: 'var(--fm-input)', color: 'var(--fm-cyan)' }}>
+                                            {qIdx + 1}
+                                          </span>
+                                          <span>{displayQuestion}</span>
+                                        </div>
+
+                                        {hasOptions ? (
+                                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2">
+                                            {mcqOpts.map((opt, oi) => {
+                                              const picked = ansPicked === oi;
+                                              const isCorrect = oi === correctIndex;
+                                              const answered = ansPicked !== undefined;
+                                              // NEVER show green/red during live exam! Only in Study Sheet or AFTER Creator publishes!
+                                              const revealResult =
+                                                !inBlindExamSession &&
+                                                ((isStudyOnlyPack && answered) || isPublishedByCreator);
+                                              const labelLetter = isBn ? ['(ক)', '(খ)', '(গ)', '(ঘ)'][oi] || `(${oi + 1})` : ['(A)', '(B)', '(C)', '(D)'][oi] || `(${oi + 1})`;
+
+                                              let btnBg = 'var(--fm-input)';
+                                              let btnBorder = 'var(--fm-line)';
+                                              let btnColor = 'var(--fm-text)';
+
+                                              if (inBlindExamSession && picked) {
+                                                // Neutral selection highlight only — zero correctness hint!
+                                                btnBg = 'var(--fm-accent-soft)';
+                                                btnBorder = 'var(--fm-accent)';
+                                                btnColor = 'var(--fm-text)';
+                                              } else if (revealResult) {
+                                                if (isCorrect) {
+                                                  btnBg = 'rgba(78, 205, 196, 0.15)';
+                                                  btnBorder = 'var(--fm-green)';
+                                                  btnColor = 'var(--fm-green)';
+                                                } else if (picked) {
+                                                  btnBg = 'rgba(255, 107, 107, 0.15)';
+                                                  btnBorder = 'var(--fm-red)';
+                                                  btnColor = 'var(--fm-red)';
+                                                }
+                                              }
+
+                                              return (
+                                                <button
+                                                  key={`${item.id}-${oi}`}
+                                                  type="button"
+                                                  disabled={
+                                                    inBlindExamSession
+                                                      ? false
+                                                      : isPublishedByCreator || (isStudyOnlyPack && answered)
+                                                  }
+                                                  onClick={() => setPackMcqAnswers((p) => ({ ...p, [item.id]: oi }))}
+                                                  className="px-3 py-2 rounded-lg border text-left text-xs font-medium flex items-center justify-between gap-2 transition-all cursor-pointer disabled:cursor-default"
+                                                  style={{ background: btnBg, borderColor: btnBorder, color: btnColor }}
+                                                >
+                                                  <span className="flex items-center gap-2 min-w-0">
+                                                    <span className="font-bold shrink-0 opacity-80">{labelLetter}</span>
+                                                    <span className="break-words">{opt}</span>
+                                                  </span>
+                                                  {revealResult && isCorrect && <CheckCircle2 className="w-4 h-4 shrink-0" style={{ color: 'var(--fm-green)' }} />}
+                                                  {revealResult && picked && !isCorrect && <X className="w-4 h-4 shrink-0" style={{ color: 'var(--fm-red)' }} />}
+                                                </button>
+                                              );
+                                            })}
+                                          </div>
+                                        ) : (
+                                          item.subQuestions && item.subQuestions.length > 0 && (
+                                            <ul className="text-[11px] space-y-1 pl-2" style={{ color: 'var(--fm-muted)' }}>
+                                              {item.subQuestions.map((sq) => <li key={sq}>{sq}</li>)}
+                                            </ul>
+                                          )
+                                        )}
+
+                                        {/* View Answer & Explanation Button — strictly ONLY for Study Sheet or Published Results */}
+                                        {canShowAnswersInPack && (
+                                          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t" style={{ borderColor: 'var(--fm-line)' }}>
+                                            <button
+                                              type="button"
+                                              onClick={() => setOpenPackAnswerIds((p) => ({ ...p, [item.id]: !p[item.id] }))}
+                                              className="text-[11px] font-bold flex items-center gap-1.5 cursor-pointer hover:underline"
+                                              style={{ color: 'var(--fm-gold)' }}
+                                            >
+                                              <Eye className="w-3.5 h-3.5" />
+                                              <span>
+                                                {showSol
+                                                  ? (isBn ? 'উত্তর ও ব্যাখ্যা লুকান' : 'Hide Answer & Explanation')
+                                                  : (isBn ? 'উত্তর ও ব্যাখ্যা দেখুন' : 'View Answer & Explanation')}
+                                              </span>
+                                            </button>
+
+                                            {isStudyOnlyPack && hasOptions && ansPicked !== undefined && (
+                                              <button
+                                                type="button"
+                                                onClick={() => setPackMcqAnswers((p) => {
+                                                  const next = { ...p };
+                                                  delete next[item.id];
+                                                  return next;
+                                                })}
+                                                className="text-[11px] font-semibold cursor-pointer opacity-70 hover:opacity-100"
+                                              >
+                                                {isBn ? 'পুনরায় চেষ্টা' : 'Retry'}
+                                              </button>
+                                            )}
+                                          </div>
+                                        )}
+
+                                        {/* Answer & Explanation Box */}
+                                        {showSol && (
+                                          <div className="p-3 rounded-xl border space-y-1.5 text-xs animate-in fade-in duration-200" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-cyan)' }}>
+                                            <div className="font-bold flex items-center gap-1.5" style={{ color: 'var(--fm-green)' }}>
+                                              <CheckCircle2 className="w-4 h-4 shrink-0" />
+                                              <span>
+                                                {isBn ? 'সঠিক উত্তর:' : 'Correct Answer:'}{' '}
+                                                {hasOptions
+                                                  ? `${isBn ? ['(ক)', '(খ)', '(গ)', '(ঘ)'][correctIndex] || `(${correctIndex + 1})` : ['(A)', '(B)', '(C)', '(D)'][correctIndex] || `(${correctIndex + 1})`} ${mcqOpts[correctIndex] || item.answer}`
+                                                  : item.answer}
+                                              </span>
+                                            </div>
+                                            {(explanationText || item.explanation) && (
+                                              <div className="text-[11px] leading-relaxed pt-1 border-t" style={{ borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>
+                                                <strong style={{ color: 'var(--fm-text)' }}>{isBn ? 'ব্যাখ্যা:' : 'Explanation:'}</strong>{' '}
+                                                {explanationText || item.explanation}
+                                              </div>
+                                            )}
+                                          </div>
+                                        )}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                </div>
+              )}
+            </div>
+
+            {/* Optional Collapsed Built-in Sample Practice Bank (keeps Study & Management spotless!) */}
+            <div className="fm-card p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-bold flex items-center gap-2" style={{ color: 'var(--fm-muted)' }}>
+                  <ClipboardCheck className="w-4 h-4" style={{ color: 'var(--fm-accent)' }} />
+                  <span>{isBn ? 'অতিরিক্ত নমুনা প্র্যাকটিস ব্যাংক (MCQ ও CQ)' : 'Built-in Sample Practice Bank (Optional)'}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowBuiltInBank((v) => !v)}
+                  className="fm-btn-secondary px-3 py-1 text-[11px] font-bold cursor-pointer"
+                >
+                  {showBuiltInBank ? (isBn ? 'লুকান' : 'Hide') : (isBn ? 'নমুনা দেখুন' : 'Open Samples')}
+                </button>
+              </div>
+
+              {showBuiltInBank && (
+                <div className="space-y-4 pt-2 border-t" style={{ borderColor: 'var(--fm-line)' }}>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(['all', 'junior', 'ssc', 'hsc', 'medical'] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => {
+                          setMcqModeFilter(m);
+                          setMcqAnswers({});
+                          setMcqSubmitted(false);
+                        }}
+                        className="px-2.5 py-1 rounded-lg border text-xs font-bold uppercase cursor-pointer"
+                        style={{
+                          background: mcqModeFilter === m ? 'var(--fm-accent)' : 'var(--fm-input)',
+                          color: mcqModeFilter === m ? 'var(--fm-accent-text)' : 'var(--fm-muted)',
+                          borderColor: 'var(--fm-line)',
+                        }}
+                      >
+                        {m}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="space-y-3 max-h-[380px] overflow-y-auto pr-1">
+                    {visibleMCQs.map((q, idx) => {
+                      const chosen = mcqAnswers[q.id];
+                      return (
+                        <div key={q.id} className="p-3.5 rounded-xl border space-y-2" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
+                          <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--fm-cyan)' }}>
+                            Q{idx + 1} · {q.mode.toUpperCase()} · {q.subject} ({q.topic})
+                          </div>
+                          <div className="text-xs font-bold leading-relaxed">{q.question}</div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            {q.options.map((opt, optIdx) => {
+                              const selected = chosen === optIdx;
+                              const isCorrect = optIdx === q.correctIndex;
+                              let borderColor = 'var(--fm-line)';
+                              if (mcqSubmitted) {
+                                if (isCorrect) borderColor = 'var(--fm-green)';
+                                else if (selected) borderColor = 'var(--fm-red)';
+                              } else if (selected) {
+                                borderColor = 'var(--fm-accent)';
+                              }
+                              return (
+                                <button
+                                  key={opt}
+                                  type="button"
+                                  disabled={mcqSubmitted}
+                                  onClick={() => setMcqAnswers((prev) => ({ ...prev, [q.id]: optIdx }))}
+                                  className="px-3 py-2 rounded-lg border text-left text-xs font-semibold cursor-pointer"
+                                  style={{
+                                    background: selected ? 'var(--fm-accent-soft)' : 'var(--fm-surface)',
+                                    borderColor,
+                                  }}
+                                >
+                                  {opt}
+                                </button>
                               );
                             })}
                           </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </section>
+                          {mcqSubmitted && (
+                            <div className="text-[11px] pt-1" style={{ color: chosen === q.correctIndex ? 'var(--fm-green)' : 'var(--fm-gold)' }}>
+                              {q.explanation}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
 
-          <section className="xl:col-span-5 space-y-6">
-            {/* CQ Bank */}
-            <div className="fm-card p-6 space-y-3">
-              <h2 className="font-display text-base font-extrabold flex items-center gap-2">
-                <FileText className="w-4 h-4" style={{ color: 'var(--fm-gold)' }} />
-                <span>{isBn ? 'সৃজনশীল (CQ) প্র্যাকটিস ব্যাংক' : 'Creative Question (CQ) Bank'}</span>
-              </h2>
-              <div className="space-y-2.5">
-                {PRACTICE_CQ_BANK.map((cq) => {
-                  const open = openCQId === cq.id;
-                  return (
-                    <div key={cq.id} className="p-3.5 rounded-xl border space-y-2" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
-                      <div className="flex items-center justify-between text-[11px] font-bold">
-                        <span style={{ color: 'var(--fm-cyan)' }}>{cq.subject} · {cq.chapter}</span>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t" style={{ borderColor: 'var(--fm-line)' }}>
+                    {mcqSubmitted ? (
+                      <>
+                        <span className="text-xs font-extrabold" style={{ color: 'var(--fm-green)' }}>
+                          {isBn ? 'ফলাফল:' : 'Score:'}{' '}
+                          {visibleMCQs.filter((q) => mcqAnswers[q.id] === q.correctIndex).length}/{visibleMCQs.length}
+                        </span>
                         <button
                           type="button"
-                          onClick={() => setOpenCQId(open ? null : cq.id)}
-                          className="cursor-pointer"
-                          style={{ color: 'var(--fm-gold)' }}
+                          onClick={() => {
+                            setMcqAnswers({});
+                            setMcqSubmitted(false);
+                          }}
+                          className="fm-btn-secondary px-4 py-2 text-xs font-bold cursor-pointer"
                         >
-                          {open ? (isBn ? 'লুকান' : 'Hide Key') : (isBn ? 'উত্তর সংকেত' : 'Solution Key')}
+                          {isBn ? 'পুনরায় দিন' : 'Retake Quiz'}
                         </button>
-                      </div>
-                      <p className="text-xs leading-relaxed font-semibold">{cq.stem}</p>
-                      <ul className="space-y-1 text-[11px]" style={{ color: 'var(--fm-muted)' }}>
-                        {cq.subQuestions.map((sq) => (
-                          <li key={sq}>{sq}</li>
-                        ))}
-                      </ul>
-                      {open && (
-                        <div className="pt-2 border-t space-y-1 text-[11px]" style={{ borderColor: 'var(--fm-line)', color: 'var(--fm-green)' }}>
-                          {cq.keyPoints.map((kp) => (
-                            <div key={kp}>• {kp}</div>
-                          ))}
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleSubmitMCQTest}
+                        className="fm-btn-primary px-5 py-2 text-xs ml-auto cursor-pointer"
+                      >
+                        {isBn ? 'সাবমিট ও মূল্যায়ন' : 'Submit & Auto-Log Mistakes'}
+                      </button>
+                    )}
+                  </div>
+
+                  {/* CQ Samples */}
+                  <div className="space-y-2 pt-2 border-t" style={{ borderColor: 'var(--fm-line)' }}>
+                    <div className="text-xs font-extrabold flex items-center gap-1.5" style={{ color: 'var(--fm-gold)' }}>
+                      <FileText className="w-3.5 h-3.5" />
+                      <span>{isBn ? 'নমুনা সৃজনশীল (CQ)' : 'Sample CQ Questions'}</span>
+                    </div>
+                    {PRACTICE_CQ_BANK.map((cq) => {
+                      const open = openCQId === cq.id;
+                      return (
+                        <div key={cq.id} className="p-3 rounded-xl border space-y-1.5" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
+                          <div className="flex items-center justify-between text-[11px] font-bold">
+                            <span style={{ color: 'var(--fm-cyan)' }}>{cq.subject} · {cq.chapter}</span>
+                            <button
+                              type="button"
+                              onClick={() => setOpenCQId(open ? null : cq.id)}
+                              className="cursor-pointer"
+                              style={{ color: 'var(--fm-gold)' }}
+                            >
+                              {open ? (isBn ? 'লুকান' : 'Hide Key') : (isBn ? 'উত্তর সংকেত' : 'Solution Key')}
+                            </button>
+                          </div>
+                          <p className="text-xs leading-relaxed font-semibold">{cq.stem}</p>
+                          <ul className="space-y-1 text-[11px]" style={{ color: 'var(--fm-muted)' }}>
+                            {cq.subQuestions.map((sq) => (
+                              <li key={sq}>{sq}</li>
+                            ))}
+                          </ul>
+                          {open && (
+                            <div className="pt-2 border-t space-y-1 text-[11px]" style={{ borderColor: 'var(--fm-line)', color: 'var(--fm-green)' }}>
+                              {cq.keyPoints.map((kp) => (
+                                <div key={kp}>• {kp}</div>
+                              ))}
+                            </div>
+                          )}
                         </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
+
+          <section className="xl:col-span-5 space-y-5">
+            {/* My Exam Results & Creator Feedback */}
+            <div className="fm-card p-6 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-display text-base font-extrabold flex items-center gap-2">
+                  <Award className="w-4 h-4" style={{ color: 'var(--fm-gold)' }} />
+                  <span>{isBn ? 'আমার পরীক্ষার ফলাফল ও কমপ্লিমেন্ট' : 'My Exam Results & Feedback'}</span>
+                </h2>
+                <span className="text-[11px] font-mono-num" style={{ color: 'var(--fm-muted)' }}>
+                  {myExamResults.length}
+                </span>
+              </div>
+
+              {myExamResults.length === 0 ? (
+                <div className="text-xs py-3 text-center rounded-xl border" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>
+                  {isBn
+                    ? 'কোনো লাইভ পরীক্ষায় অংশ নিলে এখানে তার স্ট্যাটাস, নম্বর ও ক্রিয়েটরের কমপ্লিমেন্ট দেখতে পাবেন।'
+                    : 'Submit any Live Exam to track review status, published scores, and Creator feedback here.'}
+                </div>
+              ) : (
+                <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
+                  {myExamResults.map((res) => (
+                    <div
+                      key={res.id}
+                      className="p-3 rounded-xl border space-y-1.5 text-xs"
+                      style={{
+                        background: 'var(--fm-input)',
+                        borderColor: res.resultPublished ? 'var(--fm-green)' : 'var(--fm-gold)',
+                      }}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="font-extrabold">{res.examTitle}</div>
+                          <div className="text-[10px]" style={{ color: 'var(--fm-muted)' }}>{res.subject}</div>
+                        </div>
+                        {res.resultPublished ? (
+                          <span className="font-mono-num font-extrabold text-xs px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300">
+                            {res.score}/{res.maxScore} ({res.percentage}%)
+                          </span>
+                        ) : (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300">
+                            {isBn ? '⏳ ক্রিয়েটর রিভিউ চলছে' : '⏳ Pending Review'}
+                          </span>
+                        )}
+                      </div>
+                      {res.resultPublished && (
+                        <>
+                          <div className="text-[11px] font-mono-num flex items-center gap-3">
+                            <span className="text-emerald-400">✓ {res.correctCount}</span>
+                            <span className="text-rose-400">✗ {res.wrongCount}</span>
+                            <button
+                              type="button"
+                              onClick={() => setActivePackId(res.packId)}
+                              className="ml-auto font-bold underline cursor-pointer"
+                              style={{ color: 'var(--fm-cyan)' }}
+                            >
+                              {isBn ? 'ব্যাখ্যাসহ দেখুন' : 'Review Answers'}
+                            </button>
+                          </div>
+                          {res.creatorComment && (
+                            <div className="p-2 rounded-lg text-[11px] border" style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-cyan)' }}>
+                              <strong style={{ color: 'var(--fm-cyan)' }}>{isBn ? 'কমপ্লিমেন্ট:' : 'Comment:'}</strong>{' '}
+                              {res.creatorComment}
+                            </div>
+                          )}
+                        </>
                       )}
                     </div>
-                  );
-                })}
-              </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Study Resource & PDF Library (IndexedDB) */}

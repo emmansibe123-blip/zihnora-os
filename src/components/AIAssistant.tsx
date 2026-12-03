@@ -264,7 +264,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
   const [depth, setDepth] = useState<DepthMode>('board');
   const [subject, setSubject] = useState(state.customSubjects[0] ?? 'Biology');
   const [academicLevel, setAcademicLevel] = useState<AcademicLevel>(state.settings.academicLevel || 'hsc');
-  const [mcqCount, setMcqCount] = useState<5 | 10 | 20>(10);
+  const [mcqCount, setMcqCount] = useState<5 | 10 | 20 | 25 | 30>(10);
   const [prompt, setPrompt] = useState('');
   const [imageAttachment, setImageAttachment] = useState<{
     mimeType: string;
@@ -1367,12 +1367,14 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
                 {mode === 'mcq' && (
                   <select
                     value={mcqCount}
-                    onChange={(e) => setMcqCount(Number(e.target.value) as 5 | 10 | 20)}
+                    onChange={(e) => setMcqCount(Number(e.target.value) as 5 | 10 | 20 | 25 | 30)}
                     className="fm-input sm:col-span-2 px-2.5 py-2.5 text-xs font-bold"
                   >
                     <option value={5}>{isBn ? '৫টি MCQ' : '5 MCQs'}</option>
                     <option value={10}>{isBn ? '১০টি MCQ' : '10 MCQs'}</option>
                     <option value={20}>{isBn ? '২০টি MCQ' : '20 MCQs'}</option>
+                    <option value={25}>{isBn ? '২৫টি MCQ' : '25 MCQs'}</option>
+                    <option value={30}>{isBn ? '৩০টি MCQ (বোর্ড পরীক্ষা)' : '30 MCQs (Board Standard)'}</option>
                   </select>
                 )}
                 {showDepthSelector && (

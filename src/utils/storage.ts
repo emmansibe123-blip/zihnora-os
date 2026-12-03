@@ -394,6 +394,19 @@ export function formatSecondsClock(seconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+export function formatFocusDuration(minutes: number, isBn = false): string {
+  const safeMins = Math.max(0, Math.round(minutes));
+  if (safeMins >= 60) {
+    const hrs = Math.floor(safeMins / 60);
+    const rem = safeMins % 60;
+    if (isBn) {
+      return rem > 0 ? `${hrs} ঘ. ${rem} মি.` : `${hrs} ঘণ্টা`;
+    }
+    return rem > 0 ? `${hrs}h ${rem}m` : `${hrs}h`;
+  }
+  return isBn ? `${safeMins} মি.` : `${safeMins}m`;
+}
+
 export function mergeWithDefaults(parsed: Partial<FocusmateState>): FocusmateState {
   const fallback = createInitialState();
   const salahSettings: SalahSettings = {

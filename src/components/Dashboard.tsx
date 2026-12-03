@@ -46,6 +46,7 @@ import {
   createEmptySalahLog,
   createEmptyWellnessLog,
   daysUntilDate,
+  formatFocusDuration,
   formatSecondsClock,
   getDateKey,
   getRecentDateKeys,
@@ -814,8 +815,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
             <div className="flex flex-wrap items-center gap-2 pt-0.5">
               <span className="text-xs sm:text-sm font-mono-num font-semibold" style={{ color: 'var(--fm-text)' }}>
                 {isBn
-                  ? `${targetMetrics.dailyDone}/${targetMetrics.dailyTarget} মি. (${targetMetrics.dailyPct}%) · স্মার্ট স্কোর ${smartScore.score}/100 · ${state.xp} XP`
-                  : `${targetMetrics.dailyDone}/${targetMetrics.dailyTarget}m (${targetMetrics.dailyPct}%) · Smart Score ${smartScore.score}/100 · ${state.xp} XP`}
+                  ? `${formatFocusDuration(targetMetrics.dailyDone, true)} / ${formatFocusDuration(targetMetrics.dailyTarget, true)} (${targetMetrics.dailyPct}%) · স্মার্ট স্কোর ${smartScore.score}/100 · ${state.xp} XP`
+                  : `${formatFocusDuration(targetMetrics.dailyDone, false)} / ${formatFocusDuration(targetMetrics.dailyTarget, false)} (${targetMetrics.dailyPct}%) · Smart Score ${smartScore.score}/100 · ${state.xp} XP`}
               </span>
             </div>
           </div>
@@ -1043,7 +1044,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
             <Clock className="w-4 h-4" style={{ color: 'var(--fm-accent)' }} />
           </div>
           <div className="mt-2.5 font-mono-num text-2xl sm:text-3xl font-extrabold">
-            {todayStats.focusMinutes} <span className="text-sm font-semibold" style={{ color: 'var(--fm-muted)' }}>min</span>
+            {formatFocusDuration(todayStats.focusMinutes, isBn)}
           </div>
           <div className="mt-2.5 h-1.5 w-full rounded-full overflow-hidden" style={{ background: 'var(--fm-line)' }}>
             <div className="h-full transition-all" style={{ width: `${targetMetrics.dailyPct}%`, background: 'var(--fm-accent)' }} />
@@ -1163,7 +1164,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-bold">{item.label}</span>
                   <span className="font-mono-num font-bold" style={{ color: item.color }}>
-                    {item.done} / {item.goal}m ({item.pct}%)
+                    {formatFocusDuration(item.done, isBn)} / {formatFocusDuration(item.goal, isBn)} ({item.pct}%)
                   </span>
                 </div>
                 <div className="h-2 w-full rounded-full overflow-hidden" style={{ background: 'var(--fm-input)' }}>
@@ -1485,7 +1486,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
             {weeklyBars.map((bar) => (
               <div key={bar.key} className="flex-1 flex flex-col items-center gap-2 h-full justify-end">
                 <span className="font-mono-num text-[10px] font-bold" style={{ color: 'var(--fm-muted)' }}>
-                  {bar.minutes}m
+                  {formatFocusDuration(bar.minutes, isBn)}
                 </span>
                 <div className="w-full max-w-[34px] h-28 rounded-lg overflow-hidden flex items-end" style={{ background: 'var(--fm-input)' }}>
                   <div
@@ -1589,7 +1590,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                       <div className="flex items-center justify-between text-xs">
                         <span className="font-semibold truncate pr-2">{subj}</span>
                         <span className="font-mono-num font-bold" style={{ color: 'var(--fm-cyan)' }}>
-                          {mins}m
+                          {formatFocusDuration(mins, isBn)}
                         </span>
                       </div>
                       <div className="h-1.5 w-full rounded-full overflow-hidden" style={{ background: 'var(--fm-input)' }}>

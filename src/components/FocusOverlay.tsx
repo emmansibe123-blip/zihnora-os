@@ -42,6 +42,8 @@ interface FocusOverlayProps {
   onSkipBreak: () => void;
   onExitConfirmed: () => void;
   onResumeSession: () => void;
+  onTogglePauseSession: () => void;
+  onMinimizeSession?: () => void;
   onSaveQuickNote: (text: string, subject: string) => void;
   onSetAmbient: (type: AmbientSoundType) => void;
   onTabLeave: () => void;
@@ -65,6 +67,8 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
   onSkipBreak,
   onExitConfirmed,
   onResumeSession,
+  onTogglePauseSession,
+  onMinimizeSession,
   onSaveQuickNote,
   onSetAmbient,
   onTabLeave,
@@ -107,6 +111,7 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
   const lockSecondsLeft = exitLockUntil ? Math.max(0, Math.ceil((exitLockUntil - lockNowMs) / 1000)) : 0;
   const isGateLocked = lockSecondsLeft > 0;
   const isPaused = session.pausedAt !== null;
+  const isManualPause = isPaused && session.pausedReason === 'manual';
   const isOnlineClass = session.mode === 'online-class';
 
   useEffect(() => {
@@ -247,7 +252,7 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
       onSkipBreak();
       return;
     }
-    if (!settings.exitChallengeEnabled && !session.strictScheduleMode) {
+    if (!session.strictScheduleMode) {
       onExitConfirmed();
       return;
     }
@@ -399,7 +404,9 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
               style={{ color: 'var(--fm-muted)' }}
             >
               {isPaused
-                ? isBn ? 'সালাত বিরতি চলছে' : 'PAUSED FOR SALAH'
+                ? isManualPause
+                  ? isBn ? 'টাইমার পজ করা আছে' : 'TIMER PAUSED'
+                  : isBn ? 'সালাত বিরতি চলছে' : 'PAUSED FOR SALAH'
                 : session.phase === 'break'
                   ? isBn ? 'বিশ্রামের সময়' : 'RECHARGE PHASE'
                   : isBn ? 'অবিচল মনোযোগ' : 'STAY LOCKED IN'}
@@ -413,8 +420,8 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
           </div>
         </div>
 
-        {/* Auto Prayer Pause Card */}
-        {isPaused && (
+        {/* Auto Prayer Pause or Manual Pause Card */}
+        {isPaused && !isManualPause && (
           <div
             className="mt-6 p-5 rounded-2xl border max-w-md w-full space-y-3"
             style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-green)' }}
@@ -440,6 +447,23 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
               <Play className="w-3.5 h-3.5" />
               <span>{isBn ? 'সালাত শেষে পড়া পুনরায় শুরু করুন' : 'Resume Focus Session'}</span>
             </button>
+          </div>
+        )}
+
+        {isManualPause && (
+          <div
+            className="mt-6 p-4 rounded-2xl border max-w-md w-full space-y-2.5"
+            style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-gold)' }}
+          >
+            <div className="flex items-center justify-center gap-2 text-sm font-extrabold" style={{ color: 'var(--fm-gold)' }}>
+              <Pause className="w-4 h-4" />
+              <span>{isBn ? 'টাইমার সাময়িকভাবে পজ করা হয়েছে' : 'Timer Paused (No Lock Active)'}</span>
+            </div>
+            <p className="text-xs" style={{ color: 'var(--fm-muted)' }}>
+              {isBn
+                ? 'চাইলে যেকোনো সময় টাইমার পুনরায় চালু করতে অথবা বন্ধ করতে পারেন।'
+                : 'Resume right where you left off or turn the timer off anytime.'}
+            </p>
           </div>
         )}
 
@@ -487,11 +511,38 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
 
       {/* Bottom Controls */}
       <div className="flex flex-wrap items-center justify-center gap-3">
+        {!session.strictScheduleMode && (
+          <button
+            type="button"
+            onClick={onTogglePauseSession}
+            className="fm-btn-primary px-5 py-2.5 text-xs font-bold flex items-center gap-2 cursor-pointer"
+          >
+            {isPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
+            <span>
+              {isPaused
+                ? isBn ? 'টাইমার চালু করুন' : 'Resume Timer'
+                : isBn ? 'টাইমার পজ করুন' : 'Pause Timer'}
+            </span>
+          </button>
+        )}
+
+        {!session.strictScheduleMode && onMinimizeSession && (
+          <button
+            type="button"
+            onClick={onMinimizeSession}
+            className="fm-btn-secondary px-5 py-2.5 text-xs font-bold flex items-center gap-2 cursor-pointer"
+            style={{ color: 'var(--fm-cyan)' }}
+          >
+            <Minimize2 className="w-4 h-4" />
+            <span>{isBn ? 'ছোট করে সবখানে ব্যবহার করুন' : 'Minimize & Use App'}</span>
+          </button>
+        )}
+
         {session.phase === 'break' ? (
           <button
             type="button"
             onClick={onSkipBreak}
-            className="fm-btn-primary px-5 py-2.5 text-xs flex items-center gap-2 cursor-pointer"
+            className="fm-btn-secondary px-5 py-2.5 text-xs font-bold flex items-center gap-2 cursor-pointer"
           >
             <Play className="w-3.5 h-3.5" />
             <span>{isBn ? 'ব্রেক শেষ করুন' : 'End Break & Finish'}</span>
@@ -505,9 +556,9 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
           >
             <ShieldAlert className="w-4 h-4" />
             <span>
-              {settings.exitChallengeEnabled || session.strictScheduleMode
+              {session.strictScheduleMode
                 ? isBn ? 'সময়ের আগে বের হতে চ্যালেঞ্জ সমাধান করুন' : 'Exit Early (Solve Challenge Gate)'
-                : isBn ? 'সেশন শেষ করুন' : 'End Focus Early'}
+                : isBn ? 'টাইমার বন্ধ করুন' : 'Stop / Turn Off Timer'}
             </span>
           </button>
         )}

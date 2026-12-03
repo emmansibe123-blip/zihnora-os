@@ -46,6 +46,7 @@ import {
 import {
   getLocalDateKey,
   publishLiveAnnouncementToFirestore,
+  publishReviewedExamResult,
   subscribeExamResults,
   subscribeLiveAnnouncement,
   subscribeStudentAttendance,
@@ -313,12 +314,92 @@ export function splitRawQuestions(text: string): string[] {
   return blankLineBlocks.length > 0 ? blankLineBlocks : [clean];
 }
 
-// Smart parser for Text, Markdown, CSV, and JSON with LaTeX preservation
+export function extractAnswerAndExplanationFromBody(body: string): { ansLetter: string; explanation: string } {
+  const text = String(body || '').trim();
+  if (!text) return { ansLetter: '', explanation: '' };
+
+  // 1. Remove leading [উত্তর | উত্তরমালা | সঠিক উত্তর | ans | answer]
+  let work = text.replace(/^(?:\[|\()? *(?:উত্তর(?:\s*মালা|\s*পত্র)?|সঠিক(?:\s*উত্তর)?|ans(?:wer)?)\s*[:\-\.\]]*\s*/i, '').trim();
+
+  // 2. Extract answer token (ক, খ, গ, ঘ, A, B, C, D, 1, 2, 3, 4)
+  let ansLetter = '';
+  const tokenMatch = work.match(/^[\(\[]?([A-Da-dক-ঘ1-4])[\)\]\.\:\-]?\s*(?:[-–—:\.]\s*)?/);
+  if (tokenMatch) {
+    ansLetter = tokenMatch[1];
+    work = work.slice(tokenMatch[0].length).trim();
+  }
+
+  // 3. Remove leading [ব্যাখ্যা | explanation | exp | সমাধান | solution | কারণ]
+  work = work.replace(/^(?:\[|\()? *(?:ব্যাখ্যা(?:\s*মালা)?|explanation|exp|সমাধান|solution|কারণ)\s*[:\-\.\]]*\s*/i, '').trim();
+
+  const explanation = work || text;
+  return { ansLetter, explanation };
+}
+
+export function splitDocAndExplanations(rawText: string): { questionsText: string; bulkExpText: string } {
+  const clean = String(rawText || '').replace(/\r\n/g, '\n').trim();
+  const splitHeaderRegex =
+    /(?:^|\n)\s*(?:[-=*#~]{3,}\s*)?(?:উত্তর(?:\s*মালা|\s*ও\s*ব্যাখ্যা|\s*পত্র)?|ব্যাখ্যা(?:\s*মালা)?|সমাধান|answer\s*keys?|answers?\s*(?:&|and)\s*explanations?|explanations?|solutions?)(?!\s*(?:কর|করুন|দাও|হলো|বলতে|কী|কি|হলে))\s*[:\-\n]/i;
+
+  const match = clean.match(splitHeaderRegex);
+  if (!match) {
+    return { questionsText: clean, bulkExpText: '' };
+  }
+
+  const idx = match.index!;
+  const questionsText = clean.slice(0, idx).trim();
+  const bulkExpText = clean.slice(idx + match[0].length).trim();
+  return { questionsText, bulkExpText };
+}
+
+export function parseBulkExplanations(
+  expText: string
+): Map<number, { raw: string; ansLetter: string; explanation: string }> {
+  const clean = String(expText || '').replace(/\r\n/g, '\n').trim();
+  const map = new Map<number, { raw: string; ansLetter: string; explanation: string }>();
+  if (!clean) return map;
+
+  const regex = /(?:^|[\s\n]+)(?:Q?\d{1,4}|[০-৯]{1,4})[\.\)]\s*/gi;
+  const matches = [...clean.matchAll(regex)];
+
+  if (matches.length > 0) {
+    for (let i = 0; i < matches.length; i++) {
+      const matchText = matches[i][0];
+      const numMatch = matchText.match(/\d+|[০-৯]+/);
+      let num = i + 1;
+      if (numMatch) {
+        const enNum = numMatch[0].replace(/[০-৯]/g, (d) => String('০১২৩৪৫৬৭৮৯'.indexOf(d)));
+        num = parseInt(enNum, 10);
+      }
+
+      const start = matches[i].index! + matches[i][0].length;
+      const end = i + 1 < matches.length ? matches[i + 1].index : clean.length;
+      const body = clean.slice(start, end).trim();
+
+      const { ansLetter, explanation } = extractAnswerAndExplanationFromBody(body);
+      map.set(num, { raw: body, ansLetter, explanation });
+    }
+  } else {
+    const lines = clean.split('\n').map((l) => l.trim()).filter(Boolean);
+    lines.forEach((l, idx) => {
+      const { ansLetter, explanation } = extractAnswerAndExplanationFromBody(l);
+      map.set(idx + 1, { raw: l, ansLetter, explanation });
+    });
+  }
+
+  return map;
+}
+
+// Smart parser for Text, Markdown, CSV, and JSON with LaTeX preservation & Bulk Explanations
 export function parseRawContentToItems(
   rawText: string,
-  targetType: CreatorContentType
+  targetType: CreatorContentType,
+  externalBulkExp?: string
 ): CreatorQuestionItem[] {
-  const clean = rawText.replace(/\r\n/g, '\n').trim();
+  const { questionsText, bulkExpText: docBulkExp } = splitDocAndExplanations(rawText);
+  const combinedBulkExp = (externalBulkExp && externalBulkExp.trim()) ? externalBulkExp.trim() : docBulkExp;
+  const bulkExpMap = parseBulkExplanations(combinedBulkExp);
+  const clean = (questionsText || rawText).replace(/\r\n/g, '\n').trim();
   if (!clean) return [];
 
   // 1. JSON Import Check
@@ -348,6 +429,10 @@ export function parseRawContentToItems(
                 : ['Option A', 'Option B', 'Option C', 'Option D'];
           }
 
+          const qNum = idx + 1;
+          const bulkItem = bulkExpMap.get(qNum);
+          const finalExp = (row.explanation ? String(row.explanation) : undefined) || (bulkItem ? bulkItem.explanation : undefined);
+
           return {
             id: `citem-${Date.now()}-${idx}`,
             type: (row.type as CreatorContentType) || targetType,
@@ -356,7 +441,7 @@ export function parseRawContentToItems(
             correctIndex,
             answer: ans || (opts && opts[correctIndex] ? opts[correctIndex] : ''),
             subQuestions: Array.isArray(row.subQuestions) ? row.subQuestions.map(String) : undefined,
-            explanation: row.explanation ? String(row.explanation) : undefined,
+            explanation: finalExp,
           };
         });
       }
@@ -379,6 +464,9 @@ export function parseRawContentToItems(
         else if (rawAns === 'C' || rawAns === '2' || rawAns === 'গ') correctIndex = 2;
         else if (rawAns === 'D' || rawAns === '3' || rawAns === 'ঘ') correctIndex = 3;
         const options = cols.slice(1, 5).map(stripLeadingOptionMarker);
+        const qNum = i + 1;
+        const bulkItem = bulkExpMap.get(qNum);
+        const finalExp = cols[6] || (bulkItem ? bulkItem.explanation : '');
         csvItems.push({
           id: `citem-${Date.now()}-${i}`,
           type: 'mcq',
@@ -386,7 +474,7 @@ export function parseRawContentToItems(
           options,
           correctIndex,
           answer: options[correctIndex] || '',
-          explanation: cols[6] || '',
+          explanation: finalExp,
         });
       }
     }
@@ -445,14 +533,33 @@ export function parseRawContentToItems(
           options.push(options.length === 2 ? 'অপশন ৩' : 'অপশন ৪');
         }
         const finalOpts = options.slice(0, 4);
+
+        // Bind bulk explanation if provided serial-wise
+        const qNum = idx + 1;
+        const bulkEntry = bulkExpMap.get(qNum);
+
+        let finalCorrectIndex = parsedMcq.correctIndex;
+        if (bulkEntry && bulkEntry.ansLetter) {
+          const valUpper = bulkEntry.ansLetter.toUpperCase();
+          if (/^[Bখ2২]/.test(valUpper)) finalCorrectIndex = 1;
+          else if (/^[Cগ3৩]/.test(valUpper)) finalCorrectIndex = 2;
+          else if (/^[Dঘ4৪]/.test(valUpper)) finalCorrectIndex = 3;
+          else if (/^[Aক1১]/.test(valUpper)) finalCorrectIndex = 0;
+        }
+
+        const finalExp =
+          (bulkEntry?.explanation && bulkEntry.explanation !== bulkEntry.ansLetter ? bulkEntry.explanation : '') ||
+          parsedMcq.explanation ||
+          (bulkEntry ? bulkEntry.explanation : undefined);
+
         items.push({
           id: `citem-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
           type: 'mcq',
           question: qText || `Question ${idx + 1}`,
           options: finalOpts,
-          correctIndex: parsedMcq.correctIndex,
-          answer: finalOpts[parsedMcq.correctIndex] || finalOpts[0],
-          explanation: parsedMcq.explanation || undefined,
+          correctIndex: finalCorrectIndex,
+          answer: finalOpts[finalCorrectIndex] || finalOpts[0],
+          explanation: finalExp,
         });
       }
     });
@@ -507,6 +614,10 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
   const [examResults, setExamResults] = useState<ExamResultRecord[]>([]);
   const [resultExamFilter, setResultExamFilter] = useState<string>('ALL');
   const [resultSearch, setResultSearch] = useState('');
+  const [examComments, setExamComments] = useState<Record<string, string>>({});
+  const [publishingResultId, setPublishingResultId] = useState<string | null>(null);
+  const [bulkPublishingResults, setBulkPublishingResults] = useState(false);
+  const [reviewingResultRow, setReviewingResultRow] = useState<ExamResultRecord | null>(null);
   const [liveNotice, setLiveNotice] = useState<LiveAnnouncement | null>(null);
   const [noticeTitle, setNoticeTitle] = useState('');
   const [noticeMessage, setNoticeMessage] = useState('');
@@ -521,14 +632,17 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
   const [level, setLevel] = useState<AcademicLevel>('hsc');
   const [batchTag, setBatchTag] = useState('Public / All');
   const [contentType, setContentType] = useState<CreatorContentType>('mcq');
+  const [packMode, setPackMode] = useState<'study' | 'exam'>('exam');
   const [rawText, setRawText] = useState('');
+  const [bulkExplanationsText, setBulkExplanationsText] = useState('');
+  const [showBulkExpBox, setShowBulkExpBox] = useState(false);
   const [sourceFileName, setSourceFileName] = useState<string>('');
   const [previewItems, setPreviewItems] = useState<CreatorQuestionItem[]>([]);
   const [statusMsg, setStatusMsg] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
   const [ocrBusy, setOcrBusy] = useState(false);
 
   // Exam Settings
-  const [examDuration, setExamDuration] = useState<number>(15);
+  const [examDuration, setExamDuration] = useState<number>(30);
   const [examMarks, setExamMarks] = useState<number>(1);
   const [examNegative, setExamNegative] = useState<number>(0.25);
   const [examShuffle, setExamShuffle] = useState<boolean>(true);
@@ -539,6 +653,7 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
   const [aiCount, setAiCount] = useState<number>(10);
   const [aiCustomPrompt, setAiCustomPrompt] = useState('');
   const [aiBusy, setAiBusy] = useState(false);
+  const [aiProgressText, setAiProgressText] = useState('');
 
   // Dynamic Batch Manager States
   const [allBatchesList, setAllBatchesList] = useState<BatchCatalogItem[]>(() => getAllBatches());
@@ -584,13 +699,17 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
 
   // Handle parsing text into preview items
   const handleAutoConvert = () => {
-    const parsed = parseRawContentToItems(rawText, contentType);
+    const parsed = parseRawContentToItems(rawText, contentType, bulkExplanationsText);
     setPreviewItems(parsed);
     if (parsed.length > 0) {
+      if (!packId && contentType === 'mcq' && parsed.length > 40) {
+        setPackMode('study');
+      }
+      const expCount = parsed.filter((it) => Boolean(it.explanation && it.explanation.trim())).length;
       setStatusMsg({
         text: isBn
-          ? `${parsed.length}টি ${contentType.toUpperCase()} আইটেম সফলভাবে কনভার্ট হয়েছে!`
-          : `Successfully converted ${parsed.length} ${contentType.toUpperCase()} items!`,
+          ? `${parsed.length}টি ${contentType.toUpperCase()} আইটেম সফলভাবে কনভার্ট হয়েছে${expCount > 0 ? ` (${expCount}টিতে ব্যাখ্যা যুক্ত হয়েছে)` : ''}!`
+          : `Successfully converted ${parsed.length} ${contentType.toUpperCase()} items${expCount > 0 ? ` (${expCount} with explanations)` : ''}!`,
         type: 'success',
       });
     } else {
@@ -644,8 +763,11 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
         txt = await file.text();
       }
       setRawText(txt);
-      const parsed = parseRawContentToItems(txt, contentType);
+      const parsed = parseRawContentToItems(txt, contentType, bulkExplanationsText);
       setPreviewItems(parsed);
+      if (!packId && contentType === 'mcq' && parsed.length > 40) {
+        setPackMode('study');
+      }
       setStatusMsg({
         text: isBn
           ? `${file.name} থেকে ${parsed.length}টি আইটেম অটো-কনভার্ট হয়েছে!`
@@ -770,7 +892,7 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
     }
   };
 
-  // Handle AI Question Generation
+  // Handle AI Question Generation (supports up to 50+ MCQs via reliable sequential batching)
   const handleGenerateWithAI = async () => {
     if (!aiTopic.trim()) {
       setStatusMsg({
@@ -781,59 +903,102 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
     }
 
     setAiBusy(true);
+    setAiProgressText('');
     setStatusMsg(null);
 
     try {
-      const typeDirective =
-        contentType === 'sq'
-          ? `Generate ${aiCount} crisp Bangladeshi board-standard Short Questions (SQ) with direct model answers separated by blank lines.`
-          : '';
-      const promptCombined = `${aiTopic.trim()}${aiCustomPrompt.trim() ? `. Focus: ${aiCustomPrompt.trim()}` : ''}${typeDirective ? `. ${typeDirective}` : ''}`;
-      const res = await fetch(`${API_BASE}/api/ai/assist`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mode: contentType === 'mcq' ? 'mcq' : contentType === 'cq' ? 'cq' : 'notes',
-          subject,
-          academicLevel: level,
-          language: isBn ? 'bn' : 'en',
-          count: aiCount,
-          prompt: promptCombined,
-        }),
-      });
+      const targetMode = contentType === 'mcq' ? 'mcq' : contentType === 'cq' ? 'cq' : 'notes';
 
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data?.error || `AI Server responded with ${res.status}`);
-      }
+      if (targetMode === 'mcq') {
+        // Chunk requests > 18 to avoid Gemini token truncation / serverless timeout
+        const batchSizes: number[] = [];
+        let remaining = aiCount;
+        while (remaining > 0) {
+          const chunk = Math.min(18, remaining);
+          batchSizes.push(chunk);
+          remaining -= chunk;
+        }
 
-      const rawQuestions = Array.isArray(data?.questions)
-        ? data.questions
-        : Array.isArray(data?.mcqs)
-          ? data.mcqs
-          : null;
+        const collected: CreatorQuestionItem[] = [];
+        const seenStems = new Set<string>();
 
-      if (contentType === 'mcq' && rawQuestions && rawQuestions.length > 0) {
-        const generatedItems: CreatorQuestionItem[] = rawQuestions.map((q: any, i: number) => {
-          const opts: string[] = Array.isArray(q.options) && q.options.length >= 2
-            ? q.options.slice(0, 4)
-            : ['অপশন ক', 'অপশন খ', 'অপশন গ', 'অপশন ঘ'];
-          while (opts.length < 4) opts.push('—');
-          const correctIdx = typeof q.correctIndex === 'number' ? q.correctIndex : 0;
-          return {
-            id: `ai-item-${Date.now()}-${i}`,
-            type: 'mcq',
-            question: q.question || `Question ${i + 1}`,
-            options: opts,
-            correctIndex: correctIdx,
-            answer: opts[correctIdx] || opts[0],
-            explanation: q.explanation || '',
-          };
-        });
+        for (let bIdx = 0; bIdx < batchSizes.length; bIdx++) {
+          const batchCount = batchSizes[bIdx];
+          setAiProgressText(
+            isBn
+              ? `AI প্রশ্ন তৈরি করছে (${collected.length}/${aiCount})... ধাপ ${bIdx + 1}/${batchSizes.length}`
+              : `Generating MCQs (${collected.length}/${aiCount})... Batch ${bIdx + 1}/${batchSizes.length}`
+          );
 
-        setPreviewItems(generatedItems);
-        // Also build readable text in the editor
-        const formattedText = generatedItems
+          const avoidList = collected
+            .slice(-24)
+            .map((item) => item.question.slice(0, 80))
+            .join(' | ');
+          const batchPrompt = `${aiTopic.trim()}${aiCustomPrompt.trim() ? `. Focus: ${aiCustomPrompt.trim()}` : ''}${
+            avoidList
+              ? `. Generate ${batchCount} fresh, unique MCQs WITHOUT repeating these previous questions: [${avoidList}]`
+              : ''
+          }`;
+
+          const res = await fetch(`${API_BASE}/api/ai/assist`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              mode: 'mcq',
+              subject,
+              academicLevel: level,
+              language: isBn ? 'bn' : 'en',
+              count: batchCount,
+              prompt: batchPrompt,
+            }),
+          });
+
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error(data?.error || `AI Server responded with ${res.status}`);
+          }
+
+          const rawQuestions = Array.isArray(data?.questions)
+            ? data.questions
+            : Array.isArray(data?.mcqs)
+              ? data.mcqs
+              : [];
+
+          rawQuestions.forEach((q: any, i: number) => {
+            const stem = String(q.question || '').trim();
+            const normStem = stem.toLowerCase().replace(/\s+/g, ' ');
+            if (!stem || seenStems.has(normStem)) return;
+            seenStems.add(normStem);
+
+            const opts: string[] =
+              Array.isArray(q.options) && q.options.length >= 2
+                ? q.options.slice(0, 4).map((o: unknown) => stripLeadingOptionMarker(String(o)))
+                : ['অপশন ক', 'অপশন খ', 'অপশন গ', 'অপশন ঘ'];
+            while (opts.length < 4) opts.push('—');
+            const correctIdx =
+              typeof q.correctIndex === 'number' && q.correctIndex >= 0 && q.correctIndex <= 3
+                ? q.correctIndex
+                : 0;
+
+            collected.push({
+              id: `ai-item-${Date.now()}-${bIdx}-${i}`,
+              type: 'mcq',
+              question: stem,
+              options: opts,
+              correctIndex: correctIdx,
+              answer: opts[correctIdx] || opts[0],
+              explanation: q.explanation || '',
+            });
+          });
+        }
+
+        const finalItems = collected.slice(0, aiCount);
+        if (finalItems.length === 0) {
+          throw new Error(isBn ? 'AI থেকে কোনো কনটেন্ট পাওয়া যায়নি।' : 'AI returned empty content.');
+        }
+
+        setPreviewItems(finalItems);
+        const formattedText = finalItems
           .map((item, idx) => {
             const letter = ['A', 'B', 'C', 'D'][item.correctIndex ?? 0] || 'A';
             return `${idx + 1}. ${item.question}\nA) ${item.options?.[0]}\nB) ${item.options?.[1]}\nC) ${item.options?.[2]}\nD) ${item.options?.[3]}\nAns: ${letter}\nExp: ${item.explanation || ''}`;
@@ -841,31 +1006,62 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
           .join('\n\n');
         setRawText(formattedText);
         if (!title.trim()) {
-          setTitle(`${aiTopic.trim()} — ${aiCount} MCQ`);
+          setTitle(`${aiTopic.trim()} — ${finalItems.length} MCQ`);
+        }
+        if (finalItems.length > 40) {
+          setPackMode('study');
+        } else {
+          setPackMode('exam');
+          setExamDuration(Math.max(15, finalItems.length));
         }
         setStudioTab('editor');
         setStatusMsg({
           text: isBn
-            ? `AI সফলভাবে ${generatedItems.length}টি প্রশ্ন তৈরি করেছে! নিচে প্রিভিউ ও এডিট করুন।`
-            : `AI generated ${generatedItems.length} questions! Review and edit below.`,
-          type: 'success',
-        });
-      } else if (data?.text) {
-        const parsed = parseRawContentToItems(data.text, contentType);
-        setRawText(data.text);
-        setPreviewItems(parsed);
-        if (!title.trim()) {
-          setTitle(`${aiTopic.trim()} — ${contentType.toUpperCase()}`);
-        }
-        setStudioTab('editor');
-        setStatusMsg({
-          text: isBn
-            ? `AI থেকে ${parsed.length}টি ${contentType.toUpperCase()} কনটেন্ট প্রস্তুত হয়েছে!`
-            : `Generated ${parsed.length} ${contentType.toUpperCase()} items from AI!`,
+            ? `AI সফলভাবে ${finalItems.length}টি ইউনিক MCQ প্রশ্ন তৈরি করেছে! নিচে প্রিভিউ ও এডিট করুন।`
+            : `AI generated ${finalItems.length} unique MCQs! Review and edit below.`,
           type: 'success',
         });
       } else {
-        throw new Error(isBn ? 'AI থেকে কোনো কনটেন্ট পাওয়া যায়নি।' : 'AI returned empty content.');
+        const typeDirective =
+          contentType === 'sq'
+            ? `Generate ${aiCount} crisp Bangladeshi board-standard Short Questions (SQ) with direct model answers separated by blank lines.`
+            : '';
+        const promptCombined = `${aiTopic.trim()}${aiCustomPrompt.trim() ? `. Focus: ${aiCustomPrompt.trim()}` : ''}${typeDirective ? `. ${typeDirective}` : ''}`;
+        const res = await fetch(`${API_BASE}/api/ai/assist`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mode: targetMode,
+            subject,
+            academicLevel: level,
+            language: isBn ? 'bn' : 'en',
+            count: aiCount,
+            prompt: promptCombined,
+          }),
+        });
+
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data?.error || `AI Server responded with ${res.status}`);
+        }
+
+        if (data?.text) {
+          const parsed = parseRawContentToItems(data.text, contentType);
+          setRawText(data.text);
+          setPreviewItems(parsed);
+          if (!title.trim()) {
+            setTitle(`${aiTopic.trim()} — ${contentType.toUpperCase()}`);
+          }
+          setStudioTab('editor');
+          setStatusMsg({
+            text: isBn
+              ? `AI থেকে ${parsed.length}টি ${contentType.toUpperCase()} কনটেন্ট প্রস্তুত হয়েছে!`
+              : `Generated ${parsed.length} ${contentType.toUpperCase()} items from AI!`,
+            type: 'success',
+          });
+        } else {
+          throw new Error(isBn ? 'AI থেকে কোনো কনটেন্ট পাওয়া যায়নি।' : 'AI returned empty content.');
+        }
       }
     } catch (err) {
       console.error(err);
@@ -880,6 +1076,7 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
       });
     } finally {
       setAiBusy(false);
+      setAiProgressText('');
     }
   };
 
@@ -973,6 +1170,9 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
     setEditingCreatedAt(null);
     setTitle('');
     setRawText('');
+    setBulkExplanationsText('');
+    setShowBulkExpBox(false);
+    setPackMode('exam');
     setSourceFileName('');
     setPreviewItems([]);
     setStatusMsg(null);
@@ -981,7 +1181,10 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
   // Publish / Save Pack
   const handlePublishPack = (forcedStatus?: 'published' | 'draft') => {
     const finalStatus = forcedStatus || packStatus;
-    const items = previewItems.length > 0 ? previewItems : parseRawContentToItems(rawText, contentType);
+    const items =
+      previewItems.length > 0
+        ? previewItems
+        : parseRawContentToItems(rawText, contentType, bulkExplanationsText);
 
     if (!title.trim() || items.length === 0) {
       setStatusMsg({
@@ -998,6 +1201,8 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
       shuffleOptions: examShuffle,
     };
 
+    const effectiveMode: 'study' | 'exam' = contentType === 'mcq' ? packMode : 'study';
+
     const nowMs = Date.now();
     const pack: CreatorContentPack = {
       id: packId || `pack-${nowMs}`,
@@ -1006,6 +1211,7 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
       level,
       batchTag: batchTag.trim() || 'Public / All',
       contentType,
+      packMode: effectiveMode,
       items,
       rawSourceName: sourceFileName || undefined,
       examSettings,
@@ -1019,6 +1225,8 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
     setEditingCreatedAt(null);
     setTitle('');
     setRawText('');
+    setBulkExplanationsText('');
+    setShowBulkExpBox(false);
     setSourceFileName('');
     setPreviewItems([]);
     setStatusMsg({
@@ -1040,6 +1248,9 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
     setLevel(p.level);
     setBatchTag(p.batchTag);
     setContentType(p.contentType);
+    setPackMode(p.packMode || (p.contentType === 'mcq' && p.items.length > 40 ? 'study' : 'exam'));
+    setBulkExplanationsText('');
+    setShowBulkExpBox(false);
     setPreviewItems(p.items);
     const restoredRaw = p.items
       .map((item, idx) => {
@@ -1053,7 +1264,7 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
       .join('\n\n');
     setRawText(restoredRaw);
     if (p.examSettings) {
-      setExamDuration(p.examSettings.durationMinutes || 15);
+      setExamDuration(p.examSettings.durationMinutes || 30);
       setExamMarks(p.examSettings.marksPerQuestion || 1);
       setExamNegative(p.examSettings.negativeMarks ?? 0.25);
       setExamShuffle(Boolean(p.examSettings.shuffleOptions));
@@ -1541,136 +1752,366 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
           </div>
         )}
 
-        {/* TAB 5: Live Exam Results & Merit List Leaderboard */}
-        {studioTab === 'results' && (
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[240px]">
-                <select
-                  value={resultExamFilter}
-                  onChange={(e) => setResultExamFilter(e.target.value)}
-                  className="fm-input px-3 py-1.5 text-xs font-semibold max-w-xs"
-                >
-                  <option value="ALL">{isBn ? 'সব পরীক্ষা (All Exams)' : 'All Exams'}</option>
-                  {distinctExamTitles.map((exTitle) => (
-                    <option key={exTitle} value={exTitle}>
-                      {exTitle}
-                    </option>
-                  ))}
-                </select>
-                <div className="relative flex-1 max-w-xs">
-                  <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--fm-muted)' }} />
-                  <input
-                    type="text"
-                    value={resultSearch}
-                    onChange={(e) => setResultSearch(e.target.value)}
-                    placeholder={isBn ? 'শিক্ষার্থী বা বিষয় খুঁজুন...' : 'Search student or subject...'}
-                    className="fm-input w-full pl-8 pr-3 py-1.5 text-xs"
-                  />
+        {/* TAB 5: Live Exam Results, Answer Sheet Review & Publish Workflow */}
+        {studioTab === 'results' && (() => {
+          const pendingResults = filteredExamResults.filter((r) => !r.resultPublished);
+          const reviewedPack = reviewingResultRow
+            ? packs.find((pk) => pk.id === reviewingResultRow.packId)
+            : null;
+
+          const handlePublishSingleResult = async (row: ExamResultRecord, publishState: boolean) => {
+            if (!creatorUser || !cloudSyncReady) return;
+            setPublishingResultId(row.id);
+            try {
+              const comment = (examComments[row.id] ?? row.creatorComment ?? '').trim();
+              await publishReviewedExamResult(
+                row.id,
+                { resultPublished: publishState, creatorComment: comment },
+                creatorUser
+              );
+              setStatusMsg({
+                text: publishState
+                  ? isBn
+                    ? `✅ ${row.studentName}-এর রেজাল্ট ও কমপ্লিমেন্ট পাবলিশ হয়েছে!`
+                    : `✅ Published result & feedback for ${row.studentName}!`
+                  : isBn
+                    ? `${row.studentName}-এর রেজাল্ট আনপাবলিশ করা হয়েছে।`
+                    : `Unpublished result for ${row.studentName}.`,
+                type: 'success',
+              });
+            } catch {
+              setStatusMsg({
+                text: isBn ? 'রেজাল্ট আপডেট করতে সমস্যা হয়েছে।' : 'Failed to update exam result.',
+                type: 'error',
+              });
+            } finally {
+              setPublishingResultId(null);
+            }
+          };
+
+          const handlePublishAllPending = async () => {
+            if (!creatorUser || !cloudSyncReady || pendingResults.length === 0) return;
+            setBulkPublishingResults(true);
+            try {
+              for (const row of pendingResults) {
+                const comment = (examComments[row.id] ?? row.creatorComment ?? '').trim();
+                await publishReviewedExamResult(
+                  row.id,
+                  { resultPublished: true, creatorComment: comment },
+                  creatorUser
+                );
+              }
+              setStatusMsg({
+                text: isBn
+                  ? `✅ মোট ${pendingResults.length}টি অপেক্ষমাণ রেজাল্ট একসাথে পাবলিশ করা হয়েছে!`
+                  : `✅ Published all ${pendingResults.length} pending results!`,
+                type: 'success',
+              });
+            } catch {
+              setStatusMsg({
+                text: isBn ? 'সব রেজাল্ট পাবলিশ করতে সমস্যা হয়েছে।' : 'Failed while publishing results.',
+                type: 'error',
+              });
+            } finally {
+              setBulkPublishingResults(false);
+            }
+          };
+
+          return (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[240px]">
+                  <select
+                    value={resultExamFilter}
+                    onChange={(e) => setResultExamFilter(e.target.value)}
+                    className="fm-input px-3 py-1.5 text-xs font-semibold max-w-xs"
+                  >
+                    <option value="ALL">{isBn ? 'সব পরীক্ষা (All Exams)' : 'All Exams'}</option>
+                    {distinctExamTitles.map((exTitle) => (
+                      <option key={exTitle} value={exTitle}>
+                        {exTitle}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="relative flex-1 max-w-xs">
+                    <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--fm-muted)' }} />
+                    <input
+                      type="text"
+                      value={resultSearch}
+                      onChange={(e) => setResultSearch(e.target.value)}
+                      placeholder={isBn ? 'শিক্ষার্থী বা বিষয় খুঁজুন...' : 'Search student or subject...'}
+                      className="fm-input w-full pl-8 pr-3 py-1.5 text-xs"
+                    />
+                  </div>
+                  <span
+                    className="text-[11px] font-bold px-2.5 py-1 rounded-full border"
+                    style={{
+                      background: pendingResults.length > 0 ? 'rgba(250, 204, 21, 0.12)' : 'rgba(78, 205, 196, 0.12)',
+                      borderColor: pendingResults.length > 0 ? 'var(--fm-gold)' : 'var(--fm-green)',
+                      color: pendingResults.length > 0 ? 'var(--fm-gold)' : 'var(--fm-green)',
+                    }}
+                  >
+                    {pendingResults.length > 0
+                      ? isBn ? `⏳ রিভিউ বাকি: ${pendingResults.length}` : `⏳ Pending Review: ${pendingResults.length}`
+                      : isBn ? '✅ সব রিভিউ সম্পন্ন' : '✅ All Reviewed'}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {pendingResults.length > 0 && cloudSyncReady && (
+                    <button
+                      type="button"
+                      disabled={bulkPublishingResults}
+                      onClick={() => void handlePublishAllPending()}
+                      className="fm-btn-secondary px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                      style={{ borderColor: 'var(--fm-green)', color: 'var(--fm-green)' }}
+                    >
+                      {bulkPublishingResults ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+                      <span>{isBn ? `সব (${pendingResults.length}) পাবলিশ করুন` : `Publish All (${pendingResults.length})`}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      downloadUtf8Csv(
+                        `zihnora_merit_list_${todayKey}.csv`,
+                        ['Rank', 'Student Name', 'Masked Gmail', 'Exam Title', 'Subject', 'Score', 'Max Score', 'Correct', 'Wrong', 'Percentage (%)', 'Published', 'Creator Comment', 'Duration (sec)', 'Submitted At'],
+                        filteredExamResults.map((r, idx) => [
+                          formatOrdinalRank(idx + 1),
+                          r.studentName,
+                          r.maskedEmail,
+                          r.examTitle,
+                          r.subject,
+                          r.score,
+                          r.maxScore,
+                          r.correctCount,
+                          r.wrongCount,
+                          `${r.percentage}%`,
+                          r.resultPublished ? 'Published' : 'Pending',
+                          r.creatorComment || '',
+                          r.durationSeconds,
+                          r.submittedAt ? new Date(r.submittedAt).toLocaleString() : '—',
+                        ])
+                      );
+                    }}
+                    className="fm-btn-primary px-3.5 py-1.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{isBn ? 'মেধাতালিকা Excel/CSV' : 'Download Merit CSV'}</span>
+                  </button>
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  downloadUtf8Csv(
-                    `zihnora_merit_list_${todayKey}.csv`,
-                    ['Rank', 'Student Name', 'Masked Gmail', 'Exam Title', 'Subject', 'Score', 'Max Score', 'Correct', 'Wrong', 'Percentage (%)', 'Duration (sec)', 'Submitted At'],
-                    filteredExamResults.map((r, idx) => [
-                      formatOrdinalRank(idx + 1),
-                      r.studentName,
-                      r.maskedEmail,
-                      r.examTitle,
-                      r.subject,
-                      r.score,
-                      r.maxScore,
-                      r.correctCount,
-                      r.wrongCount,
-                      `${r.percentage}%`,
-                      r.durationSeconds,
-                      r.submittedAt ? new Date(r.submittedAt).toLocaleString() : '—',
-                    ])
-                  );
-                }}
-                className="fm-btn-primary px-3.5 py-1.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>{isBn ? 'মেধাতালিকা Excel/CSV' : 'Download Merit CSV'}</span>
-              </button>
-            </div>
+              {/* Answer Sheet Inspection Drawer */}
+              {reviewingResultRow && (
+                <div className="p-4 rounded-xl border space-y-3" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-cyan)' }}>
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5" style={{ borderColor: 'var(--fm-line)' }}>
+                    <div>
+                      <div className="text-xs font-extrabold" style={{ color: 'var(--fm-cyan)' }}>
+                        {isBn
+                          ? `📝 উত্তরপত্র পর্যবেক্ষণ — ${reviewingResultRow.studentName} (${reviewingResultRow.examTitle})`
+                          : `📝 Answer Sheet Review — ${reviewingResultRow.studentName} (${reviewingResultRow.examTitle})`}
+                      </div>
+                      <div className="text-[11px] font-mono-num mt-0.5" style={{ color: 'var(--fm-muted)' }}>
+                        {reviewingResultRow.maskedEmail} · Score: {reviewingResultRow.score}/{reviewingResultRow.maxScore} ({reviewingResultRow.percentage}%) · ✓ {reviewingResultRow.correctCount} / ✗ {reviewingResultRow.wrongCount}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setReviewingResultRow(null)}
+                      className="fm-btn-secondary px-2.5 py-1 text-[11px] font-bold cursor-pointer"
+                    >
+                      {isBn ? 'বন্ধ করুন' : 'Close'}
+                    </button>
+                  </div>
 
-            {!cloudSyncReady ? (
-              <div className="p-6 rounded-xl border text-center text-xs" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-gold)', color: 'var(--fm-gold)' }}>
-                {isBn
-                  ? 'লাইভ এক্সাম রেজাল্ট ও মেধাতালিকা দেখতে Creator Gmail দিয়ে Google লগইন করুন।'
-                  : 'Sign in with verified Creator Gmail to view live exam results.'}
-              </div>
-            ) : filteredExamResults.length === 0 ? (
-              <div className="p-8 rounded-xl border text-center text-xs" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>
-                {isBn ? 'এখনো কোনো শিক্ষার্থী এক্সাম রেজাল্ট সাবমিট করেনি।' : 'No exam results submitted yet.'}
-              </div>
-            ) : (
-              <div className="overflow-x-auto rounded-xl border" style={{ borderColor: 'var(--fm-line)' }}>
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="border-b" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>
-                      <th className="py-2.5 px-3 font-bold">Rank</th>
-                      <th className="py-2.5 px-3 font-bold">{isBn ? 'শিক্ষার্থী' : 'Student'}</th>
-                      <th className="py-2.5 px-3 font-bold">{isBn ? 'গোপন জিমেইল' : 'Masked Gmail'}</th>
-                      <th className="py-2.5 px-3 font-bold">{isBn ? 'পরীক্ষা ও বিষয়' : 'Exam & Subject'}</th>
-                      <th className="py-2.5 px-3 font-bold text-center">{isBn ? 'প্রাপ্ত নম্বর' : 'Score'}</th>
-                      <th className="py-2.5 px-3 font-bold text-center">{isBn ? 'সঠিক / ভুল' : 'Right / Wrong'}</th>
-                      <th className="py-2.5 px-3 font-bold text-center">{isBn ? 'শতকরা' : '%'}</th>
-                      <th className="py-2.5 px-3 font-bold text-right">{isBn ? 'সময়' : 'Time'}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredExamResults.map((row, idx) => {
-                      const rank = idx + 1;
-                      const rankColor =
-                        rank === 1
-                          ? '#facc15'
-                          : rank === 2
-                            ? '#e2e8f0'
-                            : rank === 3
-                              ? '#fb923c'
-                              : 'var(--fm-muted)';
-                      const mins = Math.floor(row.durationSeconds / 60);
-                      const secs = row.durationSeconds % 60;
-                      return (
-                        <tr key={row.id} className="border-b last:border-b-0" style={{ borderColor: 'var(--fm-line)' }}>
-                          <td className="py-2.5 px-3 font-mono-num font-extrabold" style={{ color: rankColor }}>
-                            {rank <= 3 ? `🏆 ${formatOrdinalRank(rank)}` : formatOrdinalRank(rank)}
-                          </td>
-                          <td className="py-2.5 px-3 font-bold">{row.studentName}</td>
-                          <td className="py-2.5 px-3 font-mono-num" style={{ color: 'var(--fm-cyan)' }}>{row.maskedEmail}</td>
-                          <td className="py-2.5 px-3">
-                            <div className="font-semibold">{row.examTitle}</div>
-                            <div className="text-[10px]" style={{ color: 'var(--fm-muted)' }}>{row.subject}</div>
-                          </td>
-                          <td className="py-2.5 px-3 text-center font-mono-num font-extrabold" style={{ color: 'var(--fm-green)' }}>
-                            {row.score} / {row.maxScore}
-                          </td>
-                          <td className="py-2.5 px-3 text-center font-mono-num">
-                            <span className="text-emerald-400 font-bold">✓ {row.correctCount}</span>
-                            <span className="mx-1 opacity-50">/</span>
-                            <span className="text-rose-400 font-bold">✗ {row.wrongCount}</span>
-                          </td>
-                          <td className="py-2.5 px-3 text-center font-mono-num font-extrabold" style={{ color: 'var(--fm-gold)' }}>
-                            {row.percentage}%
-                          </td>
-                          <td className="py-2.5 px-3 text-right font-mono-num text-[11px]" style={{ color: 'var(--fm-muted)' }}>
-                            {mins}m {secs}s
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        )}
+                  {!reviewedPack ? (
+                    <div className="text-xs py-2" style={{ color: 'var(--fm-muted)' }}>
+                      {isBn
+                        ? 'এই পরীক্ষার মূল প্রশ্নপ্যাকটি বর্তমানে তালিকায় পাওয়া যায়নি (সম্ভবত রিমুভ করা হয়েছে), তবে শিক্ষার্থীর স্কোর ও সঠিক/ভুল তথ্য নিচে সংরক্ষিত আছে।'
+                        : 'Original question pack not found in active packs; summary scores are preserved below.'}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-64 overflow-y-auto pr-1">
+                      {reviewedPack.items.map((item, qIdx) => {
+                        const chosen = reviewingResultRow.selectedAnswers?.[qIdx] ?? -1;
+                        const correctIdx = item.correctIndex ?? 0;
+                        const isCorrect = chosen === correctIdx;
+                        const isSkipped = chosen < 0;
+                        const letters = isBn ? ['ক', 'খ', 'গ', 'ঘ'] : ['A', 'B', 'C', 'D'];
+                        return (
+                          <div
+                            key={item.id || qIdx}
+                            className="p-2.5 rounded-lg border text-[11px] space-y-1"
+                            style={{
+                              background: 'var(--fm-surface)',
+                              borderColor: isSkipped
+                                ? 'var(--fm-line)'
+                                : isCorrect
+                                  ? 'rgba(78, 205, 196, 0.5)'
+                                  : 'rgba(255, 107, 107, 0.5)',
+                            }}
+                          >
+                            <div className="font-bold">
+                              {qIdx + 1}. {item.question}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 font-mono-num text-[10px]">
+                              <span style={{ color: isSkipped ? 'var(--fm-muted)' : isCorrect ? 'var(--fm-green)' : 'var(--fm-red)' }}>
+                                {isBn ? 'উত্তর দিয়েছে:' : 'Selected:'}{' '}
+                                {isSkipped ? (isBn ? 'উত্তর দেয়নি' : 'Skipped') : `(${letters[chosen] || chosen})`}
+                              </span>
+                              <span style={{ color: 'var(--fm-green)' }}>
+                                {isBn ? 'সঠিক:' : 'Correct:'} ({letters[correctIdx] || correctIdx})
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <input
+                      type="text"
+                      value={examComments[reviewingResultRow.id] ?? reviewingResultRow.creatorComment ?? ''}
+                      onChange={(e) =>
+                        setExamComments((prev) => ({ ...prev, [reviewingResultRow.id]: e.target.value }))
+                      }
+                      placeholder={isBn ? 'শিক্ষার্থীর জন্য কমপ্লিমেন্ট বা পরামর্শ লিখুন (যেমন: অসাধারণ পারফরম্যান্স!)...' : 'Write compliment or feedback for the student...'}
+                      className="fm-input flex-1 min-w-[220px] px-3 py-1.5 text-xs"
+                    />
+                    <button
+                      type="button"
+                      disabled={publishingResultId === reviewingResultRow.id}
+                      onClick={() => void handlePublishSingleResult(reviewingResultRow, true)}
+                      className="fm-btn-primary px-3.5 py-1.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      {publishingResultId === reviewingResultRow.id ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                      )}
+                      <span>{isBn ? 'রেজাল্ট পাবলিশ করুন' : 'Publish Result'}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {!cloudSyncReady ? (
+                <div className="p-6 rounded-xl border text-center text-xs" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-gold)', color: 'var(--fm-gold)' }}>
+                  {isBn
+                    ? 'লাইভ এক্সাম রেজাল্ট পর্যবেক্ষণ ও পাবলিশ করতে Creator Gmail দিয়ে Google লগইন করুন।'
+                    : 'Sign in with verified Creator Gmail to review and publish exam results.'}
+                </div>
+              ) : filteredExamResults.length === 0 ? (
+                <div className="p-8 rounded-xl border text-center text-xs" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>
+                  {isBn ? 'এখনো কোনো শিক্ষার্থী এক্সাম সাবমিট করেনি।' : 'No exam submissions yet.'}
+                </div>
+              ) : (
+                <div className="overflow-x-auto rounded-xl border" style={{ borderColor: 'var(--fm-line)' }}>
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>
+                        <th className="py-2.5 px-3 font-bold">#</th>
+                        <th className="py-2.5 px-3 font-bold">{isBn ? 'শিক্ষার্থী' : 'Student'}</th>
+                        <th className="py-2.5 px-3 font-bold">{isBn ? 'পরীক্ষা ও বিষয়' : 'Exam & Subject'}</th>
+                        <th className="py-2.5 px-3 font-bold text-center">{isBn ? 'নম্বর (%)' : 'Score (%)'}</th>
+                        <th className="py-2.5 px-3 font-bold text-center">{isBn ? 'সঠিক / ভুল' : 'Right / Wrong'}</th>
+                        <th className="py-2.5 px-3 font-bold">{isBn ? 'কমপ্লিমেন্ট / মন্তব্য ও পাবলিশ' : 'Compliment & Publish'}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredExamResults.map((row, idx) => {
+                        const rank = idx + 1;
+                        const mins = Math.floor(row.durationSeconds / 60);
+                        const secs = row.durationSeconds % 60;
+                        const commentVal = examComments[row.id] ?? row.creatorComment ?? '';
+                        const isBusy = publishingResultId === row.id;
+                        return (
+                          <tr key={row.id} className="border-b last:border-b-0 align-top" style={{ borderColor: 'var(--fm-line)' }}>
+                            <td className="py-2.5 px-3 font-mono-num font-extrabold" style={{ color: rank <= 3 ? 'var(--fm-gold)' : 'var(--fm-muted)' }}>
+                              {formatOrdinalRank(rank)}
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <div className="font-bold">{row.studentName}</div>
+                              <div className="font-mono-num text-[10px]" style={{ color: 'var(--fm-cyan)' }}>{row.maskedEmail}</div>
+                              <div className="text-[10px] font-mono-num" style={{ color: 'var(--fm-muted)' }}>⏱ {mins}m {secs}s</div>
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <div className="font-semibold">{row.examTitle}</div>
+                              <div className="text-[10px]" style={{ color: 'var(--fm-muted)' }}>{row.subject}</div>
+                              <div className="mt-1">
+                                <span
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border"
+                                  style={{
+                                    background: row.resultPublished ? 'rgba(78, 205, 196, 0.12)' : 'rgba(250, 204, 21, 0.12)',
+                                    borderColor: row.resultPublished ? 'var(--fm-green)' : 'var(--fm-gold)',
+                                    color: row.resultPublished ? 'var(--fm-green)' : 'var(--fm-gold)',
+                                  }}
+                                >
+                                  {row.resultPublished
+                                    ? isBn ? '✅ পাবলিশড' : '✅ Published'
+                                    : isBn ? '⏳ রিভিউ বাকি' : '⏳ Pending'}
+                                </span>
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-3 text-center font-mono-num">
+                              <div className="font-extrabold" style={{ color: 'var(--fm-green)' }}>
+                                {row.score} / {row.maxScore}
+                              </div>
+                              <div className="text-[10px] font-bold" style={{ color: 'var(--fm-gold)' }}>
+                                {row.percentage}%
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-3 text-center font-mono-num">
+                              <span className="text-emerald-400 font-bold">✓ {row.correctCount}</span>
+                              <span className="mx-1 opacity-50">/</span>
+                              <span className="text-rose-400 font-bold">✗ {row.wrongCount}</span>
+                            </td>
+                            <td className="py-2.5 px-3 min-w-[260px] space-y-1.5">
+                              <input
+                                type="text"
+                                value={commentVal}
+                                onChange={(e) =>
+                                  setExamComments((prev) => ({ ...prev, [row.id]: e.target.value }))
+                                }
+                                placeholder={isBn ? 'কমপ্লিমেন্ট লিখুন (e.g. দারুণ চেষ্টা!)...' : 'Add compliment/feedback...'}
+                                className="fm-input w-full px-2.5 py-1 text-[11px]"
+                              />
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setReviewingResultRow(row)}
+                                  className="fm-btn-secondary px-2 py-1 text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Eye className="w-3 h-3" />
+                                  <span>{isBn ? 'উত্তরপত্র' : 'Inspect'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => void handlePublishSingleResult(row, true)}
+                                  className="fm-btn-primary px-2.5 py-1 text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                                >
+                                  {isBusy ? <Loader2 className="w-3 h-3 animate-spin" /> : <CheckCircle2 className="w-3 h-3" />}
+                                  <span>
+                                    {row.resultPublished
+                                      ? isBn ? 'কমেন্ট আপডেট' : 'Update'
+                                      : isBn ? 'রেজাল্ট পাবলিশ' : 'Publish'}
+                                  </span>
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {/* TAB 6: Live Announcement Banner Composer */}
         {studioTab === 'notice' && (
@@ -1854,6 +2295,86 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
               </div>
             </div>
 
+            {/* Pack Mode & Quick Presets for MCQ */}
+            {contentType === 'mcq' && (
+              <div className="p-3 rounded-xl border space-y-2" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold" style={{ color: 'var(--fm-muted)' }}>
+                    {isBn ? 'প্যাকের ধরন (মোড):' : 'Pack Mode:'}
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPackMode('exam');
+                        setExamDuration(30);
+                        setExamMarks(1);
+                        setExamNegative(0.25);
+                      }}
+                      className="px-2.5 py-1 rounded-lg text-[10px] font-bold border cursor-pointer"
+                      style={{
+                        borderColor: 'var(--fm-cyan)',
+                        color: 'var(--fm-cyan)',
+                        background: 'rgba(56, 189, 248, 0.08)',
+                      }}
+                    >
+                      {isBn ? '⚡ ৩০ MCQ বোর্ড এক্সাম প্রিসেট' : '⚡ 30-MCQ Exam Preset'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPackMode('study')}
+                      className="px-2.5 py-1 rounded-lg text-[10px] font-bold border cursor-pointer"
+                      style={{
+                        borderColor: 'var(--fm-gold)',
+                        color: 'var(--fm-gold)',
+                        background: 'rgba(232, 201, 138, 0.08)',
+                      }}
+                    >
+                      {isBn ? '📚 ১০০ MCQ অনুশীলন ও ব্যাখ্যা প্রিসেট' : '📚 100-MCQ Study Sheet Preset'}
+                    </button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPackMode('exam')}
+                    className="p-2 rounded-lg border text-left text-[11px] cursor-pointer transition"
+                    style={{
+                      background: packMode === 'exam' ? 'var(--fm-accent-soft)' : 'var(--fm-surface)',
+                      borderColor: packMode === 'exam' ? 'var(--fm-accent)' : 'var(--fm-line)',
+                    }}
+                  >
+                    <div className="font-extrabold" style={{ color: packMode === 'exam' ? 'var(--fm-accent)' : 'var(--fm-text)' }}>
+                      {isBn ? '📝 লাইভ পরীক্ষা (Exam Pack)' : '📝 Live Exam Pack'}
+                    </div>
+                    <div className="text-[10px] mt-0.5" style={{ color: 'var(--fm-muted)' }}>
+                      {isBn
+                        ? 'সাবমিটের সময় উত্তর দেখাবে না; আপনি রিভিউ করে পাবলিশ করলে ছাত্র রেজাল্ট পাবে।'
+                        : 'Hides answers during exam; visible only after Creator reviews & publishes.'}
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPackMode('study')}
+                    className="p-2 rounded-lg border text-left text-[11px] cursor-pointer transition"
+                    style={{
+                      background: packMode === 'study' ? 'var(--fm-accent-soft)' : 'var(--fm-surface)',
+                      borderColor: packMode === 'study' ? 'var(--fm-accent)' : 'var(--fm-line)',
+                    }}
+                  >
+                    <div className="font-extrabold" style={{ color: packMode === 'study' ? 'var(--fm-accent)' : 'var(--fm-text)' }}>
+                      {isBn ? '📚 অনুশীলন ও ব্যাখ্যা (Study Sheet)' : '📚 Study & Practice Sheet'}
+                    </div>
+                    <div className="text-[10px] mt-0.5" style={{ color: 'var(--fm-muted)' }}>
+                      {isBn
+                        ? '১০০+ MCQ ও ব্যাখ্যাসহ শুধু পড়া ও সেল্ফ-প্র্যাকটিসের জন্য (কোনো এক্সাম নয়)।'
+                        : 'Read & practice with explanations (no timed exam).' }
+                    </div>
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* TAB 1: Editor & File Converter */}
             {studioTab === 'editor' && (
               <div className="space-y-3.5">
@@ -1910,11 +2431,60 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                   onChange={(e) => setRawText(e.target.value)}
                   placeholder={
                     isBn
-                      ? 'এখানে প্রশ্ন ও অপশন পেস্ট করুন (প্রশ্নের পর ফাঁকা লাইন দিন):\n\n1. বলের SI একক কোনটি?\nA) জুল\nB) নিউটন\nC) ওয়াট\nD) প্যাস্কেল\nAns: B\nExp: F = ma অনুযায়ী বলের একক kg·m/s² বা নিউটন (N)।'
-                      : 'Paste raw questions & options here (separate items with blank lines)...'
+                      ? 'এখানে সিরিয়াল অনুযায়ী সব MCQ পেস্ট করুন (নিচে বা আলাদা ব্যাখ্যা শিটে ব্যাখ্যা দিলেও একসাথে কনভার্ট হবে):\n\n1. বলের SI একক কোনটি?\nক) জুল  খ) নিউটন  গ) ওয়াট  ঘ) প্যাস্কেল\n\n(টিপস: একসাথে ১০০টি প্রশ্ন উপরে দিয়ে একদম নিচে "উত্তর ও ব্যাখ্যা:" লিখে ১ থেকে ১০০ ব্যাখ্যা দিলেও অটো-ম্যাপ হবে!)'
+                      : 'Paste serial questions here (with inline answers or a bulk "Answers & Explanations:" section at the bottom)...'
                   }
                   className="fm-input w-full px-3.5 py-2.5 text-xs font-mono leading-relaxed"
                 />
+
+                {/* Dedicated Bulk Explanations Box (Serial 1..100 mapping) */}
+                {contentType === 'mcq' && (
+                  <div className="rounded-xl border p-3 space-y-2" style={{ background: 'var(--fm-input)', borderColor: showBulkExpBox ? 'var(--fm-gold)' : 'var(--fm-line)' }}>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowBulkExpBox((v) => !v)}
+                        className="text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                        style={{ color: 'var(--fm-gold)' }}
+                      >
+                        <BookOpen className="w-3.5 h-3.5" />
+                        <span>
+                          {isBn
+                            ? '💡 আলাদা উত্তর ও ব্যাখ্যা শিট (একসাথে ১–১০০টি সিরিয়াল ব্যাখ্যা পেস্ট করুন)'
+                            : '💡 Bulk Answers & Explanations Sheet (Serial 1..100 auto-mapping)'}
+                        </span>
+                        {bulkExplanationsText.trim() && (
+                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300">
+                            ✓
+                          </span>
+                        )}
+                      </button>
+                      {showBulkExpBox && (
+                        <button
+                          type="button"
+                          onClick={handleAutoConvert}
+                          className="fm-btn-secondary px-2.5 py-1 text-[11px] font-bold cursor-pointer"
+                          style={{ color: 'var(--fm-cyan)' }}
+                        >
+                          {isBn ? 'ব্যাখ্যাসহ কনভার্ট করুন' : 'Convert with Explanations'}
+                        </button>
+                      )}
+                    </div>
+                    {showBulkExpBox && (
+                      <textarea
+                        rows={5}
+                        value={bulkExplanationsText}
+                        onChange={(e) => setBulkExplanationsText(e.target.value)}
+                        placeholder={
+                          isBn
+                            ? 'উপরের প্রশ্নগুলোর সিরিয়াল অনুযায়ী উত্তর ও ব্যাখ্যা একসাথে পেস্ট করুন:\n1. খ - F = ma অনুযায়ী বলের একক নিউটন।\n2. গ - ত্বরণের মাত্রা LT^-2।\n...'
+                            : 'Paste serial answers & explanations matching questions above:\n1. B - Force unit is Newton.\n2. C - ...'
+                        }
+                        className="fm-input w-full px-3 py-2 text-xs font-mono leading-relaxed"
+                      />
+                    )}
+                  </div>
+                )}
 
                 {/* Interactive Live Preview & Inline Editor */}
                 <div className="space-y-3 pt-2">
@@ -2090,10 +2660,13 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                         onChange={(e) => setAiCount(Number(e.target.value))}
                         className="fm-input w-full px-3 py-2 text-xs"
                       >
-                        <option value={5}>৫টি প্রশ্ন (Quick)</option>
-                        <option value={10}>১০টি প্রশ্ন (Standard)</option>
-                        <option value={15}>১৫টি প্রশ্ন (Comprehensive)</option>
-                        <option value={20}>২০টি প্রশ্ন (Full Exam)</option>
+                        <option value={5}>{isBn ? '৫টি প্রশ্ন (Quick)' : '5 Questions (Quick)'}</option>
+                        <option value={10}>{isBn ? '১০টি প্রশ্ন (Standard)' : '10 Questions (Standard)'}</option>
+                        <option value={15}>{isBn ? '১৫টি প্রশ্ন (Practice)' : '15 Questions (Practice)'}</option>
+                        <option value={20}>{isBn ? '২০টি প্রশ্ন (Model)' : '20 Questions (Model)'}</option>
+                        <option value={25}>{isBn ? '২৫টি প্রশ্ন (Board Set)' : '25 Questions (Board Set)'}</option>
+                        <option value={30}>{isBn ? '৩০টি প্রশ্ন (Board Exam)' : '30 Questions (Board Exam)'}</option>
+                        <option value={50}>{isBn ? '৫০টি প্রশ্ন (Mega Bank)' : '50 Questions (Mega Bank)'}</option>
                       </select>
                     </div>
 
@@ -2136,12 +2709,12 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                     {aiBusy ? (
                       <>
                         <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>{isBn ? 'AI প্রশ্ন তৈরি করছে...' : 'Generating Questions...'}</span>
+                        <span>{aiProgressText || (isBn ? 'AI প্রশ্ন তৈরি করছে...' : 'Generating Questions...')}</span>
                       </>
                     ) : (
                       <>
                         <Sparkles className="w-4 h-4" />
-                        <span>{isBn ? 'AI দিয়ে প্রশ্ন তৈরি করুন' : 'Generate Questions with AI'}</span>
+                        <span>{isBn ? `AI দিয়ে ${aiCount}টি প্রশ্ন তৈরি করুন` : `Generate ${aiCount} Questions with AI`}</span>
                       </>
                     )}
                   </button>

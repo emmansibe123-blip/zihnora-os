@@ -1,6 +1,21 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { ArrowLeft, Bell, Command, Lock, Menu, MoonStar, PanelLeftOpen, Play, ShieldCheck, X } from 'lucide-react';
+import {
+  ArrowLeft,
+  Bell,
+  Command,
+  Lock,
+  Maximize2,
+  Menu,
+  MoonStar,
+  PanelLeftOpen,
+  Pause,
+  Play,
+  ShieldCheck,
+  Square,
+  Timer,
+  X,
+} from 'lucide-react';
 import type {
   AcademicLevel,
   AcademicMode,
@@ -49,6 +64,7 @@ import {
   createInitialState,
   daysUntilDate,
   downloadTextFile,
+  formatSecondsClock,
   getActiveAuthUserId,
   getDateKey,
   hashPasscode,
@@ -159,6 +175,7 @@ export default function App() {
   } | null>(null);
   const [welcomeBanner, setWelcomeBanner] = useState<string | null>(null);
   const [calcOpen, setCalcOpen] = useState(false);
+  const [timerMinimized, setTimerMinimized] = useState(false);
   const [scholarCardOpen, setScholarCardOpen] = useState(false);
   const [creatorStudioOpen, setCreatorStudioOpen] = useState(false);
   const [fbUser, setFbUser] = useState<FirebaseUser | null>(null);
@@ -682,11 +699,12 @@ export default function App() {
       const totalSeconds = clampedMins * 60;
       const nowMs = Date.now();
 
-      if (mode !== 'online-class' && (state.settings.fullscreenOnFocus || opts.strictScheduleMode)) {
+      if (mode !== 'online-class' && opts.strictScheduleMode && state.settings.fullscreenOnFocus) {
         document.documentElement.requestFullscreen?.().catch(() => {});
       }
 
       playChime('focusStart', state.settings);
+      setTimerMinimized(false);
 
       setState((prev) => ({
         ...prev,
@@ -736,6 +754,34 @@ export default function App() {
           endsAt: prev.activeSession.endsAt + pausedMs,
           pausedAt: null,
           pausedReason: null,
+        },
+      };
+    });
+  }, []);
+
+  const handleTogglePauseSession = useCallback(() => {
+    setState((prev) => {
+      const sess = prev.activeSession;
+      if (!sess) return prev;
+      if (sess.pausedAt !== null) {
+        const pausedMs = Math.max(0, Date.now() - sess.pausedAt);
+        return {
+          ...prev,
+          activeSession: {
+            ...sess,
+            endsAt: sess.endsAt + pausedMs,
+            pausedAt: null,
+            pausedReason: null,
+          },
+        };
+      }
+      if (sess.strictScheduleMode) return prev;
+      return {
+        ...prev,
+        activeSession: {
+          ...sess,
+          pausedAt: Date.now(),
+          pausedReason: 'manual',
         },
       };
     });
@@ -1297,7 +1343,7 @@ export default function App() {
         />
       )}
 
-      {state.activeSession && (
+      {state.activeSession && (state.activeSession.strictScheduleMode || !timerMinimized) && (
         <FocusOverlay
           session={state.activeSession}
           remainingSeconds={remainingSeconds}
@@ -1309,15 +1355,21 @@ export default function App() {
             if (document.fullscreenElement) {
               document.exitFullscreen?.().catch(() => {});
             }
+            setTimerMinimized(false);
             setState((prev) => ({ ...prev, activeSession: null }));
           }}
           onExitConfirmed={() => {
             if (document.fullscreenElement) {
               document.exitFullscreen?.().catch(() => {});
             }
+            setTimerMinimized(false);
             setState((prev) => ({ ...prev, activeSession: null }));
           }}
           onResumeSession={handleResumeSession}
+          onTogglePauseSession={handleTogglePauseSession}
+          onMinimizeSession={
+            !state.activeSession.strictScheduleMode ? () => setTimerMinimized(true) : undefined
+          }
           onSaveQuickNote={(text, subject) => {
             setState((prev) => ({
               ...prev,
@@ -1493,6 +1545,79 @@ export default function App() {
           </div>
         </header>
 
+        {/* Persistent Mini Focus Timer Bar (visible everywhere when Focus Lock is OFF & minimized) */}
+        {state.activeSession && !state.activeSession.strictScheduleMode && timerMinimized && (
+          <div
+            className="no-print sticky top-0 z-30 border-b px-4 sm:px-8 py-2.5 flex flex-wrap items-center justify-between gap-3 backdrop-blur-md"
+            style={{
+              background: 'var(--fm-surface)',
+              borderColor: state.activeSession.pausedAt ? 'var(--fm-gold)' : 'var(--fm-cyan)',
+            }}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Timer
+                className="w-4 h-4 shrink-0"
+                style={{ color: state.activeSession.pausedAt ? 'var(--fm-gold)' : 'var(--fm-cyan)' }}
+              />
+              <span className="font-mono-num text-sm sm:text-base font-extrabold" style={{ color: 'var(--fm-text)' }}>
+                {formatSecondsClock(remainingSeconds)}
+              </span>
+              <span
+                className="text-[11px] font-bold px-2 py-0.5 rounded-md border truncate max-w-[160px]"
+                style={{
+                  background: 'var(--fm-input)',
+                  borderColor: 'var(--fm-line)',
+                  color: state.activeSession.pausedAt ? 'var(--fm-gold)' : 'var(--fm-cyan)',
+                }}
+              >
+                {state.activeSession.pausedAt
+                  ? isBn ? 'পজ করা আছে' : 'Paused'
+                  : state.activeSession.phase === 'break'
+                    ? isBn ? 'ব্রেক' : 'Break'
+                    : state.activeSession.subject}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleTogglePauseSession}
+                className="fm-btn-primary px-3 py-1.5 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+              >
+                {state.activeSession.pausedAt ? <Play className="w-3 h-3" /> : <Pause className="w-3 h-3" />}
+                <span>
+                  {state.activeSession.pausedAt
+                    ? isBn ? 'চালু' : 'Resume'
+                    : isBn ? 'পজ' : 'Pause'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setTimerMinimized(false)}
+                className="fm-btn-secondary px-2.5 py-1.5 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <Maximize2 className="w-3 h-3" />
+                <span className="hidden sm:inline">{isBn ? 'বড় করুন' : 'Expand'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (document.fullscreenElement) {
+                    document.exitFullscreen?.().catch(() => {});
+                  }
+                  setTimerMinimized(false);
+                  setState((prev) => ({ ...prev, activeSession: null }));
+                }}
+                className="fm-btn-secondary px-2.5 py-1.5 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                style={{ color: 'var(--fm-red)' }}
+              >
+                <Square className="w-3 h-3" />
+                <span>{isBn ? 'বন্ধ' : 'Off'}</span>
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Adhan Reminder Banner */}
         {adhanBanner && (
           <div
@@ -1543,7 +1668,7 @@ export default function App() {
                 style={{ color: 'var(--fm-accent)' }}
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
-                <span>{isBn ? '← ড্যাশবোর্ডে ফিরুন' : '← Back to Dashboard'}</span>
+                <span>{isBn ? 'ড্যাশবোর্ডে ফিরুন' : 'Back to Dashboard'}</span>
               </button>
               <span className="text-xs font-extrabold uppercase tracking-wider" style={{ color: 'var(--fm-muted)' }}>
                 {activeNav}

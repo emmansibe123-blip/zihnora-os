@@ -146,6 +146,9 @@ export interface MockTestResult {
   durationSeconds: number;
   date: string;
   weakTopics: string[];
+  packId?: string;
+  resultPublished?: boolean;
+  creatorComment?: string;
 }
 
 export interface StudyResource {
@@ -187,6 +190,7 @@ export interface CreatorContentPack {
   level: AcademicLevel;
   batchTag: string;
   contentType: CreatorContentType;
+  packMode?: 'study' | 'exam';
   items: CreatorQuestionItem[];
   rawSourceName?: string;
   examSettings?: CreatorExamSettings;

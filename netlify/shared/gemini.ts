@@ -436,7 +436,7 @@ export async function processAssistPayload(
   const contextSummary =
     typeof body.contextSummary === 'string' ? body.contextSummary.trim().slice(0, 1500) : '';
 
-  const mcqCount = Math.min(20, Math.max(5, Math.round(Number(body.count ?? 6) || 6)));
+  const mcqCount = Math.min(50, Math.max(5, Math.round(Number(body.count ?? 6) || 6)));
 
   if (!userPrompt && !imagePart && mode !== 'strategy') {
     return { status: 400, data: { error: 'Please enter a topic, question, or attach a textbook photo first.' } };
