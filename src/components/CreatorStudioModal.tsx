@@ -366,7 +366,7 @@ export function extractAnswerAndExplanationFromBody(body: string): { ansLetter: 
 export function splitDocAndExplanations(rawText: string): { questionsText: string; bulkExpText: string } {
   const clean = String(rawText || '').replace(/\r\n/g, '\n').trim();
   const splitHeaderRegex =
-    /(?:^|\n)\s*(?:[-=*#~]{3,}\s*)?(?:উত্তর(?:\s*মালা|\s*ও\s*ব্যাখ্যা|\s*পত্র)?|ব্যাখ্যা(?:\s*মালা)?|সমাধান|answer\s*keys?|answers?\s*(?:&|and)\s*explanations?|explanations?|solutions?)(?!\s*(?:কর|করুন|দাও|হলো|বলতে|কী|কি|হলে))\s*[:\-\n]/i;
+    /(?:^|\n)\s*(?:[-=*#~_]{2,}\s*(?:উত্তর(?:\s*মালা|\s*শীট|\s*শিট|\s*পত্র|\s*ও\s*(?:ব্যাখ্যা|সমাধান))?|ব্যাখ্যা(?:\s*মালা)?|সমাধান(?:\s*মালা)?|answers?\s*(?:key|sheet)?|solutions?)[^\n]*[-=*#~_]{2,}|#{1,6}\s*(?:উত্তর(?:\s*মালা|\s*শীট|\s*শিট|\s*পত্র|\s*ও\s*(?:ব্যাখ্যা|সমাধান))|ব্যাখ্যা\s*মালা|সমাধান\s*মালা|answer\s*keys?|answers?\s*(?:&|and)\s*explanations?|solutions?)|(?:উত্তর(?:\s*মালা|\s*শীট|\s*শিট|\s*পত্র|\s*ও\s*(?:ব্যাখ্যা|সমাধান))|ব্যাখ্যা\s*মালা|সমাধান\s*মালা|answer\s*keys?|answers?\s*(?:&|and)\s*explanations?|solutions?\s*(?:&|and)\s*explanations?|answer\s*sheet))\s*[:\-\=\n]/i;
 
   const match = clean.match(splitHeaderRegex);
   if (!match) {
@@ -386,16 +386,15 @@ export function parseBulkExplanations(
   const map = new Map<number, { raw: string; ansLetter: string; explanation: string }>();
   if (!clean) return map;
 
-  const regex = /(?:^|[\s\n]+)(?:Q?\d{1,4}|[০-৯]{1,4})[\.\)]\s*/gi;
+  const regex = /(?:^|\n)\s*(?:[•●▪▸►➤❖\-*#~]\s*)?(?:\(?\s*Q?\s*(\d{1,4}|[০-৯]{1,4})\s*[\.\)\:\।\]]|\b(\d{1,4}|[০-৯]{1,4})[\.\)\:\।\]])\s*/gi;
   const matches = [...clean.matchAll(regex)];
 
   if (matches.length > 0) {
     for (let i = 0; i < matches.length; i++) {
-      const matchText = matches[i][0];
-      const numMatch = matchText.match(/\d+|[০-৯]+/);
+      const numMatch = matches[i][1] || matches[i][2];
       let num = i + 1;
       if (numMatch) {
-        const enNum = numMatch[0].replace(/[০-৯]/g, (d) => String('০১২৩৪৫৬৭৮৯'.indexOf(d)));
+        const enNum = numMatch.replace(/[০-৯]/g, (d) => String('০১২৩৪৫৬৭৮৯'.indexOf(d)));
         num = parseInt(enNum, 10);
       }
 
