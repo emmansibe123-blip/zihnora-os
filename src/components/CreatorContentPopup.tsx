@@ -13,11 +13,12 @@ interface CreatorContentPopupProps {
   isAdmin?: boolean;
   authReady?: boolean;
   onOpenPack: (packId: string) => void;
+  onContentAlert?: (alert: CreatorContentAlert, isFromCreatorSelf?: boolean) => void;
 }
 
 const SEEN_PACKS_KEY = 'zihnora_seen_creator_packs';
-// 60-second tolerance absorbs client Date.now() vs Firestore serverTimestamp() clock skew
-const CLOCK_SKEW_TOLERANCE_MS = 60_000;
+// 2-second tolerance avoids blocking immediate re-publishes & edits
+const CLOCK_SKEW_TOLERANCE_MS = 2_000;
 
 function readSeenMap(): Record<string, number> | null {
   try {
@@ -63,29 +64,38 @@ export const CreatorContentPopup: React.FC<CreatorContentPopupProps> = ({
   isAdmin = false,
   authReady = true,
   onOpenPack,
+  onContentAlert,
 }) => {
   const isBn = language === 'bn';
   const [activeAlert, setActiveAlert] = useState<CreatorContentAlert | null>(null);
   const [dismissed, setDismissed] = useState(false);
 
   useEffect(() => {
-    if (!authReady || isAdmin) {
+    if (!authReady) {
       setActiveAlert(null);
       return;
     }
 
     const unsubAlert = subscribeContentAlert((alert) => {
       if (!alert?.packId) return;
+      if (isAdmin) {
+        if (!isPackAlreadySeen(alert.packId, alert.timestamp)) {
+          onContentAlert?.(alert, true);
+        }
+        return;
+      }
       if (isPackAlreadySeen(alert.packId, alert.timestamp)) {
         return;
       }
       setActiveAlert(alert);
       setDismissed(false);
+      onContentAlert?.(alert, false);
     });
 
     const unsubPacks = subscribeCreatorPacks(
       auth.currentUser,
       (packs) => {
+        if (isAdmin) return;
         const published = packs
           .filter((p) => p.status !== 'draft' && p.items.length > 0)
           .sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
@@ -126,7 +136,7 @@ export const CreatorContentPopup: React.FC<CreatorContentPopupProps> = ({
 
         if (unseen) {
           const stamp = unseen.updatedAt || unseen.createdAt || 0;
-          setActiveAlert({
+          const nextAlert: CreatorContentAlert = {
             packId: unseen.id,
             title: unseen.title,
             subject: unseen.subject,
@@ -134,8 +144,10 @@ export const CreatorContentPopup: React.FC<CreatorContentPopupProps> = ({
             contentType: unseen.contentType,
             itemCount: unseen.items.length,
             timestamp: stamp,
-          });
+          };
+          setActiveAlert(nextAlert);
           setDismissed(false);
+          onContentAlert?.(nextAlert, false);
         }
       },
       () => {}
@@ -145,7 +157,7 @@ export const CreatorContentPopup: React.FC<CreatorContentPopupProps> = ({
       unsubAlert();
       unsubPacks();
     };
-  }, [authReady, isAdmin]);
+  }, [authReady, isAdmin, onContentAlert]);
 
   if (!authReady || isAdmin || !activeAlert || dismissed) return null;
 

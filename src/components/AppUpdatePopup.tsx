@@ -1,12 +1,21 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { RefreshCw, Sparkles, X } from 'lucide-react';
+import { Check, RefreshCw, Sparkles, X } from 'lucide-react';
 import type { Language } from '../types';
-import { ZIHNORA_VERSION } from '../data/version';
+import { ZIHNORA_VERSION, ZIHNORA_VERSION_HIGHLIGHTS } from '../data/version';
 import { subscribeAppManifest } from '../firebase';
+
+export interface AppUpdateNotificationPayload {
+  version: string;
+  notesBn: string;
+  notesEn: string;
+  updatedAt: number;
+  needsReload: boolean;
+}
 
 interface AppUpdatePopupProps {
   language: Language;
   localContentVersion?: number;
+  onAppUpdateEvent?: (payload: AppUpdateNotificationPayload) => void;
 }
 
 interface VersionManifest {
@@ -17,12 +26,19 @@ interface VersionManifest {
 
 const DISMISSED_UPDATE_KEY = 'zihnora_dismissed_update_version';
 const INSTALLED_VERSION_KEY = 'zihnora_installed_version';
+const LAST_SEEN_MANIFEST_AT_KEY = 'zihnora_last_seen_manifest_at';
 
-export const AppUpdatePopup: React.FC<AppUpdatePopupProps> = ({ language }) => {
+export const AppUpdatePopup: React.FC<AppUpdatePopupProps> = ({
+  language,
+  onAppUpdateEvent,
+}) => {
   const isBn = language === 'bn';
   const [updateAvailable, setUpdateAvailable] = useState(false);
   const [remoteVersion, setRemoteVersion] = useState<string | null>(null);
-  const [releaseNotes, setReleaseNotes] = useState<string | null>(null);
+  const [notesBn, setNotesBn] = useState<string>(ZIHNORA_VERSION_HIGHLIGHTS.bn);
+  const [notesEn, setNotesEn] = useState<string>(ZIHNORA_VERSION_HIGHLIGHTS.en);
+  const [manifestStamp, setManifestStamp] = useState<number>(0);
+  const [needsReload, setNeedsReload] = useState<boolean>(false);
   const [swReloadFn, setSwReloadFn] = useState<(() => void) | null>(null);
   const [dismissed, setDismissed] = useState(false);
   const [updatingNow, setUpdatingNow] = useState(false);
@@ -54,15 +70,26 @@ export const AppUpdatePopup: React.FC<AppUpdatePopupProps> = ({ language }) => {
         return;
       }
       if (shouldShowForVersion(incoming)) {
+        const bn = manifest.notesBn || ZIHNORA_VERSION_HIGHLIGHTS.bn;
+        const en = manifest.notesEn || ZIHNORA_VERSION_HIGHLIGHTS.en;
         setRemoteVersion(incoming);
-        setReleaseNotes(isBn ? manifest.notesBn ?? null : manifest.notesEn ?? null);
+        setNotesBn(bn);
+        setNotesEn(en);
+        setNeedsReload(true);
         setUpdateAvailable(true);
         setDismissed(false);
+        onAppUpdateEvent?.({
+          version: incoming,
+          notesBn: bn,
+          notesEn: en,
+          updatedAt: Date.now(),
+          needsReload: true,
+        });
       }
     } catch {
       // Offline or unreachable — skip silently
     }
-  }, [isBn, shouldShowForVersion]);
+  }, [onAppUpdateEvent, shouldShowForVersion]);
 
   useEffect(() => {
     try {
@@ -74,53 +101,102 @@ export const AppUpdatePopup: React.FC<AppUpdatePopupProps> = ({ language }) => {
       if (detail?.reload) {
         setSwReloadFn(() => detail.reload!);
       }
+      setRemoteVersion((prev) => prev || ZIHNORA_VERSION);
+      setNeedsReload(true);
+      setUpdateAvailable(true);
+      setDismissed(false);
+      onAppUpdateEvent?.({
+        version: ZIHNORA_VERSION,
+        notesBn: ZIHNORA_VERSION_HIGHLIGHTS.bn,
+        notesEn: ZIHNORA_VERSION_HIGHLIGHTS.en,
+        updatedAt: Date.now(),
+        needsReload: true,
+      });
+    };
+
+    const whatsNewHandler = () => {
+      setRemoteVersion((prev) => prev || ZIHNORA_VERSION);
       setUpdateAvailable(true);
       setDismissed(false);
     };
 
     window.addEventListener('zihnora:sw-update', swHandler);
+    window.addEventListener('zihnora:open-whats-new', whatsNewHandler);
     void checkVersionJson();
 
     const unsubManifest = subscribeAppManifest((manifest) => {
       const incoming = typeof manifest.version === 'string' ? manifest.version.trim() : '';
-      if (shouldShowForVersion(incoming)) {
-        setRemoteVersion(incoming);
-        setReleaseNotes(isBn ? manifest.notesBn || null : manifest.notesEn || null);
+      const updatedAt = Number(manifest.updatedAt) || 0;
+      let lastSeenAt = 0;
+      try {
+        lastSeenAt = Number(localStorage.getItem(LAST_SEEN_MANIFEST_AT_KEY) || '0') || 0;
+      } catch {
+        lastSeenAt = 0;
+      }
+
+      const versionChanged = Boolean(incoming && shouldShowForVersion(incoming));
+      const liveBroadcastUpdated = updatedAt > 0 && updatedAt > lastSeenAt + 1500;
+
+      if (versionChanged || liveBroadcastUpdated) {
+        const bn = manifest.notesBn || ZIHNORA_VERSION_HIGHLIGHTS.bn;
+        const en = manifest.notesEn || ZIHNORA_VERSION_HIGHLIGHTS.en;
+        setRemoteVersion(incoming || ZIHNORA_VERSION);
+        setNotesBn(bn);
+        setNotesEn(en);
+        setManifestStamp(updatedAt || Date.now());
+        setNeedsReload(versionChanged);
         setUpdateAvailable(true);
         setDismissed(false);
+        onAppUpdateEvent?.({
+          version: incoming || ZIHNORA_VERSION,
+          notesBn: bn,
+          notesEn: en,
+          updatedAt: updatedAt || Date.now(),
+          needsReload: versionChanged,
+        });
       }
     });
 
     const intervalId = window.setInterval(() => {
       void checkVersionJson();
-    }, 60 * 1000);
+    }, 25 * 1000);
 
-    const onVisibility = () => {
+    const onFocusOrVisible = () => {
       if (document.visibilityState === 'visible') {
         void checkVersionJson();
       }
     };
-    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
 
     return () => {
       window.removeEventListener('zihnora:sw-update', swHandler);
+      window.removeEventListener('zihnora:open-whats-new', whatsNewHandler);
       unsubManifest();
       window.clearInterval(intervalId);
-      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
     };
-  }, [checkVersionJson, isBn, shouldShowForVersion]);
+  }, [checkVersionJson, onAppUpdateEvent, shouldShowForVersion]);
+
+  const markManifestSeen = () => {
+    try {
+      if (remoteVersion && remoteVersion !== ZIHNORA_VERSION) {
+        localStorage.setItem(DISMISSED_UPDATE_KEY, remoteVersion);
+      }
+      const stamp = Math.max(manifestStamp, Date.now());
+      localStorage.setItem(LAST_SEEN_MANIFEST_AT_KEY, String(stamp));
+    } catch {}
+  };
 
   const handleDismiss = () => {
-    if (remoteVersion) {
-      try {
-        localStorage.setItem(DISMISSED_UPDATE_KEY, remoteVersion);
-      } catch {}
-    }
+    markManifestSeen();
     setDismissed(true);
   };
 
   const handleApplyUpdate = async () => {
     setUpdatingNow(true);
+    markManifestSeen();
     try {
       if (remoteVersion) {
         localStorage.setItem(INSTALLED_VERSION_KEY, remoteVersion);
@@ -147,9 +223,11 @@ export const AppUpdatePopup: React.FC<AppUpdatePopupProps> = ({ language }) => {
 
   if (!updateAvailable || dismissed) return null;
 
+  const displayNotes = isBn ? notesBn : notesEn;
+
   return (
     <div
-      className="no-print fixed bottom-4 right-4 z-[175] w-[calc(100vw-2rem)] max-w-sm fm-card p-4 border shadow-2xl space-y-3"
+      className="no-print fixed bottom-20 md:bottom-4 right-4 z-[175] w-[calc(100vw-2rem)] max-w-sm fm-card p-4 border shadow-2xl space-y-3"
       style={{
         background: 'var(--fm-surface)',
         borderColor: 'var(--fm-cyan)',
@@ -168,17 +246,21 @@ export const AppUpdatePopup: React.FC<AppUpdatePopupProps> = ({ language }) => {
           </div>
           <div>
             <div className="font-display text-sm font-extrabold" style={{ color: 'var(--fm-text)' }}>
-              {isBn ? 'নতুন আপডেট এসেছে!' : 'New Update Available!'}
+              {needsReload
+                ? isBn ? 'নতুন অ্যাপ আপডেট এসেছে!' : 'New App Update Available!'
+                : isBn ? 'অ্যাপের নতুন পরিবর্তন / আপডেট নোট' : 'Latest App Changelog & Updates'}
             </div>
             <div className="text-[11px] font-mono-num" style={{ color: 'var(--fm-gold)' }}>
-              {remoteVersion ? `v${ZIHNORA_VERSION} → v${remoteVersion}` : `ZIHNORA Latest Build`}
+              {remoteVersion && remoteVersion !== ZIHNORA_VERSION
+                ? `v${ZIHNORA_VERSION} → v${remoteVersion}`
+                : `ZIHNORA v${remoteVersion || ZIHNORA_VERSION}`}
             </div>
           </div>
         </div>
         <button
           type="button"
           onClick={handleDismiss}
-          className="p-1 rounded-lg cursor-pointer hover:opacity-80"
+          className="p-1.5 rounded-lg cursor-pointer hover:opacity-80"
           style={{ color: 'var(--fm-muted)' }}
           aria-label="Dismiss update popup"
         >
@@ -186,33 +268,44 @@ export const AppUpdatePopup: React.FC<AppUpdatePopupProps> = ({ language }) => {
         </button>
       </div>
 
-      <p className="text-xs leading-relaxed" style={{ color: 'var(--fm-muted)' }}>
-        {releaseNotes ||
+      <p className="text-xs leading-relaxed whitespace-pre-wrap" style={{ color: 'var(--fm-muted)' }}>
+        {displayNotes ||
           (isBn
             ? 'উন্নত পারফরম্যান্স, বাগ ফিক্স এবং নতুন ফিচার উপভোগ করতে এখনই অ্যাপ আপডেট করুন। আপনার সংরক্ষিত ডেটা সম্পূর্ণ সুরক্ষিত থাকবে।'
             : 'Tap Update Now for the latest features, fixes, and performance upgrades. Your study history & data stay completely intact.')}
       </p>
 
       <div className="flex items-center gap-2">
+        {needsReload ? (
+          <button
+            type="button"
+            onClick={handleApplyUpdate}
+            disabled={updatingNow}
+            className="fm-btn-primary flex-1 py-2 px-3 text-xs flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${updatingNow ? 'animate-spin' : ''}`} />
+            <span>
+              {updatingNow
+                ? isBn ? 'আপডেট হচ্ছে...' : 'Updating...'
+                : isBn ? 'এখনই আপডেট ও রিলোড' : 'Update & Reload'}
+            </span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={handleDismiss}
+            className="fm-btn-primary flex-1 py-2 px-3 text-xs flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+          >
+            <Check className="w-3.5 h-3.5" />
+            <span>{isBn ? 'বুঝেছি / ঠিক আছে' : 'Got It'}</span>
+          </button>
+        )}
         <button
           type="button"
-          onClick={handleApplyUpdate}
-          disabled={updatingNow}
-          className="fm-btn-primary flex-1 py-2 px-3 text-xs flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${updatingNow ? 'animate-spin' : ''}`} />
-          <span>
-            {updatingNow
-              ? isBn ? 'আপডেট হচ্ছে...' : 'Updating...'
-              : isBn ? 'এখনই আপডেট করুন' : 'Update Now'}
-          </span>
-        </button>
-        <button
-          type="button"
-          onClick={handleDismiss}
+          onClick={needsReload ? handleDismiss : handleApplyUpdate}
           className="fm-btn-secondary py-2 px-3 text-xs cursor-pointer whitespace-nowrap"
         >
-          {isBn ? 'পরে' : 'Later'}
+          {needsReload ? (isBn ? 'পরে' : 'Later') : isBn ? 'রিলোড দিন' : 'Refresh'}
         </button>
       </div>
     </div>

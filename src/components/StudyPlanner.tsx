@@ -589,10 +589,18 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
     [state.creatorPacks, state.settings.userRole]
   );
 
-  const liveExamPacks = useMemo(
-    () => visibleCreatorPacks.filter((p) => !isPackStudyOnly(p)),
-    [visibleCreatorPacks]
-  );
+  const liveExamPacks = useMemo(() => {
+    const q = studySearch.trim().toLowerCase();
+    return visibleCreatorPacks.filter((p) => {
+      if (isPackStudyOnly(p)) return false;
+      if (!q) return true;
+      return (
+        p.title.toLowerCase().includes(q) ||
+        p.subject.toLowerCase().includes(q) ||
+        (p.batchTag || '').toLowerCase().includes(q)
+      );
+    });
+  }, [visibleCreatorPacks, studySearch]);
 
   const studySheetPacks = useMemo(() => {
     const q = studySearch.trim().toLowerCase();
@@ -3406,48 +3414,54 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                   </p>
                 </div>
 
-                {practiceSubTab === 'study-sheets' && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setReadingMode((v) => !v)}
-                      className="px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition"
-                      style={{
-                        background: readingMode ? 'var(--fm-accent)' : 'var(--fm-input)',
-                        color: readingMode ? 'var(--fm-accent-text)' : 'var(--fm-text)',
-                        borderColor: readingMode ? 'var(--fm-accent)' : 'var(--fm-line)',
-                      }}
-                    >
-                      <BookOpen className="w-3.5 h-3.5" />
-                      <span>
-                        {readingMode
-                          ? isBn ? 'রিডিং মোড চালু' : 'Reader Active'
-                          : isBn ? 'ডিস্ট্র্যাকশন-ফ্রি রিডার' : 'Reading Mode'}
-                      </span>
-                    </button>
-                    {readingMode && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {practiceSubTab === 'study-sheets' && (
+                    <>
                       <button
                         type="button"
-                        onClick={() => setReadingWarmPaper((w) => !w)}
-                        className="px-2.5 py-1.5 rounded-xl border text-[11px] font-bold cursor-pointer whitespace-nowrap shrink-0"
+                        onClick={() => setReadingMode((v) => !v)}
+                        className="px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition"
                         style={{
-                          background: readingWarmPaper ? '#f6f1e7' : 'var(--fm-input)',
-                          color: readingWarmPaper ? '#2c2216' : 'var(--fm-muted)',
-                          borderColor: readingWarmPaper ? '#b45309' : 'var(--fm-line)',
+                          background: readingMode ? 'var(--fm-accent)' : 'var(--fm-input)',
+                          color: readingMode ? 'var(--fm-accent-text)' : 'var(--fm-text)',
+                          borderColor: readingMode ? 'var(--fm-accent)' : 'var(--fm-line)',
                         }}
                       >
-                        {readingWarmPaper ? (isBn ? 'Sepia পেপার ✓' : 'Sepia Paper ✓') : isBn ? 'থিম কালার' : 'Theme Surface'}
+                        <BookOpen className="w-3.5 h-3.5" />
+                        <span>
+                          {readingMode
+                            ? isBn ? 'রিডিং মোড চালু' : 'Reader Active'
+                            : isBn ? 'ডিস্ট্র্যাকশন-ফ্রি রিডার' : 'Reading Mode'}
+                        </span>
                       </button>
-                    )}
-                    <input
-                      type="text"
-                      value={studySearch}
-                      onChange={(e) => setStudySearch(e.target.value)}
-                      placeholder={isBn ? 'শিট বা বিষয় খুঁজুন...' : 'Search sheet or subject...'}
-                      className="fm-input px-3 py-1.5 text-xs w-48"
-                    />
-                  </div>
-                )}
+                      {readingMode && (
+                        <button
+                          type="button"
+                          onClick={() => setReadingWarmPaper((w) => !w)}
+                          className="px-2.5 py-1.5 rounded-xl border text-[11px] font-bold cursor-pointer whitespace-nowrap shrink-0"
+                          style={{
+                            background: readingWarmPaper ? '#f6f1e7' : 'var(--fm-input)',
+                            color: readingWarmPaper ? '#2c2216' : 'var(--fm-muted)',
+                            borderColor: readingWarmPaper ? '#b45309' : 'var(--fm-line)',
+                          }}
+                        >
+                          {readingWarmPaper ? (isBn ? 'Sepia পেপার ✓' : 'Sepia Paper ✓') : isBn ? 'থিম কালার' : 'Theme Surface'}
+                        </button>
+                      )}
+                    </>
+                  )}
+                  <input
+                    type="text"
+                    value={studySearch}
+                    onChange={(e) => setStudySearch(e.target.value)}
+                    placeholder={
+                      practiceSubTab === 'live-exams'
+                        ? isBn ? 'এক্সাম বা বিষয় খুঁজুন...' : 'Search exam or subject...'
+                        : isBn ? 'শিট বা বিষয় খুঁজুন...' : 'Search sheet or subject...'
+                    }
+                    className="fm-input px-3 py-1.5 text-xs w-48"
+                  />
+                </div>
               </div>
 
               {(practiceSubTab === 'live-exams' ? liveExamPacks : studySheetPacks).length === 0 ? (

@@ -14,24 +14,29 @@ if (import.meta.env?.DEV && typeof navigator !== 'undefined' && 'serviceWorker' 
 
 const updateSW = registerSW({
   immediate: true,
-  onRegisteredSW(swUrl, r) {
+  onRegisteredSW(_swUrl, r) {
     if (r) {
       window.setInterval(() => {
         void r.update();
-      }, 30000);
+      }, 25000);
     }
   },
   onNeedRefresh() {
-    updateSW(true);
+    window.dispatchEvent(
+      new CustomEvent('zihnora:sw-update', {
+        detail: { reload: () => updateSW(true) },
+      })
+    );
   },
 });
 
 if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && !import.meta.env?.DEV) {
-  const hadController = Boolean(navigator.serviceWorker.controller);
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (hadController) {
-      window.dispatchEvent(new CustomEvent('zihnora:sw-update', { detail: {} }));
-    }
+    window.dispatchEvent(
+      new CustomEvent('zihnora:sw-update', {
+        detail: { reload: () => window.location.reload() },
+      })
+    );
   });
 }
 

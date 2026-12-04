@@ -56,9 +56,11 @@ import {
   deleteAudioNoteFromFirestore,
   getAudioNoteFromFirestore,
   getLocalDateKey,
+  publishAppManifestToFirestore,
   publishLiveAnnouncementToFirestore,
   publishReviewedExamResult,
   saveAudioNoteToFirestore,
+  subscribeAppManifest,
   subscribeCustomBatches,
   subscribeExamResults,
   subscribeLiveAnnouncement,
@@ -69,6 +71,7 @@ import {
   type LiveAnnouncement,
   type StudentAttendanceRecord,
 } from '../firebase';
+import { ZIHNORA_VERSION, ZIHNORA_VERSION_HIGHLIGHTS } from '../data/version';
 import { MathText } from './MathText';
 import {
   getCqPartLabels,
@@ -957,6 +960,10 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
   const [noticeMessage, setNoticeMessage] = useState('');
   const [noticePriority, setNoticePriority] = useState<AnnouncementPriority>('exam');
   const [noticeBusy, setNoticeBusy] = useState(false);
+  const [appUpdateVer, setAppUpdateVer] = useState<string>(ZIHNORA_VERSION);
+  const [appUpdateNotesBn, setAppUpdateNotesBn] = useState<string>(ZIHNORA_VERSION_HIGHLIGHTS.bn);
+  const [appUpdateNotesEn, setAppUpdateNotesEn] = useState<string>(ZIHNORA_VERSION_HIGHLIGHTS.en);
+  const [appUpdateBusy, setAppUpdateBusy] = useState(false);
 
   // Editing Pack Fields
   const [packId, setPackId] = useState<string | null>(null);
@@ -1036,6 +1043,11 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
         setNoticePriority(notice.priority);
       }
     });
+    const unsubManifest = subscribeAppManifest((manifest) => {
+      if (manifest.version) setAppUpdateVer(manifest.version);
+      if (manifest.notesBn) setAppUpdateNotesBn(manifest.notesBn);
+      if (manifest.notesEn) setAppUpdateNotesEn(manifest.notesEn);
+    });
     const unsubBatches = subscribeCustomBatches((batches) => {
       saveCustomBatches(batches);
       setCustomBatchesList(batches);
@@ -1044,6 +1056,7 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
       unsubAtt();
       unsubRes();
       unsubNotice();
+      unsubManifest();
       unsubBatches();
     };
   }, [creatorUser]);
@@ -2082,6 +2095,49 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
       });
     } finally {
       setNoticeBusy(false);
+    }
+  };
+
+  const handlePushAppChangelog = async () => {
+    if (!creatorUser || !cloudSyncReady) {
+      setStatusMsg({
+        text: isBn
+          ? 'অ্যাপ আপডেট মেসেজ পাঠাতে Creator Gmail দিয়ে Google লগইন থাকা প্রয়োজন।'
+          : 'Sign in with verified Creator Gmail to broadcast app updates.',
+        type: 'error',
+      });
+      return;
+    }
+    if (!appUpdateNotesBn.trim() && !appUpdateNotesEn.trim()) {
+      setStatusMsg({
+        text: isBn ? 'পরিবর্তন বা আপডেটের নোট লিখুন।' : 'Enter changelog notes to broadcast.',
+        type: 'error',
+      });
+      return;
+    }
+    setAppUpdateBusy(true);
+    try {
+      await publishAppManifestToFirestore(
+        {
+          version: appUpdateVer.trim() || ZIHNORA_VERSION,
+          notesBn: appUpdateNotesBn.trim() || appUpdateNotesEn.trim(),
+          notesEn: appUpdateNotesEn.trim() || appUpdateNotesBn.trim(),
+        },
+        creatorUser
+      );
+      setStatusMsg({
+        text: isBn
+          ? '✨ অ্যাপ আপডেট ও পরিবর্তনের মেসেজ সকল ব্যবহারকারীর কাছে রিয়েল-টাইম পাঠানো হয়েছে!'
+          : '✨ App changelog broadcast sent live to all active users!',
+        type: 'success',
+      });
+    } catch {
+      setStatusMsg({
+        text: isBn ? 'আপডেট মেসেজ পাঠাতে সমস্যা হয়েছে।' : 'Failed to broadcast app changelog.',
+        type: 'error',
+      });
+    } finally {
+      setAppUpdateBusy(false);
     }
   };
 
@@ -3354,6 +3410,91 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                 {noticeBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Megaphone className="w-3.5 h-3.5" />}
                 <span>{isBn ? '📢 লাইভ নোটিশ পাঠান' : '📢 Publish Live Notice'}</span>
               </button>
+            </div>
+
+            <div className="pt-4 mt-4 border-t space-y-3" style={{ borderColor: 'var(--fm-line)' }}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="w-5 h-5" style={{ color: 'var(--fm-cyan)' }} />
+                  <div>
+                    <h3 className="text-sm font-extrabold">
+                      {isBn
+                        ? '✨ অ্যাপ আপডেট ও পরিবর্তনের মেসেজ পাঠান (Live Changelog Push)'
+                        : '✨ Broadcast App Update & Changelog (No Reload Needed)'}
+                    </h3>
+                    <p className="text-[11px]" style={{ color: 'var(--fm-muted)' }}>
+                      {isBn
+                        ? 'অ্যাপে কী পরিবর্তন হয়েছে তা এখান থেকে পাঠালে রিলোড ছাড়াই আপনার এবং প্রতিটি ছাত্রের কাছে সাথে সাথে পপআপ ও ইনবক্সে মেসেজ পৌঁছে যাবে।'
+                        : 'Push release notes live so both Creator and every active Student immediately see changes in-app without reloading.'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAppUpdateVer(ZIHNORA_VERSION);
+                    setAppUpdateNotesBn(ZIHNORA_VERSION_HIGHLIGHTS.bn);
+                    setAppUpdateNotesEn(ZIHNORA_VERSION_HIGHLIGHTS.en);
+                  }}
+                  className="fm-btn-secondary px-3 py-1.5 text-[11px] font-bold cursor-pointer whitespace-nowrap"
+                >
+                  {isBn ? `v${ZIHNORA_VERSION} সর্বশেষ নোট লোড` : `Load v${ZIHNORA_VERSION} Notes`}
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--fm-muted)' }}>
+                    {isBn ? 'ভার্সন নম্বর' : 'Version Tag'}
+                  </label>
+                  <input
+                    type="text"
+                    value={appUpdateVer}
+                    onChange={(e) => setAppUpdateVer(e.target.value)}
+                    placeholder={ZIHNORA_VERSION}
+                    className="fm-input w-full px-3 py-2 text-xs font-mono-num"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--fm-muted)' }}>
+                    {isBn ? 'কী কী পরিবর্তন হয়েছে (বাংলা নোট)' : 'Changelog Notes (Bangla)'}
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={appUpdateNotesBn}
+                    onChange={(e) => setAppUpdateNotesBn(e.target.value)}
+                    placeholder={ZIHNORA_VERSION_HIGHLIGHTS.bn}
+                    className="fm-input w-full px-3 py-2 text-xs leading-relaxed"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--fm-muted)' }}>
+                  {isBn ? 'ইংরেজি নোট (ঐচ্ছিক)' : 'Changelog Notes (English, optional)'}
+                </label>
+                <textarea
+                  rows={2}
+                  value={appUpdateNotesEn}
+                  onChange={(e) => setAppUpdateNotesEn(e.target.value)}
+                  placeholder={ZIHNORA_VERSION_HIGHLIGHTS.en}
+                  className="fm-input w-full px-3 py-2 text-xs leading-relaxed"
+                />
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  disabled={appUpdateBusy}
+                  onClick={() => void handlePushAppChangelog()}
+                  className="fm-btn-primary px-5 py-2 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  {appUpdateBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                  <span>
+                    {isBn ? '✨ সবার কাছে আপডেট মেসেজ পাঠান' : '✨ Broadcast Changelog Live'}
+                  </span>
+                </button>
+              </div>
             </div>
           </div>
         )}

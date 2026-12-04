@@ -4,10 +4,14 @@ import {
   ArrowLeft,
   Award,
   Bell,
+  BookOpen,
+  CheckCheck,
   Command,
+  FileCheck2,
   Home,
   Lock,
   Maximize2,
+  Megaphone,
   Menu,
   MoonStar,
   PanelLeftOpen,
@@ -119,7 +123,8 @@ import { EngineRoadmap } from './components/EngineRoadmap';
 import { SettingsView } from './components/SettingsView';
 import { ZihnoraLogo } from './components/ZihnoraLogo';
 import { OfflineIndicator } from './components/PWAInstallButton';
-import { AppUpdatePopup } from './components/AppUpdatePopup';
+import { ZIHNORA_VERSION, ZIHNORA_VERSION_HIGHLIGHTS } from './data/version';
+import { AppUpdatePopup, type AppUpdateNotificationPayload } from './components/AppUpdatePopup';
 import { CreatorContentPopup, markCreatorPackSeen } from './components/CreatorContentPopup';
 import { CreatorStudioModal } from './components/CreatorStudioModal';
 import { FloatingScroller } from './components/FloatingScroller';
@@ -139,13 +144,28 @@ import {
   subscribeCreatorPacks,
   subscribeCustomBatches,
   subscribeExamResults,
+  subscribeLiveAnnouncement,
+  subscribeMyExamResults,
   subscribeScholarLeaderboard,
   syncFullWorkspaceToFirestore,
   syncScholarLeaderboardEntry,
   syncStudyWorkspaceSummary,
   syncUserProfileToFirestore,
+  type CreatorContentAlert,
   type ExamResultRecord,
+  type LiveAnnouncement,
 } from './firebase';
+
+interface AppNotificationItem {
+  id: string;
+  kind: 'update' | 'notice' | 'pack' | 'result' | 'submission';
+  title: string;
+  body: string;
+  timestamp: number;
+  read: boolean;
+  actionLabel?: string;
+  action?: () => void;
+}
 
 function withUnlockedAchievements(next: FocusmateState): FocusmateState {
   let bonusXp = 0;
@@ -195,13 +215,42 @@ export default function App() {
   const [scholarCardOpen, setScholarCardOpen] = useState(false);
   const [creatorStudioOpen, setCreatorStudioOpen] = useState(false);
   const [creatorStudioInitialTab, setCreatorStudioInitialTab] = useState<
-    'editor' | 'results' | undefined
+    'editor' | 'results' | 'notice' | undefined
   >(undefined);
   const [creatorExamResults, setCreatorExamResults] = useState<ExamResultRecord[]>([]);
   const [scholarRows, setScholarRows] = useState<ScholarLeaderboardEntry[]>([]);
   const [newExamToast, setNewExamToast] = useState<ExamResultRecord | null>(null);
+  const [publishedResultToast, setPublishedResultToast] = useState<ExamResultRecord | null>(null);
+  const [globalLiveNotice, setGlobalLiveNotice] = useState<LiveAnnouncement | null>(null);
+  const [dismissedNoticeAt, setDismissedNoticeAt] = useState<number>(() => {
+    try {
+      return Number(localStorage.getItem('zihnora_dismissed_live_notice_at') || '0') || 0;
+    } catch {
+      return 0;
+    }
+  });
+  const [notifications, setNotifications] = useState<AppNotificationItem[]>(() => [
+    {
+      id: `app-welcome-${ZIHNORA_VERSION}`,
+      kind: 'update',
+      title: `ZIHNORA v${ZIHNORA_VERSION} Live`,
+      body:
+        state.settings.language === 'bn'
+          ? ZIHNORA_VERSION_HIGHLIGHTS.bn
+          : ZIHNORA_VERSION_HIGHLIGHTS.en,
+      timestamp: Date.now(),
+      read: true,
+      actionLabel: state.settings.language === 'bn' ? 'বিস্তারিত দেখুন' : "What's New",
+      action: () => window.dispatchEvent(new CustomEvent('zihnora:open-whats-new')),
+    },
+  ]);
+  const [notifDrawerOpen, setNotifDrawerOpen] = useState(false);
   const examSubInitRef = useRef(false);
   const seenExamIdsRef = useRef<Set<string>>(new Set());
+  const seenCloudPackIdsRef = useRef<Set<string>>(new Set());
+  const myResultsInitRef = useRef(false);
+  const myResultStatusRef = useRef<Map<string, { published: boolean; reviewedAt: number }>>(new Map());
+  const seenNoticeStampRef = useRef<number>(0);
   const [fbUser, setFbUser] = useState<FirebaseUser | null>(null);
   const [fbAuthReady, setFbAuthReady] = useState(false);
   const [hydratedCloudUid, setHydratedCloudUid] = useState<string | null>(null);
@@ -210,6 +259,20 @@ export default function App() {
   latestStateRef.current = state;
   const loginTrackedUidRef = useRef<string | null>(null);
   const [activeAuthId, setActiveAuthId] = useState<string | null>(() => getActiveAuthUserId());
+
+  const pushNotification = useCallback((item: AppNotificationItem) => {
+    setNotifications((prev) => {
+      if (prev.some((n) => n.id === item.id)) {
+        return prev.map((n) => (n.id === item.id ? { ...item, read: n.read && item.read } : n));
+      }
+      return [item, ...prev].slice(0, 30);
+    });
+  }, []);
+
+  const unreadNotifCount = useMemo(
+    () => notifications.filter((n) => !n.read).length,
+    [notifications]
+  );
   const [quickLockModalOpen, setQuickLockModalOpen] = useState(false);
   const [quickPassInput, setQuickPassInput] = useState('');
   const [quickLockErr, setQuickLockErr] = useState<string | null>(null);
@@ -357,16 +420,18 @@ export default function App() {
     }
   }, [fbAuthReady, fbUser, state.settings.academicLevel, state.studentProfile.phone, state.studentProfile.fullName]);
 
-  // Live Creator Packs & Custom Batches Subscription (active for all students, guests & users)
+  // Live Creator Packs, Batches, Presence & Live Announcement Subscription (no reload needed)
   useEffect(() => {
     if (typeof window === 'undefined' || window.location.protocol === 'file:') return;
     const unsubPacks = subscribeCreatorPacks(
       fbUser,
       (cloudPacks) => {
-        if (cloudPacks.length === 0) return;
         setState((prev) => {
           const cloudMap = new Map(cloudPacks.map((p) => [p.id, p]));
-          const localOnly = prev.creatorPacks.filter((p) => !cloudMap.has(p.id));
+          const localOnly = prev.creatorPacks.filter(
+            (p) => !cloudMap.has(p.id) && !seenCloudPackIdsRef.current.has(p.id)
+          );
+          seenCloudPackIdsRef.current = new Set(cloudPacks.map((p) => p.id));
           return {
             ...prev,
             creatorPacks: [...cloudPacks, ...localOnly],
@@ -385,12 +450,108 @@ export default function App() {
     const unsubScholarRows = subscribeScholarLeaderboard((rows) => {
       setScholarRows(rows);
     });
+    const unsubLiveNotice = subscribeLiveAnnouncement((notice) => {
+      if (!notice || !notice.active) {
+        setGlobalLiveNotice(null);
+        return;
+      }
+      setGlobalLiveNotice(notice);
+      const stamp = notice.updatedAt || Date.now();
+      if (stamp > seenNoticeStampRef.current) {
+        const isFirstLoad = seenNoticeStampRef.current === 0;
+        seenNoticeStampRef.current = stamp;
+        const langBn = latestStateRef.current.settings.language === 'bn';
+        pushNotification({
+          id: `live-notice-${stamp}`,
+          kind: 'notice',
+          title: notice.title || (langBn ? 'লাইভ নোটিশ' : 'Live Notice'),
+          body: notice.message || '',
+          timestamp: stamp,
+          read: isFirstLoad,
+          actionLabel: langBn ? 'ড্যাশবোর্ড দেখুন' : 'View Dashboard',
+          action: () => {
+            setActiveNav('dashboard');
+            setNotifDrawerOpen(false);
+          },
+        });
+        if (!isFirstLoad) {
+          playChime('focusStart', latestStateRef.current.settings, false);
+          showBrowserNotification(
+            notice.title || (langBn ? 'ZIHNORA লাইভ নোটিশ' : 'ZIHNORA Live Notice'),
+            notice.message || '',
+            latestStateRef.current.settings.notificationsEnabled
+          );
+        }
+      }
+    });
     return () => {
       unsubPacks();
       unsubBatches();
       unsubScholarRows();
+      unsubLiveNotice();
     };
-  }, [fbUser]);
+  }, [fbUser, pushNotification]);
+
+  // Real-Time Exam Result Published Alerts for Students across ALL views (no reload needed)
+  useEffect(() => {
+    if (!fbAuthReady || !fbUser) {
+      myResultsInitRef.current = false;
+      myResultStatusRef.current.clear();
+      setPublishedResultToast(null);
+      return;
+    }
+    const unsubMyResults = subscribeMyExamResults(fbUser, (rows) => {
+      const langBn = latestStateRef.current.settings.language === 'bn';
+      if (!myResultsInitRef.current) {
+        rows.forEach((r) => {
+          myResultStatusRef.current.set(r.id, {
+            published: Boolean(r.resultPublished),
+            reviewedAt: r.reviewedAt || 0,
+          });
+        });
+        myResultsInitRef.current = true;
+        return;
+      }
+
+      const newlyPublished = rows.find((r) => {
+        if (!r.resultPublished) return false;
+        const prev = myResultStatusRef.current.get(r.id);
+        return !prev || !prev.published || (r.reviewedAt || 0) > prev.reviewedAt;
+      });
+
+      rows.forEach((r) => {
+        myResultStatusRef.current.set(r.id, {
+          published: Boolean(r.resultPublished),
+          reviewedAt: r.reviewedAt || 0,
+        });
+      });
+
+      if (newlyPublished) {
+        setPublishedResultToast(newlyPublished);
+        pushNotification({
+          id: `result-pub-${newlyPublished.id}-${newlyPublished.reviewedAt || Date.now()}`,
+          kind: 'result',
+          title: langBn ? '🎉 ফলাফল প্রকাশিত হয়েছে!' : '🎉 Exam Result Published!',
+          body: `${newlyPublished.examTitle} · ${newlyPublished.score}/${newlyPublished.maxScore} (${newlyPublished.percentage}%)`,
+          timestamp: newlyPublished.reviewedAt || Date.now(),
+          read: false,
+          actionLabel: langBn ? 'ফলাফল ও কার্ড দেখুন' : 'View Result Card',
+          action: () => {
+            setStudyTargetPackId(newlyPublished.packId);
+            setActiveNav('planner');
+            setNotifDrawerOpen(false);
+          },
+        });
+        playChime('focusStart', latestStateRef.current.settings, false);
+        showBrowserNotification(
+          langBn ? '🎉 পরীক্ষার ফলাফল প্রকাশিত হয়েছে!' : '🎉 Exam Result Published!',
+          `${newlyPublished.examTitle}: ${newlyPublished.score}/${newlyPublished.maxScore} (${newlyPublished.percentage}%)`,
+          latestStateRef.current.settings.notificationsEnabled
+        );
+      }
+    });
+    return () => unsubMyResults();
+  }, [fbAuthReady, fbUser, pushNotification]);
 
   // Cloud Workspace Hydration on Sign-In (restores ALL user progress BEFORE cloud writes begin)
   useEffect(() => {
@@ -1317,7 +1478,8 @@ export default function App() {
 
   const handleSaveCreatorPack = useCallback(
     (pack: CreatorContentPack) => {
-      markCreatorPackSeen(pack.id, pack.updatedAt || Date.now());
+      const stamp = pack.updatedAt || Date.now();
+      markCreatorPackSeen(pack.id, stamp);
       setState((prev) => {
         const exists = prev.creatorPacks.some((p) => p.id === pack.id);
         return {
@@ -1328,13 +1490,30 @@ export default function App() {
             : [pack, ...prev.creatorPacks],
         };
       });
+      if (pack.status !== 'draft') {
+        const langBn = latestStateRef.current.settings.language === 'bn';
+        pushNotification({
+          id: `pack-self-${pack.id}-${stamp}`,
+          kind: 'pack',
+          title: langBn ? '✅ কনটেন্ট পাবলিশ / আপডেট হয়েছে' : '✅ Content Published / Updated',
+          body: `${pack.title} · ${pack.subject} (${pack.items.length} ${langBn ? 'প্রশ্ন' : 'items'})`,
+          timestamp: stamp,
+          read: false,
+          actionLabel: langBn ? 'এক্সাম সেন্টারে দেখুন' : 'Open in Exam Hub',
+          action: () => {
+            setStudyTargetPackId(pack.id);
+            setActiveNav('planner');
+            setNotifDrawerOpen(false);
+          },
+        });
+      }
       if (fbUser && isVerifiedCreatorUser(fbUser)) {
         void publishCreatorPackToFirestore(pack, fbUser).catch((err) => {
           console.error(err);
         });
       }
     },
-    [fbUser]
+    [fbUser, pushNotification]
   );
 
   const handleDeleteCreatorPack = useCallback(
@@ -1523,12 +1702,26 @@ export default function App() {
         );
         rows.forEach((r) => seenExamIdsRef.current.add(r.id));
         if (newlyArrived) {
+          const langBn = latestStateRef.current.settings.language === 'bn';
           setNewExamToast(newlyArrived);
+          pushNotification({
+            id: `creator-sub-${newlyArrived.id}`,
+            kind: 'submission',
+            title: langBn ? '📝 নতুন পরীক্ষা জমা হয়েছে!' : '📝 New Exam Submitted!',
+            body: `${newlyArrived.studentName} — ${newlyArrived.examTitle} (${newlyArrived.subject})`,
+            timestamp: newlyArrived.submittedAt || Date.now(),
+            read: false,
+            actionLabel: langBn ? 'রিভিউ করুন' : 'Review Submission',
+            action: () => {
+              setNewExamToast(null);
+              setCreatorStudioInitialTab('results');
+              setCreatorStudioOpen(true);
+              setNotifDrawerOpen(false);
+            },
+          });
           playChime('focusStart', latestStateRef.current.settings, false);
           showBrowserNotification(
-            latestStateRef.current.settings.language === 'bn'
-              ? 'নতুন পরীক্ষা জমা হয়েছে!'
-              : 'New Exam Submitted!',
+            langBn ? 'নতুন পরীক্ষা জমা হয়েছে!' : 'New Exam Submitted!',
             `${newlyArrived.studentName} — ${newlyArrived.examTitle} (${newlyArrived.subject})`,
             latestStateRef.current.settings.notificationsEnabled
           );
@@ -1540,7 +1733,7 @@ export default function App() {
     );
 
     return () => unsub();
-  }, [fbAuthReady, fbUser]);
+  }, [fbAuthReady, fbUser, pushNotification]);
 
   // Enforce verified creator role & guard Creator-only views + clean non-strict tab counters
   useEffect(() => {
@@ -1763,31 +1956,93 @@ export default function App() {
       />
 
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Desktop Sidebar Toggle Bar when Closed */}
-        {!desktopSidebarOpen && (
-          <div
-            className="no-print hidden md:flex items-center px-4 py-2.5 border-b"
-            style={{
-              background: 'var(--fm-sidebar)',
-              borderColor: 'var(--fm-line)',
-            }}
-          >
+        {/* Desktop Top Utility Bar (always accessible for Sidebar toggle, Live Updates & Notifications) */}
+        <div
+          className="no-print hidden md:flex items-center justify-between gap-3 px-6 py-2 border-b"
+          style={{
+            background: 'var(--fm-sidebar)',
+            borderColor: 'var(--fm-line)',
+          }}
+        >
+          <div className="flex items-center gap-2">
+            {!desktopSidebarOpen && (
+              <button
+                type="button"
+                onClick={toggleDesktopSidebar}
+                className="flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer transition-colors hover:opacity-90 whitespace-nowrap"
+                style={{
+                  background: 'var(--fm-surface-2)',
+                  borderColor: 'var(--fm-line)',
+                  color: 'var(--fm-text)',
+                }}
+                title={isBn ? 'সাইডবার খুলুন' : 'Open sidebar'}
+              >
+                <PanelLeftOpen className="w-4 h-4" style={{ color: 'var(--fm-accent)' }} />
+                <span>{isBn ? 'সাইডবার খুলুন' : 'Open Sidebar'}</span>
+              </button>
+            )}
             <button
               type="button"
-              onClick={toggleDesktopSidebar}
-              className="flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer transition-colors hover:opacity-90"
+              onClick={() => window.dispatchEvent(new CustomEvent('zihnora:open-whats-new'))}
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer hover:opacity-90 whitespace-nowrap"
               style={{
                 background: 'var(--fm-surface-2)',
                 borderColor: 'var(--fm-line)',
-                color: 'var(--fm-text)',
+                color: 'var(--fm-cyan)',
               }}
-              title={isBn ? 'সাইডবার খুলুন' : 'Open sidebar'}
             >
-              <PanelLeftOpen className="w-4 h-4" style={{ color: 'var(--fm-accent)' }} />
-              <span>{isBn ? 'সাইডবার খুলুন' : 'Open Sidebar'}</span>
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>v{ZIHNORA_VERSION} {isBn ? 'নতুন কী আছে?' : "What's New"}</span>
             </button>
           </div>
-        )}
+
+          <div className="flex items-center gap-2">
+            {isAdmin && pendingExamSubmissions.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setCreatorStudioInitialTab('results');
+                  setCreatorStudioOpen(true);
+                }}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold cursor-pointer whitespace-nowrap"
+                style={{
+                  background: 'rgba(232, 201, 138, 0.14)',
+                  borderColor: 'var(--fm-gold)',
+                  color: 'var(--fm-gold)',
+                }}
+              >
+                <FileCheck2 className="w-3.5 h-3.5" />
+                <span>
+                  {isBn
+                    ? `${pendingExamSubmissions.length}টি পেন্ডিং উত্তরপত্র`
+                    : `${pendingExamSubmissions.length} Pending Reviews`}
+                </span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setNotifDrawerOpen(true)}
+              className="relative flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold cursor-pointer hover:opacity-90 whitespace-nowrap"
+              style={{
+                background: unreadNotifCount > 0 ? 'var(--fm-accent-soft)' : 'var(--fm-surface-2)',
+                borderColor: unreadNotifCount > 0 ? 'var(--fm-accent)' : 'var(--fm-line)',
+                color: unreadNotifCount > 0 ? 'var(--fm-accent)' : 'var(--fm-text)',
+              }}
+              aria-label={isBn ? 'বিজ্ঞপ্তি ইনবক্স' : 'Notifications Inbox'}
+            >
+              <Bell className="w-4 h-4" />
+              <span>{isBn ? 'বিজ্ঞপ্তি' : 'Updates'}</span>
+              {unreadNotifCount > 0 && (
+                <span
+                  className="ml-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-extrabold leading-none"
+                  style={{ background: 'var(--fm-red)', color: '#ffffff' }}
+                >
+                  {unreadNotifCount}
+                </span>
+              )}
+            </button>
+          </div>
+        </div>
 
         {/* Mobile Header (compact for thumb-zone bottom bar budget) */}
         <header
@@ -1801,7 +2056,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="p-2 rounded-lg border"
+              className="p-2.5 rounded-lg border cursor-pointer"
               style={{ borderColor: 'var(--fm-line)' }}
               aria-label="Open menu"
             >
@@ -1814,8 +2069,28 @@ export default function App() {
           <div className="flex items-center gap-1.5">
             <button
               type="button"
+              onClick={() => setNotifDrawerOpen(true)}
+              className="relative fm-btn-secondary p-2.5 cursor-pointer"
+              style={{
+                borderColor: unreadNotifCount > 0 ? 'var(--fm-accent)' : undefined,
+                color: unreadNotifCount > 0 ? 'var(--fm-accent)' : undefined,
+              }}
+              aria-label="Notifications"
+            >
+              <Bell className="w-4 h-4" />
+              {unreadNotifCount > 0 && (
+                <span
+                  className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full text-[9px] font-extrabold flex items-center justify-center"
+                  style={{ background: 'var(--fm-red)', color: '#ffffff' }}
+                >
+                  {unreadNotifCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
               onClick={() => setCommandOpen(true)}
-              className="fm-btn-secondary p-2"
+              className="fm-btn-secondary p-2.5 cursor-pointer"
               aria-label="Command palette"
             >
               <Command className="w-4 h-4" />
@@ -1823,13 +2098,65 @@ export default function App() {
             <button
               type="button"
               onClick={() => handleQuickStartFocus()}
-              className="fm-btn-primary px-3 py-1.5 text-xs flex items-center gap-1"
+              className="fm-btn-primary px-3 py-2 text-xs flex items-center gap-1 cursor-pointer"
             >
               <Play className="w-3.5 h-3.5" />
               <span>{state.settings.defaultFocusMinutes}m</span>
             </button>
           </div>
         </header>
+
+        {/* Global Real-Time Live Notice Bar (visible on ANY tab when Creator sends a notice) */}
+        {globalLiveNotice?.active &&
+          (globalLiveNotice.updatedAt || 0) > dismissedNoticeAt &&
+          activeNav !== 'dashboard' && (
+            <div
+              className="no-print mx-4 sm:mx-8 mt-3 p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2.5 shadow-sm"
+              style={{
+                background:
+                  globalLiveNotice.priority === 'urgent'
+                    ? 'rgba(248, 113, 113, 0.12)'
+                    : 'var(--fm-accent-soft)',
+                borderColor:
+                  globalLiveNotice.priority === 'urgent' ? 'var(--fm-red)' : 'var(--fm-gold)',
+              }}
+            >
+              <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                <Megaphone
+                  className="w-4 h-4 shrink-0 mt-0.5"
+                  style={{
+                    color:
+                      globalLiveNotice.priority === 'urgent' ? 'var(--fm-red)' : 'var(--fm-gold)',
+                  }}
+                />
+                <div className="min-w-0">
+                  <div className="text-xs font-extrabold" style={{ color: 'var(--fm-text)' }}>
+                    {globalLiveNotice.title}
+                  </div>
+                  {globalLiveNotice.message && (
+                    <div className="text-[11px] line-clamp-2" style={{ color: 'var(--fm-muted)' }}>
+                      {globalLiveNotice.message}
+                    </div>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const stamp = globalLiveNotice.updatedAt || Date.now();
+                  setDismissedNoticeAt(stamp);
+                  try {
+                    localStorage.setItem('zihnora_dismissed_live_notice_at', String(stamp));
+                  } catch {}
+                }}
+                className="p-1.5 rounded-lg cursor-pointer shrink-0"
+                style={{ color: 'var(--fm-muted)' }}
+                aria-label="Dismiss live notice"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
 
         {/* Persistent Mini Focus Timer Bar (visible everywhere when Focus Lock is OFF & minimized) */}
         {state.activeSession && !state.activeSession.strictScheduleMode && timerMinimized && (
@@ -2751,7 +3078,32 @@ export default function App() {
         </nav>
       </div>
 
-      <AppUpdatePopup language={state.settings.language} localContentVersion={state.contentVersion} />
+      <AppUpdatePopup
+        language={state.settings.language}
+        localContentVersion={state.contentVersion}
+        onAppUpdateEvent={(payload: AppUpdateNotificationPayload) => {
+          const langBn = latestStateRef.current.settings.language === 'bn';
+          pushNotification({
+            id: `app-upd-${payload.version}-${payload.updatedAt}`,
+            kind: 'update',
+            title: payload.needsReload
+              ? langBn
+                ? `🚀 নতুন ভার্সন v${payload.version} এসেছে!`
+                : `🚀 New Version v${payload.version} Available!`
+              : langBn
+                ? `✨ অ্যাপের নতুন পরিবর্তন (v${payload.version})`
+                : `✨ Latest App Changelog (v${payload.version})`,
+            body: langBn ? payload.notesBn : payload.notesEn,
+            timestamp: payload.updatedAt,
+            read: false,
+            actionLabel: langBn ? 'বিস্তারিত / আপডেট' : 'View / Update',
+            action: () => {
+              setNotifDrawerOpen(false);
+              window.dispatchEvent(new CustomEvent('zihnora:open-whats-new'));
+            },
+          });
+        }}
+      />
       <CreatorContentPopup
         language={state.settings.language}
         isAdmin={isAdmin}
@@ -2759,6 +3111,30 @@ export default function App() {
         onOpenPack={(targetId) => {
           setActiveNav('planner');
           setStudyTargetPackId(targetId);
+        }}
+        onContentAlert={(alert: CreatorContentAlert, isFromCreatorSelf) => {
+          const langBn = latestStateRef.current.settings.language === 'bn';
+          pushNotification({
+            id: `pack-alert-${alert.packId}-${alert.timestamp}`,
+            kind: 'pack',
+            title: isFromCreatorSelf
+              ? langBn
+                ? '📢 নতুন কনটেন্ট সকল ছাত্রদের কাছে পাঠানো হয়েছে'
+                : '📢 Content Live for All Students'
+              : langBn
+                ? '📚 নতুন স্টাডি / লাইভ এক্সাম প্রকাশিত হয়েছে!'
+                : '📚 New Study / Live Exam Published!',
+            body: `${alert.title} · ${alert.subject} (${alert.itemCount} ${langBn ? 'প্রশ্ন' : 'items'})`,
+            timestamp: alert.timestamp || Date.now(),
+            read: Boolean(isFromCreatorSelf),
+            actionLabel: langBn ? 'এখনই খুলুন' : 'Open Now',
+            action: () => {
+              markCreatorPackSeen(alert.packId, alert.timestamp);
+              setActiveNav('planner');
+              setStudyTargetPackId(alert.packId);
+              setNotifDrawerOpen(false);
+            },
+          });
         }}
       />
 
@@ -2778,9 +3154,73 @@ export default function App() {
         />
       )}
 
+      {/* Real-Time Published Exam Result Toast for Students across ALL pages */}
+      {!isAdmin && publishedResultToast && (
+        <div
+          className="no-print fixed bottom-20 md:bottom-5 right-4 sm:right-5 z-[254] max-w-sm w-[calc(100vw-2rem)] fm-card p-4 border shadow-2xl space-y-2.5 animate-in fade-in slide-in-from-bottom-4 duration-200"
+          style={{ borderColor: 'var(--fm-green)', background: 'var(--fm-surface)' }}
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <div
+                className="p-2 rounded-xl shrink-0"
+                style={{ background: 'rgba(52, 211, 153, 0.16)', color: 'var(--fm-green)' }}
+              >
+                <Award className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-[10px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--fm-green)' }}>
+                  {isBn ? '🎉 ফলাফল প্রকাশিত হয়েছে!' : '🎉 Exam Result Published!'}
+                </div>
+                <div className="text-xs sm:text-sm font-extrabold truncate" style={{ color: 'var(--fm-text)' }}>
+                  {publishedResultToast.examTitle}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPublishedResultToast(null)}
+              className="p-1.5 rounded-lg cursor-pointer"
+              style={{ color: 'var(--fm-muted)' }}
+              aria-label="Close result toast"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="text-xs leading-relaxed" style={{ color: 'var(--fm-muted)' }}>
+            <strong style={{ color: 'var(--fm-gold)' }}>
+              {publishedResultToast.score}/{publishedResultToast.maxScore} ({publishedResultToast.percentage}%)
+            </strong>
+            {publishedResultToast.creatorComment ? ` · "${publishedResultToast.creatorComment}"` : ''}
+          </div>
+          <div className="flex items-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                const targetId = publishedResultToast.packId;
+                setPublishedResultToast(null);
+                setStudyTargetPackId(targetId);
+                setActiveNav('planner');
+              }}
+              className="fm-btn-primary flex-1 py-2 px-3 text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <Award className="w-3.5 h-3.5" />
+              <span>{isBn ? 'ফলাফল ও কার্ড দেখুন' : 'View Result Card'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPublishedResultToast(null)}
+              className="fm-btn-secondary py-2 px-3 text-xs font-bold cursor-pointer whitespace-nowrap"
+            >
+              {isBn ? 'পরে' : 'Later'}
+            </button>
+          </div>
+        </div>
+      )}
+
       {isAdmin && newExamToast && (
         <div
-          className="no-print fixed bottom-5 right-5 z-[255] max-w-sm w-[calc(100vw-2.5rem)] fm-card p-4 border shadow-2xl space-y-2.5 animate-in fade-in slide-in-from-bottom-4 duration-200"
+          className="no-print fixed bottom-20 md:bottom-5 right-4 sm:right-5 z-[255] max-w-sm w-[calc(100vw-2rem)] fm-card p-4 border shadow-2xl space-y-2.5 animate-in fade-in slide-in-from-bottom-4 duration-200"
           style={{ borderColor: 'var(--fm-gold)', background: 'var(--fm-surface)' }}
         >
           <div className="flex items-start justify-between gap-2">
@@ -2789,7 +3229,7 @@ export default function App() {
                 className="p-2 rounded-xl shrink-0"
                 style={{ background: 'rgba(232, 201, 138, 0.16)', color: 'var(--fm-gold)' }}
               >
-                <Bell className="w-4 h-4 animate-bounce" />
+                <Bell className="w-4 h-4" />
               </div>
               <div className="min-w-0">
                 <div className="text-[10px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--fm-gold)' }}>
@@ -2803,7 +3243,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setNewExamToast(null)}
-              className="p-1 rounded-lg cursor-pointer"
+              className="p-1.5 rounded-lg cursor-pointer"
               style={{ color: 'var(--fm-muted)' }}
               aria-label="Close notification"
             >
@@ -2824,7 +3264,7 @@ export default function App() {
                 setCreatorStudioInitialTab('results');
                 setCreatorStudioOpen(true);
               }}
-              className="fm-btn-primary flex-1 py-2 px-3 text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+              className="fm-btn-primary flex-1 py-2 px-3 text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
               <Award className="w-3.5 h-3.5" />
               <span>{isBn ? 'এখনই রিভিউ করুন' : 'Review Now'}</span>
@@ -2832,10 +3272,143 @@ export default function App() {
             <button
               type="button"
               onClick={() => setNewExamToast(null)}
-              className="fm-btn-secondary py-2 px-3 text-xs font-bold cursor-pointer"
+              className="fm-btn-secondary py-2 px-3 text-xs font-bold cursor-pointer whitespace-nowrap"
             >
               {isBn ? 'পরে' : 'Later'}
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Global Real-Time Notifications & Live Changes Inbox Drawer */}
+      {notifDrawerOpen && (
+        <div
+          className="no-print fixed inset-0 z-[265] bg-black/60 backdrop-blur-xs flex justify-end"
+          onClick={() => setNotifDrawerOpen(false)}
+        >
+          <div
+            className="w-full max-w-md h-full border-l p-5 flex flex-col gap-4 overflow-y-auto shadow-2xl"
+            style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2 pb-3 border-b" style={{ borderColor: 'var(--fm-line)' }}>
+              <div className="flex items-center gap-2">
+                <Bell className="w-5 h-5" style={{ color: 'var(--fm-gold)' }} />
+                <div>
+                  <h3 className="font-display text-base font-extrabold" style={{ color: 'var(--fm-text)' }}>
+                    {isBn ? 'বিজ্ঞপ্তি ও লাইভ পরিবর্তন' : 'Live Updates & Notifications'}
+                  </h3>
+                  <p className="text-[11px]" style={{ color: 'var(--fm-muted)' }}>
+                    {isBn
+                      ? 'রিলোড ছাড়াই সকল আপডেট, নোটিশ ও ফলাফল এখানে জমা হয়'
+                      : 'All live updates, creator notices & exam results arrive here automatically'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setNotifDrawerOpen(false)}
+                className="p-2 rounded-lg border cursor-pointer"
+                style={{ borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}
+                aria-label="Close notifications"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setNotifDrawerOpen(false);
+                  window.dispatchEvent(new CustomEvent('zihnora:open-whats-new'));
+                }}
+                className="fm-btn-secondary px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                style={{ color: 'var(--fm-cyan)' }}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>{isBn ? `v${ZIHNORA_VERSION} নতুন পরিবর্তন` : `v${ZIHNORA_VERSION} Changelog`}</span>
+              </button>
+              {unreadNotifCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })))
+                  }
+                  className="text-xs font-bold flex items-center gap-1 cursor-pointer hover:underline whitespace-nowrap"
+                  style={{ color: 'var(--fm-accent)' }}
+                >
+                  <CheckCheck className="w-3.5 h-3.5" />
+                  <span>{isBn ? 'সব পড়া হয়েছে' : 'Mark all read'}</span>
+                </button>
+              )}
+            </div>
+
+            <div className="space-y-2.5 flex-1">
+              {notifications.length === 0 ? (
+                <div className="p-6 rounded-xl border text-center text-xs" style={{ borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>
+                  {isBn ? 'এখনো কোনো নতুন বিজ্ঞপ্তি নেই।' : 'No notifications yet.'}
+                </div>
+              ) : (
+                notifications.map((item) => {
+                  const accent =
+                    item.kind === 'result'
+                      ? 'var(--fm-green)'
+                      : item.kind === 'notice'
+                        ? 'var(--fm-gold)'
+                        : item.kind === 'submission'
+                          ? 'var(--fm-red)'
+                          : item.kind === 'pack'
+                            ? 'var(--fm-accent)'
+                            : 'var(--fm-cyan)';
+                  return (
+                    <div
+                      key={item.id}
+                      className="p-3.5 rounded-xl border space-y-2 transition"
+                      style={{
+                        background: item.read ? 'var(--fm-input)' : 'var(--fm-accent-soft)',
+                        borderColor: item.read ? 'var(--fm-line)' : accent,
+                      }}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          {item.kind === 'result' && <Award className="w-4 h-4 shrink-0" style={{ color: accent }} />}
+                          {item.kind === 'notice' && <Megaphone className="w-4 h-4 shrink-0" style={{ color: accent }} />}
+                          {item.kind === 'pack' && <BookOpen className="w-4 h-4 shrink-0" style={{ color: accent }} />}
+                          {item.kind === 'submission' && <FileCheck2 className="w-4 h-4 shrink-0" style={{ color: accent }} />}
+                          {item.kind === 'update' && <Sparkles className="w-4 h-4 shrink-0" style={{ color: accent }} />}
+                          <span className="text-xs font-extrabold truncate" style={{ color: 'var(--fm-text)' }}>
+                            {item.title}
+                          </span>
+                        </div>
+                        <span className="text-[10px] font-mono-num shrink-0" style={{ color: 'var(--fm-muted)' }}>
+                          {new Date(item.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                        </span>
+                      </div>
+                      {item.body && (
+                        <p className="text-xs leading-relaxed" style={{ color: 'var(--fm-muted)' }}>
+                          {item.body}
+                        </p>
+                      )}
+                      {item.action && item.actionLabel && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNotifications((prev) =>
+                              prev.map((n) => (n.id === item.id ? { ...n, read: true } : n))
+                            );
+                            item.action?.();
+                          }}
+                          className="fm-btn-primary px-3 py-1.5 text-[11px] font-bold cursor-pointer whitespace-nowrap"
+                        >
+                          {item.actionLabel}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
           </div>
         </div>
       )}

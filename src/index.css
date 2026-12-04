@@ -259,13 +259,28 @@ body {
 }
 
 .fm-reading-surface {
+  --fm-surface: #fbf7ed;
+  --fm-surface-2: #f4ecda;
+  --fm-surface-3: #ece1cb;
+  --fm-input: #f2ead7;
+  --fm-line: rgba(120, 82, 38, 0.22);
+  --fm-text: #241d15;
+  --fm-muted: #5c4b37;
+  --fm-accent: #9a5b13;
+  --fm-accent-strong: #b45309;
+  --fm-accent-text: #ffffff;
+  --fm-accent-soft: rgba(180, 83, 9, 0.12);
+  --fm-cyan: #0e7490;
+  --fm-gold: #a16207;
+  --fm-green: #15803d;
+  --fm-red: #b91c1c;
   background: #f8f2e4;
   color: #241d15;
-  border-color: rgba(120, 82, 38, 0.2);
+  border-color: rgba(120, 82, 38, 0.24);
 }
 
 .fm-reading-surface .fm-reading-muted {
-  color: #6b5947;
+  color: #5c4b37;
 }
 
 .pb-safe {
