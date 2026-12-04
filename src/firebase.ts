@@ -15,6 +15,7 @@ import {
   getDoc,
   getDocFromServer,
   getFirestore,
+  increment,
   onSnapshot,
   query,
   serverTimestamp,
@@ -845,7 +846,6 @@ export async function recordStudentAttendanceLogin(
   if (typeof window === 'undefined' || window.location.protocol === 'file:') return;
   if (!user.email) return;
 
-  const path = `studentAttendance/${user.uid}`;
   const ref = doc(db, 'studentAttendance', user.uid);
   const safeName =
     (fullName || user.displayName || user.email.split('@')[0] || 'Scholar')
@@ -855,36 +855,21 @@ export async function recordStudentAttendanceLogin(
   const todayKey = getLocalDateKey();
 
   try {
-    const snap = await getDoc(ref);
-    if (!snap.exists()) {
-      await setDoc(ref, {
+    await setDoc(
+      ref,
+      {
         uid: user.uid,
         fullName: safeName,
         maskedEmail,
-        loginCount: 1,
-        logoutCount: 0,
+        loginCount: increment(1),
         lastSeenDate: todayKey,
         status: 'login',
         lastActiveAt: serverTimestamp(),
-      });
-    } else {
-      const d = snap.data();
-      const prevLogins =
-        typeof d.loginCount === 'number' && Number.isFinite(d.loginCount) ? d.loginCount : 0;
-      const prevLogouts =
-        typeof d.logoutCount === 'number' && Number.isFinite(d.logoutCount) ? d.logoutCount : 0;
-      await updateDoc(ref, {
-        fullName: safeName,
-        maskedEmail,
-        loginCount: Math.min(1_000_000, prevLogins + 1),
-        logoutCount: Math.min(1_000_000, prevLogouts),
-        lastSeenDate: todayKey,
-        status: 'login',
-        lastActiveAt: serverTimestamp(),
-      });
-    }
+      },
+      { merge: true }
+    );
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    console.warn('Attendance login track skipped (offline/transient):', error);
   }
 }
 
@@ -892,7 +877,6 @@ export async function recordStudentAttendanceLogout(user: User): Promise<void> {
   if (typeof window === 'undefined' || window.location.protocol === 'file:') return;
   if (!user.email) return;
 
-  const path = `studentAttendance/${user.uid}`;
   const ref = doc(db, 'studentAttendance', user.uid);
   const maskedEmail = maskGmailAddress(user.email);
   const safeName =
@@ -900,36 +884,21 @@ export async function recordStudentAttendanceLogout(user: User): Promise<void> {
   const todayKey = getLocalDateKey();
 
   try {
-    const snap = await getDoc(ref);
-    if (!snap.exists()) {
-      await setDoc(ref, {
+    await setDoc(
+      ref,
+      {
         uid: user.uid,
         fullName: safeName,
         maskedEmail,
-        loginCount: 1,
-        logoutCount: 1,
+        logoutCount: increment(1),
         lastSeenDate: todayKey,
         status: 'logout',
         lastActiveAt: serverTimestamp(),
-      });
-    } else {
-      const d = snap.data();
-      const prevLogins =
-        typeof d.loginCount === 'number' && Number.isFinite(d.loginCount) ? d.loginCount : 0;
-      const prevLogouts =
-        typeof d.logoutCount === 'number' && Number.isFinite(d.logoutCount) ? d.logoutCount : 0;
-      await updateDoc(ref, {
-        fullName: String(d.fullName || safeName).slice(0, 120),
-        maskedEmail,
-        loginCount: Math.min(1_000_000, prevLogins),
-        logoutCount: Math.min(1_000_000, prevLogouts + 1),
-        lastSeenDate: todayKey,
-        status: 'logout',
-        lastActiveAt: serverTimestamp(),
-      });
-    }
+      },
+      { merge: true }
+    );
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    console.warn('Attendance logout track skipped (offline/transient):', error);
   }
 }
 

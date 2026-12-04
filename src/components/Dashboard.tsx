@@ -921,29 +921,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
         </div>
       )}
 
-      {isAdmin && needsBackupReminder && (
-        <div
-          className="px-4 py-3 rounded-xl border flex flex-wrap items-center justify-between gap-3"
-          style={{ background: 'rgba(232, 201, 138, 0.08)', borderColor: 'var(--fm-gold)' }}
-        >
-          <div className="text-xs font-medium flex items-center gap-2">
-            <Download className="w-4 h-4 shrink-0" style={{ color: 'var(--fm-gold)' }} />
-            <span>
-              {isBn
-                ? 'ডেটা সুরক্ষার জন্য একটি JSON ব্যাকআপ সেভ করুন।'
-                : 'Save a fresh JSON backup to protect your study history.'}
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={onExportBackup}
-            className="fm-btn-secondary px-3 py-1.5 text-xs font-bold cursor-pointer"
-            style={{ color: 'var(--fm-gold)' }}
-          >
-            {isBn ? 'ব্যাকআপ নিন' : 'Backup Now'}
-          </button>
-        </div>
-      )}
 
       {/* 3-Column Bento Hero: Focus Ring + XP · Next Salah & Weather · Live Exam Spotlight */}
       <section className="fm-hero p-5 sm:p-6">
@@ -976,7 +953,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 </span>
                 <span className="font-medium mx-2" style={{ color: 'var(--fm-muted)' }}>—</span>
                 <span className="font-semibold text-lg sm:text-xl">
-                  {isBn ? 'দৈনিক ককপিট' : 'Daily Cockpit'}
+                  {isBn ? 'পার্সোনাল গ্রোথ ইঞ্জিন' : 'Your Personal Growth Engine'}
                 </span>
               </h1>
 
