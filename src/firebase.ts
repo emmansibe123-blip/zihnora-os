@@ -264,7 +264,8 @@ export async function syncStudyWorkspaceSummary(
   user: User,
   payload: { xp: number; totalFocusMinutes: number; unlockedBatches: string[] }
 ): Promise<void> {
-  if (!user.emailVerified) return;
+  if (typeof window === 'undefined' || window.location.protocol === 'file:') return;
+  if (!user?.uid) return;
   const workspacePath = `users/${user.uid}/workspace/state`;
   const workspaceRef = doc(db, 'users', user.uid, 'workspace', 'state');
 
@@ -394,7 +395,7 @@ export async function syncFullWorkspaceToFirestore(
   clientUpdatedAt = Date.now()
 ): Promise<boolean> {
   if (typeof window === 'undefined' || window.location.protocol === 'file:') return false;
-  if (!user.emailVerified) return false;
+  if (!user?.uid) return false;
 
   const path = `users/${user.uid}/workspace/fullbackup`;
   const ref = doc(db, 'users', user.uid, 'workspace', 'fullbackup');
