@@ -11,8 +11,10 @@ import {
   RotateCcw,
   Save,
   ShieldAlert,
+  Snowflake,
   Timer,
   Trash2,
+  Users,
   Video,
   Volume2,
 } from 'lucide-react';
@@ -20,12 +22,15 @@ import type {
   AmbientSoundType,
   FocusModeType,
   FocusmateState,
+  ScholarLeaderboardEntry,
   Settings,
   StrictScheduleSlot,
 } from '../types';
 import {
   DEFAULT_SUBJECTS,
   FOCUS_PRESETS,
+  canFreezeYesterday,
+  getMonthlyFreezeStatus,
   resolveBreakMinutes,
 } from '../utils/storage';
 import { ALAFASY_SURAHS } from '../data/iqChallenges';
@@ -33,6 +38,8 @@ import { getActivePrayerWindow } from '../utils/salah';
 
 interface FocusRoomProps {
   state: FocusmateState;
+  livePeers?: ScholarLeaderboardEntry[];
+  onUseStreakFreeze?: () => void;
   onStartSession: (opts: {
     subject: string;
     task: string;
@@ -52,6 +59,8 @@ interface FocusRoomProps {
 
 export const FocusRoom: React.FC<FocusRoomProps> = ({
   state,
+  livePeers = [],
+  onUseStreakFreeze,
   onStartSession,
   onAddCustomSubject,
   onSetAmbient,
@@ -186,8 +195,105 @@ export const FocusRoom: React.FC<FocusRoomProps> = ({
     return { score: Math.max(20, 100 - penalty), cleanCount, totalLeaves };
   }, [state.history]);
 
+  const livePeersActive = useMemo(() => {
+    const cutoff = Date.now() - 5 * 60 * 1000;
+    return livePeers.filter(
+      (p) => p.isStudyingNow && (p.studyHeartbeatAt || 0) >= cutoff
+    );
+  }, [livePeers]);
+
+  const freezeStatus = useMemo(
+    () => getMonthlyFreezeStatus(state.streakFreezeDates ?? []),
+    [state.streakFreezeDates]
+  );
+
+  const freezeCheck = useMemo(
+    () => canFreezeYesterday(state.days, state.streakFreezeDates ?? []),
+    [state.days, state.streakFreezeDates]
+  );
+
   return (
     <div className="space-y-6">
+      {/* Live Study Presence + Monthly Streak Freeze Strip */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div
+          className="p-4 rounded-2xl border flex items-center justify-between gap-3"
+          style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div
+              className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
+              style={{
+                background: livePeersActive.length > 0 ? 'rgba(126, 219, 176, 0.14)' : 'var(--fm-accent-soft)',
+                color: livePeersActive.length > 0 ? 'var(--fm-green)' : 'var(--fm-cyan)',
+              }}
+            >
+              <Users className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs font-extrabold flex items-center gap-1.5" style={{ color: 'var(--fm-text)' }}>
+                {livePeersActive.length > 0 && (
+                  <span className="w-2 h-2 rounded-full shrink-0" style={{ background: 'var(--fm-green)' }} />
+                )}
+                <span>
+                  {isBn
+                    ? `এখন ${livePeersActive.length} জন স্কলার লাইভ পড়ছে`
+                    : `${livePeersActive.length} scholar${livePeersActive.length === 1 ? '' : 's'} studying live right now`}
+                </span>
+              </div>
+              <div className="text-[11px] truncate mt-0.5" style={{ color: 'var(--fm-muted)' }}>
+                {livePeersActive.length > 0
+                  ? livePeersActive
+                      .slice(0, 3)
+                      .map((p) => `${p.displayName}${p.studySubject ? ` (${p.studySubject})` : ''}`)
+                      .join(' · ')
+                  : isBn
+                    ? 'আপনি ফোকাস শুরু করলেই আপনার ব্যাচ আপনাকে লাইভ দেখতে পাবে'
+                    : 'Start a focus block to appear live to peers in your batch'}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div
+          className="p-4 rounded-2xl border flex items-center justify-between gap-3"
+          style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div
+              className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
+              style={{ background: 'var(--fm-accent-soft)', color: 'var(--fm-cyan)' }}
+            >
+              <Snowflake className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs font-extrabold" style={{ color: 'var(--fm-text)' }}>
+                {isBn
+                  ? `মাসিক স্ট্রিক ফ্রিজ · ${freezeStatus.remaining}/${freezeStatus.limit} বাকি`
+                  : `Monthly Streak Freeze · ${freezeStatus.remaining}/${freezeStatus.limit} left`}
+              </div>
+              <div className="text-[11px] truncate mt-0.5" style={{ color: 'var(--fm-muted)' }}>
+                {freezeCheck.eligible
+                  ? isBn
+                    ? 'গতকাল মিস হয়েছে — ফ্রিজ ব্যবহার করে স্ট্রিক বাঁচাতে পারেন'
+                    : 'Yesterday missed — freeze now to keep your streak alive'
+                  : isBn
+                    ? 'মাসে সর্বোচ্চ ২ দিন জরুরি বিরতিতে স্ট্রিক সুরক্ষিত থাকে'
+                    : 'Protects your streak continuity up to 2 missed days per month'}
+              </div>
+            </div>
+          </div>
+          {freezeCheck.eligible && onUseStreakFreeze && (
+            <button
+              type="button"
+              onClick={onUseStreakFreeze}
+              className="fm-btn-primary px-3 py-2 text-xs shrink-0 whitespace-nowrap cursor-pointer"
+            >
+              {isBn ? 'ফ্রিজ চালু' : 'Use Freeze'}
+            </button>
+          )}
+        </div>
+      </div>
       {/* Active Prayer Window Guard Banner */}
       {activePrayer && (
         <div

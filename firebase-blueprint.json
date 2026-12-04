@@ -600,6 +600,16 @@
         "xp": {
           "type": "integer"
         },
+        "isStudyingNow": {
+          "type": "boolean"
+        },
+        "studySubject": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "studyHeartbeatAt": {
+          "type": "integer"
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time"

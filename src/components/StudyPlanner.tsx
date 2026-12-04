@@ -21,6 +21,7 @@ import {
   EyeOff,
   FileCheck2,
   FileText,
+  Flag,
   FolderOpen,
   ImagePlus,
   KeyRound,
@@ -42,6 +43,7 @@ import {
   Trash2,
   Trophy,
   Upload,
+  Users,
   Volume2,
   X,
   Zap,
@@ -236,6 +238,7 @@ interface StudyPlannerProps {
   onDeleteResource: (id: string) => void;
   targetPackId?: string | null;
   authUser?: FirebaseUser | null;
+  livePeers?: ScholarLeaderboardEntry[];
 }
 
 type PlannerTab = 'tasks' | 'syllabus' | 'flashcards' | 'notebook' | 'practice';
@@ -371,6 +374,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
   onDeleteResource,
   targetPackId,
   authUser = null,
+  livePeers = [],
 }) => {
   const isBn = state.settings.language === 'bn';
   const todayKey = getDateKey();
@@ -523,7 +527,20 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
   } | null>(null);
   const [aiRevBusy, setAiRevBusy] = useState(false);
   const [aiRevError, setAiRevError] = useState<string | null>(null);
+  const [flaggedItemIds, setFlaggedItemIds] = useState<Record<string, boolean>>({});
+  const [readingMode, setReadingMode] = useState<boolean>(false);
+  const [readingWarmPaper, setReadingWarmPaper] = useState<boolean>(true);
+  const [savedWrongMcqIds, setSavedWrongMcqIds] = useState<
+    Record<string, { fc?: boolean; mk?: boolean }>
+  >({});
+  const questionCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const submittedAttemptRef = useRef<Record<string, number>>({});
+
+  const effectiveLivePeers = useMemo(() => {
+    const src = livePeers.length > 0 ? livePeers : scholarLeaderboardRows;
+    const cutoff = nowTick - 5 * 60 * 1000;
+    return src.filter((r) => r.isStudyingNow && (r.studyHeartbeatAt ?? 0) >= cutoff);
+  }, [livePeers, scholarLeaderboardRows, nowTick]);
 
   useEffect(() => {
     const unsub = subscribeMyExamResults(authUser ?? null, (rows) => {
@@ -2780,7 +2797,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
         <div className="space-y-5">
           {/* Sub-navigation bar separating Fixed Live Exams, Study Sheets, Leaderboards & AI Weakness */}
           <div
-            className="fm-card p-3 flex flex-wrap items-center justify-between gap-2"
+            className="fm-card p-3 flex flex-wrap items-center justify-between gap-2.5"
             style={{ background: 'var(--fm-surface)' }}
           >
             <div className="flex flex-wrap items-center gap-1.5">
@@ -2788,56 +2805,82 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                 [
                   {
                     id: 'live-exams',
-                    label: isBn ? `📝 লাইভ এক্সাম হল (${liveExamPacks.length})` : `📝 Live Exam Hall (${liveExamPacks.length})`,
+                    icon: ClipboardCheck,
+                    label: isBn ? `লাইভ এক্সাম হল (${liveExamPacks.length})` : `Live Exam Hall (${liveExamPacks.length})`,
                   },
                   {
                     id: 'study-sheets',
-                    label: isBn ? `📚 স্টাডি ও ব্যাখ্যা শিট (${studySheetPacks.length})` : `📚 Study Sheets (${studySheetPacks.length})`,
+                    icon: BookOpen,
+                    label: isBn ? `স্টাডি ও ব্যাখ্যা শিট (${studySheetPacks.length})` : `Study Sheets (${studySheetPacks.length})`,
                   },
                   {
                     id: 'leaderboard',
-                    label: isBn ? '🏆 ফ্লাইং লিডারবোর্ড ও ব্যাচ' : '🏆 Live Leaderboard & Batch',
+                    icon: Trophy,
+                    label: isBn ? 'ফ্লাইং লিডারবোর্ড ও ব্যাচ' : 'Live Leaderboard & Batch',
                   },
                   {
                     id: 'weakness',
-                    label: isBn ? '🧠 উইকনেস ও AI রিভিশন' : '🧠 Weakness & AI Revision',
+                    icon: BrainCircuit,
+                    label: isBn ? 'উইকনেস ও AI রিভিশন' : 'Weakness & AI Revision',
                   },
                 ] as const
-              ).map((sub) => (
-                <button
-                  key={sub.id}
-                  type="button"
-                  onClick={() => setPracticeSubTab(sub.id)}
-                  className="px-3 py-1.5 rounded-xl text-xs font-extrabold cursor-pointer transition-all border"
+              ).map((sub) => {
+                const SubIcon = sub.icon;
+                const active = practiceSubTab === sub.id;
+                return (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    onClick={() => setPracticeSubTab(sub.id)}
+                    className="px-3 py-1.5 rounded-xl text-xs font-extrabold cursor-pointer transition-all border flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                    style={{
+                      background: active ? 'var(--fm-accent)' : 'var(--fm-input)',
+                      color: active ? 'var(--fm-accent-text)' : 'var(--fm-text)',
+                      borderColor: active ? 'var(--fm-accent)' : 'var(--fm-line)',
+                      boxShadow: active ? '0 0 18px -6px var(--fm-accent-soft)' : 'none',
+                    }}
+                  >
+                    <SubIcon className="w-3.5 h-3.5 shrink-0" />
+                    <span>{sub.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex items-center gap-2.5">
+              {effectiveLivePeers.length > 0 && (
+                <div
+                  className="text-[11px] font-bold flex items-center gap-1.5 px-2.5 py-1 rounded-lg border"
                   style={{
-                    background:
-                      practiceSubTab === sub.id ? 'var(--fm-accent)' : 'var(--fm-input)',
-                    color:
-                      practiceSubTab === sub.id ? 'var(--fm-accent-text)' : 'var(--fm-text)',
-                    borderColor:
-                      practiceSubTab === sub.id ? 'var(--fm-accent)' : 'var(--fm-line)',
+                    background: 'rgba(126, 219, 176, 0.1)',
+                    borderColor: 'rgba(126, 219, 176, 0.35)',
+                    color: 'var(--fm-green)',
                   }}
                 >
-                  {sub.label}
-                </button>
-              ))}
-            </div>
-            <div className="text-[11px] font-semibold hidden sm:block" style={{ color: 'var(--fm-muted)' }}>
-              {practiceSubTab === 'live-exams'
-                ? isBn
-                  ? 'ক্রিয়েটরের ফিক্সড ও শিডিউলড লাইভ পরীক্ষা — সবাই অংশ নিতে পারবেন'
-                  : 'Fixed & scheduled Creator Live Exams open to eligible students'
-                : practiceSubTab === 'study-sheets'
+                  <Users className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {isBn
+                      ? `এখন ${effectiveLivePeers.length} জন লাইভ পড়ছে`
+                      : `${effectiveLivePeers.length} live studying`}
+                  </span>
+                </div>
+              )}
+              <div className="text-[11px] font-semibold hidden xl:block" style={{ color: 'var(--fm-muted)' }}>
+                {practiceSubTab === 'live-exams'
                   ? isBn
-                    ? '১০০+ MCQ ও সৃজনশীল ব্যাখ্যাসহ অনুশীলন এবং ভয়েস নোট'
-                    : '100+ MCQ & CQ study packs with full explanations and voice notes'
-                  : practiceSubTab === 'leaderboard'
+                    ? 'ক্রিয়েটরের ফিক্সড ও শিডিউলড লাইভ পরীক্ষা — সবাই অংশ নিতে পারবেন'
+                    : 'Fixed & scheduled Creator Live Exams open to eligible students'
+                  : practiceSubTab === 'study-sheets'
                     ? isBn
-                      ? 'রিয়েল-টাইম টপ-১০ এক্সাম মেরিট ও সাপ্তাহিক ব্যাচ প্রতিযোগিতা'
-                      : 'Real-time Top-10 exam board & weekly batch competition'
-                    : isBn
-                      ? 'ভুল উত্তর বিশ্লেষণ ও অটো AI রিভিশন প্র্যাকটিস প্যাক'
-                      : 'Auto weak-topic analyzer & targeted AI revision quiz'}
+                      ? '১০০+ MCQ ও সৃজনশীল ব্যাখ্যাসহ অনুশীলন এবং ভয়েস নোট'
+                      : '100+ MCQ & CQ study packs with full explanations and voice notes'
+                    : practiceSubTab === 'leaderboard'
+                      ? isBn
+                        ? 'রিয়েল-টাইম টপ-১০ এক্সাম মেরিট ও সাপ্তাহিক ব্যাচ প্রতিযোগিতা'
+                        : 'Real-time Top-10 exam board & weekly batch competition'
+                      : isBn
+                        ? 'ভুল উত্তর বিশ্লেষণ ও অটো AI রিভিশন প্র্যাকটিস প্যাক'
+                        : 'Auto weak-topic analyzer & targeted AI revision quiz'}
+              </div>
             </div>
           </div>
 
@@ -2849,7 +2892,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                   <div>
                     <h2 className="font-display text-lg font-extrabold flex items-center gap-2">
                       <Trophy className="w-5 h-5" style={{ color: 'var(--fm-gold)' }} />
-                      <span>{isBn ? '⚡ ফ্লাইং লাইভ স্টুডেন্ট লিডারবোর্ড (Top 10)' : '⚡ Flying Live Exam Leaderboard (Top 10)'}</span>
+                      <span>{isBn ? 'ফ্লাইং লাইভ স্টুডেন্ট লিডারবোর্ড (Top 10)' : 'Flying Live Exam Leaderboard (Top 10)'}</span>
                     </h2>
                     <p className="text-[11px] mt-0.5" style={{ color: 'var(--fm-muted)' }}>
                       {isBn
@@ -3007,7 +3050,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                   <div>
                     <h2 className="font-display text-lg font-extrabold flex items-center gap-2">
                       <Medal className="w-5 h-5" style={{ color: 'var(--fm-cyan)' }} />
-                      <span>{isBn ? '🏅 গ্রুপ / ব্যাচ সাপ্তাহিক প্রতিযোগিতা' : '🏅 Batch Weekly Study & Score Board'}</span>
+                      <span>{isBn ? 'গ্রুপ / ব্যাচ সাপ্তাহিক প্রতিযোগিতা' : 'Batch Weekly Study & Score Board'}</span>
                     </h2>
                     <p className="text-[11px] mt-0.5" style={{ color: 'var(--fm-muted)' }}>
                       {isBn
@@ -3127,7 +3170,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                   <div>
                     <h2 className="font-display text-lg font-extrabold flex items-center gap-2">
                       <BrainCircuit className="w-5 h-5" style={{ color: 'var(--fm-cyan)' }} />
-                      <span>{isBn ? '🧠 অটো উইকনেস টপিক অ্যানালাইসিস ও AI রিভিশন' : '🧠 Auto Weakness Analyzer & AI Revision'}</span>
+                      <span>{isBn ? 'অটো উইকনেস টপিক অ্যানালাইসিস ও AI রিভিশন' : 'Auto Weakness Analyzer & AI Revision'}</span>
                     </h2>
                     <p className="text-[11px] mt-0.5" style={{ color: 'var(--fm-muted)' }}>
                       {isBn
@@ -3341,11 +3384,15 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="font-display text-lg font-extrabold flex items-center gap-2">
-                    <Sparkles className="w-5 h-5" style={{ color: practiceSubTab === 'live-exams' ? 'var(--fm-cyan)' : 'var(--fm-gold)' }} />
+                    {practiceSubTab === 'live-exams' ? (
+                      <ClipboardCheck className="w-5 h-5" style={{ color: 'var(--fm-cyan)' }} />
+                    ) : (
+                      <BookOpen className="w-5 h-5" style={{ color: 'var(--fm-gold)' }} />
+                    )}
                     <span>
                       {practiceSubTab === 'live-exams'
-                        ? isBn ? '📝 ফিক্সড লাইভ এক্সাম সেন্টার' : '📝 Fixed Live Exam Center'
-                        : isBn ? '📚 অনুশীলন ও ব্যাখ্যাসহ শিট' : '📚 Study & Explanation Sheets'}
+                        ? isBn ? 'ফিক্সড লাইভ এক্সাম সেন্টার' : 'Fixed Live Exam Center'
+                        : isBn ? 'অনুশীলন ও ব্যাখ্যাসহ শিট' : 'Study & Explanation Sheets'}
                     </span>
                   </h2>
                   <p className="text-[11px] mt-0.5" style={{ color: 'var(--fm-muted)' }}>
@@ -3360,13 +3407,46 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                 </div>
 
                 {practiceSubTab === 'study-sheets' && (
-                  <input
-                    type="text"
-                    value={studySearch}
-                    onChange={(e) => setStudySearch(e.target.value)}
-                    placeholder={isBn ? 'শিট বা বিষয় খুঁজুন...' : 'Search sheet or subject...'}
-                    className="fm-input px-3 py-1.5 text-xs w-48"
-                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setReadingMode((v) => !v)}
+                      className="px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition"
+                      style={{
+                        background: readingMode ? 'var(--fm-accent)' : 'var(--fm-input)',
+                        color: readingMode ? 'var(--fm-accent-text)' : 'var(--fm-text)',
+                        borderColor: readingMode ? 'var(--fm-accent)' : 'var(--fm-line)',
+                      }}
+                    >
+                      <BookOpen className="w-3.5 h-3.5" />
+                      <span>
+                        {readingMode
+                          ? isBn ? 'রিডিং মোড চালু' : 'Reader Active'
+                          : isBn ? 'ডিস্ট্র্যাকশন-ফ্রি রিডার' : 'Reading Mode'}
+                      </span>
+                    </button>
+                    {readingMode && (
+                      <button
+                        type="button"
+                        onClick={() => setReadingWarmPaper((w) => !w)}
+                        className="px-2.5 py-1.5 rounded-xl border text-[11px] font-bold cursor-pointer whitespace-nowrap shrink-0"
+                        style={{
+                          background: readingWarmPaper ? '#f6f1e7' : 'var(--fm-input)',
+                          color: readingWarmPaper ? '#2c2216' : 'var(--fm-muted)',
+                          borderColor: readingWarmPaper ? '#b45309' : 'var(--fm-line)',
+                        }}
+                      >
+                        {readingWarmPaper ? (isBn ? 'Sepia পেপার ✓' : 'Sepia Paper ✓') : isBn ? 'থিম কালার' : 'Theme Surface'}
+                      </button>
+                    )}
+                    <input
+                      type="text"
+                      value={studySearch}
+                      onChange={(e) => setStudySearch(e.target.value)}
+                      placeholder={isBn ? 'শিট বা বিষয় খুঁজুন...' : 'Search sheet or subject...'}
+                      className="fm-input px-3 py-1.5 text-xs w-48"
+                    />
+                  </div>
                 )}
               </div>
 
@@ -3599,6 +3679,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                         return next;
                                       });
                                       setCqImgNotice(null);
+                                      setFlaggedItemIds({});
                                       setTimedExamSubmitted((prev) => ({ ...prev, [pack.id]: false }));
                                       setTimedExamLeftSec(durationMins * 60);
                                       setTimedExamPackId(pack.id);
@@ -3760,9 +3841,105 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                 </div>
                               )}
 
+                              {/* OMR Question Palette Navigator for Live Exams & Long Packs */}
+                              {(inBlindExamSession || (!isStudyOnlyPack && isPublishedByCreator && resolvedPackItems.length > 1)) && (
+                                <div
+                                  className="p-3 rounded-xl border space-y-2"
+                                  style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
+                                >
+                                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                                    <span className="font-extrabold flex items-center gap-1.5" style={{ color: 'var(--fm-cyan)' }}>
+                                      <Layers className="w-3.5 h-3.5" />
+                                      <span>{isBn ? 'OMR প্রশ্ন নেভিগেটর' : 'OMR Question Palette'}</span>
+                                    </span>
+                                    <div className="flex flex-wrap items-center gap-2 text-[10px]" style={{ color: 'var(--fm-muted)' }}>
+                                      <span className="inline-flex items-center gap-1">
+                                        <span className="w-2 h-2 rounded-full" style={{ background: 'var(--fm-green)' }} />
+                                        {isBn ? 'উত্তরিত' : 'Answered'}
+                                      </span>
+                                      <span className="inline-flex items-center gap-1">
+                                        <span className="w-2 h-2 rounded-full" style={{ background: 'var(--fm-gold)' }} />
+                                        {isBn ? 'ফ্ল্যাগড' : 'Flagged'}
+                                      </span>
+                                      <span className="inline-flex items-center gap-1">
+                                        <span className="w-2 h-2 rounded-full" style={{ background: 'var(--fm-line)' }} />
+                                        {isBn ? 'বাকি' : 'Blank'}
+                                      </span>
+                                    </div>
+                                  </div>
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {resolvedPackItems.map((r, pIdx) => {
+                                      const isFlagged = Boolean(flaggedItemIds[r.item.id]);
+                                      const hasSavedMcq =
+                                        isPublishedByCreator &&
+                                        latestCloudResult?.selectedAnswers?.[pIdx] !== undefined &&
+                                        latestCloudResult.selectedAnswers[pIdx] >= 0;
+                                      const isAnswered = r.isCq
+                                        ? Boolean(
+                                            (packCqImages[r.item.id]?.length ?? 0) > 0 ||
+                                              (packCqAnswers[r.item.id] &&
+                                                Object.values(packCqAnswers[r.item.id]).some((v) => v?.trim())) ||
+                                              (isPublishedByCreator && latestCloudResult?.writtenAnswers?.[pIdx])
+                                          )
+                                        : hasSavedMcq || packMcqAnswers[r.item.id] !== undefined;
+
+                                      let chipBg = 'var(--fm-input)';
+                                      let chipBorder = 'var(--fm-line)';
+                                      let chipColor = 'var(--fm-muted)';
+                                      if (isFlagged) {
+                                        chipBg = 'rgba(250, 204, 21, 0.16)';
+                                        chipBorder = 'var(--fm-gold)';
+                                        chipColor = 'var(--fm-gold)';
+                                      } else if (isAnswered) {
+                                        chipBg = 'rgba(126, 219, 176, 0.16)';
+                                        chipBorder = 'var(--fm-green)';
+                                        chipColor = 'var(--fm-green)';
+                                      }
+                                      return (
+                                        <button
+                                          key={`omr-${r.item.id}`}
+                                          type="button"
+                                          onClick={() =>
+                                            questionCardRefs.current[r.item.id]?.scrollIntoView({
+                                              behavior: 'smooth',
+                                              block: 'center',
+                                            })
+                                          }
+                                          className="w-7 h-7 rounded-lg border font-mono-num text-[11px] font-extrabold flex items-center justify-center cursor-pointer transition hover:opacity-85"
+                                          style={{
+                                            background: chipBg,
+                                            borderColor: chipBorder,
+                                            color: chipColor,
+                                          }}
+                                          title={
+                                            isFlagged
+                                              ? isBn ? `প্রশ্ন ${pIdx + 1} (রিভিউ ফ্ল্যাগ)` : `Q${pIdx + 1} (Flagged)`
+                                              : isAnswered
+                                                ? isBn ? `প্রশ্ন ${pIdx + 1} (উত্তরিত)` : `Q${pIdx + 1} (Answered)`
+                                                : isBn ? `প্রশ্ন ${pIdx + 1}` : `Question ${pIdx + 1}`
+                                          }
+                                        >
+                                          {pIdx + 1}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              )}
+
                               {/* Question List (Hidden while awaiting Creator review so answers cannot leak early!) */}
                               {!awaitingCreatorReview && (
-                                <div className={isCqPack ? 'space-y-5 pr-1' : 'space-y-3 max-h-[560px] overflow-y-auto pr-1'}>
+                                <div
+                                  className={`${
+                                    isStudyOnlyPack && readingMode
+                                      ? `max-w-3xl mx-auto rounded-2xl p-4 sm:p-6 space-y-5 ${
+                                          readingWarmPaper ? 'fm-reading-surface' : ''
+                                        }`
+                                      : isCqPack
+                                        ? 'space-y-5 pr-1'
+                                        : 'space-y-3 max-h-[560px] overflow-y-auto pr-1'
+                                  }`}
+                                >
                                   {resolvedPackItems.map(({ item, displayQuestion, mcqOpts, correctIndex, explanationText, hasOptions, isCq, cqInfo }, qIdx) => {
                                     const cloudSavedChoice = isPublishedByCreator
                                       ? latestCloudResult?.selectedAnswers?.[qIdx]
@@ -3781,17 +3958,44 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                       return (
                                         <div
                                           key={item.id}
+                                          ref={(el) => {
+                                            questionCardRefs.current[item.id] = el;
+                                          }}
                                           className="p-4 sm:p-5 rounded-2xl border space-y-4"
-                                          style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
+                                          style={{
+                                            background: isStudyOnlyPack && readingMode && readingWarmPaper ? '#fbf8f1' : 'var(--fm-surface)',
+                                            borderColor: flaggedItemIds[item.id] ? 'var(--fm-gold)' : 'var(--fm-line)',
+                                            color: isStudyOnlyPack && readingMode && readingWarmPaper ? '#2c2216' : undefined,
+                                          }}
                                         >
                                           {/* 1 নং উদ্দীপক Header */}
                                           <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b" style={{ borderColor: 'var(--fm-line)' }}>
-                                            <span
-                                              className="px-3 py-1 rounded-lg text-xs font-extrabold tracking-wide"
-                                              style={{ background: 'rgba(56, 189, 248, 0.14)', color: 'var(--fm-cyan)' }}
-                                            >
-                                              {isBn ? `${qIdx + 1} নং প্রশ্ন (উদ্দীপক)` : `Question ${qIdx + 1} (CQ Stem)`}
-                                            </span>
+                                            <div className="flex items-center gap-2">
+                                              <span
+                                                className="px-3 py-1 rounded-lg text-xs font-extrabold tracking-wide"
+                                                style={{ background: 'rgba(56, 189, 248, 0.14)', color: 'var(--fm-cyan)' }}
+                                              >
+                                                {isBn ? `${qIdx + 1} নং প্রশ্ন (উদ্দীপক)` : `Question ${qIdx + 1} (CQ Stem)`}
+                                              </span>
+                                              {inBlindExamSession && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    setFlaggedItemIds((f) => ({ ...f, [item.id]: !f[item.id] }))
+                                                  }
+                                                  className="px-2 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                                                  style={{
+                                                    borderColor: flaggedItemIds[item.id] ? 'var(--fm-gold)' : 'var(--fm-line)',
+                                                    color: flaggedItemIds[item.id] ? 'var(--fm-gold)' : 'var(--fm-muted)',
+                                                    background: 'var(--fm-input)',
+                                                  }}
+                                                  title={isBn ? 'রিভিউয়ের জন্য ফ্ল্যাগ করুন' : 'Flag for Review'}
+                                                >
+                                                  <Flag className="w-3 h-3" />
+                                                  <span>{flaggedItemIds[item.id] ? (isBn ? 'ফ্ল্যাগড' : 'Flagged') : (isBn ? 'রিভিউ' : 'Flag')}</span>
+                                                </button>
+                                              )}
+                                            </div>
                                             <div className="flex items-center gap-2">
                                               <span className="text-[11px] font-bold" style={{ color: 'var(--fm-muted)' }}>
                                                 {cqInfo.expectedParts === 3
@@ -4208,12 +4412,42 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                     }
 
                                     return (
-                                      <div key={item.id} className="p-3.5 rounded-xl border space-y-3" style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}>
-                                        <div className="text-xs font-bold leading-relaxed flex items-start gap-2">
-                                          <span className="shrink-0 px-2 py-0.5 rounded font-mono text-[11px]" style={{ background: 'var(--fm-input)', color: 'var(--fm-cyan)' }}>
-                                            {qIdx + 1}
-                                          </span>
-                                          <MathText text={displayQuestion} className="whitespace-pre-line flex-1" />
+                                      <div
+                                        key={item.id}
+                                        ref={(el) => {
+                                          questionCardRefs.current[item.id] = el;
+                                        }}
+                                        className="p-3.5 rounded-xl border space-y-3"
+                                        style={{
+                                          background: isStudyOnlyPack && readingMode && readingWarmPaper ? '#fbf8f1' : 'var(--fm-surface)',
+                                          borderColor: flaggedItemIds[item.id] ? 'var(--fm-gold)' : 'var(--fm-line)',
+                                          color: isStudyOnlyPack && readingMode && readingWarmPaper ? '#2c2216' : undefined,
+                                        }}
+                                      >
+                                        <div className={`${isStudyOnlyPack && readingMode ? 'text-[15px] leading-[1.8]' : 'text-xs leading-relaxed'} font-bold flex items-start justify-between gap-2`}>
+                                          <div className="flex items-start gap-2 flex-1 min-w-0">
+                                            <span className="shrink-0 px-2 py-0.5 rounded font-mono text-[11px]" style={{ background: 'var(--fm-input)', color: 'var(--fm-cyan)' }}>
+                                              {qIdx + 1}
+                                            </span>
+                                            <MathText text={displayQuestion} className="whitespace-pre-line flex-1" />
+                                          </div>
+                                          {inBlindExamSession && (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                setFlaggedItemIds((f) => ({ ...f, [item.id]: !f[item.id] }))
+                                              }
+                                              className="shrink-0 p-1.5 rounded-lg border cursor-pointer"
+                                              style={{
+                                                borderColor: flaggedItemIds[item.id] ? 'var(--fm-gold)' : 'var(--fm-line)',
+                                                color: flaggedItemIds[item.id] ? 'var(--fm-gold)' : 'var(--fm-muted)',
+                                                background: 'var(--fm-input)',
+                                              }}
+                                              title={isBn ? 'রিভিউ ফ্ল্যাগ' : 'Flag for review'}
+                                            >
+                                              <Flag className="w-3.5 h-3.5" />
+                                            </button>
+                                          )}
                                         </div>
 
                                         {hasOptions ? (
@@ -4317,6 +4551,105 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                                 {isBn ? 'পুনরায় চেষ্টা' : 'Retry'}
                                               </button>
                                             )}
+
+                                            {!inBlindExamSession &&
+                                              isPublishedByCreator &&
+                                              hasOptions &&
+                                              ansPicked !== undefined &&
+                                              ansPicked !== correctIndex && (
+                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                  <button
+                                                    type="button"
+                                                    disabled={Boolean(savedWrongMcqIds[item.id]?.fc)}
+                                                    onClick={() => {
+                                                      const corrLetter = isBn
+                                                        ? ['(ক)', '(খ)', '(গ)', '(ঘ)'][correctIndex] || ''
+                                                        : ['(A)', '(B)', '(C)', '(D)'][correctIndex] || '';
+                                                      const backText = [
+                                                        `${corrLetter} ${mcqOpts[correctIndex] || item.answer}`.trim(),
+                                                        explanationText || item.explanation ? `${isBn ? 'ব্যাখ্যা:' : 'Why:'} ${explanationText || item.explanation}` : '',
+                                                      ]
+                                                        .filter(Boolean)
+                                                        .join('\n\n');
+                                                      onAddFlashcard({
+                                                        subject: pack.subject,
+                                                        topic: pack.title,
+                                                        front: displayQuestion,
+                                                        back: backText,
+                                                        stageDays: 1,
+                                                        nextReviewDate: todayKey,
+                                                      });
+                                                      setSavedWrongMcqIds((prev) => ({
+                                                        ...prev,
+                                                        [item.id]: { ...(prev[item.id] || {}), fc: true },
+                                                      }));
+                                                    }}
+                                                    className="px-2.5 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-70"
+                                                    style={{
+                                                      background: savedWrongMcqIds[item.id]?.fc
+                                                        ? 'rgba(126, 219, 176, 0.14)'
+                                                        : 'var(--fm-input)',
+                                                      borderColor: savedWrongMcqIds[item.id]?.fc
+                                                        ? 'var(--fm-green)'
+                                                        : 'var(--fm-cyan)',
+                                                      color: savedWrongMcqIds[item.id]?.fc
+                                                        ? 'var(--fm-green)'
+                                                        : 'var(--fm-cyan)',
+                                                    }}
+                                                  >
+                                                    <Layers className="w-3 h-3" />
+                                                    <span>
+                                                      {savedWrongMcqIds[item.id]?.fc
+                                                        ? isBn ? 'Flashcard সেভড ✓' : 'Flashcard Saved ✓'
+                                                        : isBn ? 'Flashcard বানাও' : 'Make Flashcard'}
+                                                    </span>
+                                                  </button>
+                                                  <button
+                                                    type="button"
+                                                    disabled={Boolean(savedWrongMcqIds[item.id]?.mk)}
+                                                    onClick={() => {
+                                                      const pickedText = mcqOpts[ansPicked] || '-';
+                                                      const corrText = mcqOpts[correctIndex] || item.answer;
+                                                      onAddMistake({
+                                                        subject: pack.subject,
+                                                        topic: pack.title,
+                                                        source: `Live Exam: ${pack.title}`,
+                                                        questionSummary: displayQuestion.slice(0, 180),
+                                                        mistakeReason: isBn
+                                                          ? `ভুল নির্বাচিত: ${pickedText}`
+                                                          : `Picked wrong option: ${pickedText}`,
+                                                        correction: explanationText || item.explanation
+                                                          ? `${corrText} — ${explanationText || item.explanation}`
+                                                          : corrText,
+                                                        resolved: false,
+                                                      });
+                                                      setSavedWrongMcqIds((prev) => ({
+                                                        ...prev,
+                                                        [item.id]: { ...(prev[item.id] || {}), mk: true },
+                                                      }));
+                                                    }}
+                                                    className="px-2.5 py-1 rounded-lg border text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-70"
+                                                    style={{
+                                                      background: savedWrongMcqIds[item.id]?.mk
+                                                        ? 'rgba(126, 219, 176, 0.14)'
+                                                        : 'var(--fm-input)',
+                                                      borderColor: savedWrongMcqIds[item.id]?.mk
+                                                        ? 'var(--fm-green)'
+                                                        : 'var(--fm-gold)',
+                                                      color: savedWrongMcqIds[item.id]?.mk
+                                                        ? 'var(--fm-green)'
+                                                        : 'var(--fm-gold)',
+                                                    }}
+                                                  >
+                                                    <NotebookPen className="w-3 h-3" />
+                                                    <span>
+                                                      {savedWrongMcqIds[item.id]?.mk
+                                                        ? isBn ? 'নোটবুকে সেভড ✓' : 'Added to Mistakes ✓'
+                                                        : isBn ? 'ভুল নোটবুকে যোগ' : 'Add to Mistakes'}
+                                                    </span>
+                                                  </button>
+                                                </div>
+                                              )}
                                           </div>
                                         )}
 

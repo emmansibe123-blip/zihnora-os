@@ -278,7 +278,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className="flex items-center justify-between">
           <h2 className="font-display text-lg font-extrabold flex items-center gap-2">
             <Palette className="w-5 h-5" style={{ color: 'var(--fm-accent)' }} />
-            <span>{isBn ? '৭টি প্রিমিয়াম থিম' : '7 Curated Visual Themes'}</span>
+            <span>{isBn ? `${THEMES.length}টি প্রিমিয়াম থিম` : `${THEMES.length} Curated Visual Themes`}</span>
           </h2>
           <button
             type="button"

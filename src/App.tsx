@@ -5,6 +5,7 @@ import {
   Award,
   Bell,
   Command,
+  Home,
   Lock,
   Maximize2,
   Menu,
@@ -13,6 +14,7 @@ import {
   Pause,
   Play,
   ShieldCheck,
+  Sparkles,
   Square,
   Timer,
   X,
@@ -45,6 +47,7 @@ import type {
   ReviewEntry,
   SalahName,
   SalahSettings,
+  ScholarLeaderboardEntry,
   Settings,
   StrictScheduleSlot,
   StudentProfile,
@@ -59,6 +62,7 @@ import {
   STORAGE_KEY,
   addDaysToDateKey,
   calculateStreak,
+  canFreezeYesterday,
   createAutoFajrSchedule,
   createEmptyDay,
   createEmptySalahLog,
@@ -135,6 +139,7 @@ import {
   subscribeCreatorPacks,
   subscribeCustomBatches,
   subscribeExamResults,
+  subscribeScholarLeaderboard,
   syncFullWorkspaceToFirestore,
   syncScholarLeaderboardEntry,
   syncStudyWorkspaceSummary,
@@ -193,6 +198,7 @@ export default function App() {
     'editor' | 'results' | undefined
   >(undefined);
   const [creatorExamResults, setCreatorExamResults] = useState<ExamResultRecord[]>([]);
+  const [scholarRows, setScholarRows] = useState<ScholarLeaderboardEntry[]>([]);
   const [newExamToast, setNewExamToast] = useState<ExamResultRecord | null>(null);
   const examSubInitRef = useRef(false);
   const seenExamIdsRef = useRef<Set<string>>(new Set());
@@ -376,9 +382,13 @@ export default function App() {
         saveCustomBatches(cloudBatches);
       }
     });
+    const unsubScholarRows = subscribeScholarLeaderboard((rows) => {
+      setScholarRows(rows);
+    });
     return () => {
       unsubPacks();
       unsubBatches();
+      unsubScholarRows();
     };
   }, [fbUser]);
 
@@ -474,6 +484,11 @@ export default function App() {
         ? state.settings.unlockedBatches[state.settings.unlockedBatches.length - 1]
         : 'Public';
 
+    const isStudyingNow = Boolean(
+      state.activeSession && state.activeSession.pausedAt === null && state.activeSession.phase === 'focus'
+    );
+    const studySubject = isStudyingNow ? state.activeSession?.subject || '' : '';
+
     const id = window.setTimeout(() => {
       void syncStudyWorkspaceSummary(fbUser, {
         xp: state.xp,
@@ -494,10 +509,67 @@ export default function App() {
         weeklyExamScore,
         totalExamsTaken: state.mockTests.length,
         xp: state.xp,
+        isStudyingNow,
+        studySubject,
+        studyHeartbeatAt: isStudyingNow ? Date.now() : 0,
       });
     }, 2000);
     return () => window.clearTimeout(id);
   }, [fbAuthReady, fbUser, hydratedCloudUid, state]);
+
+  // Live Study Presence Heartbeat (every 90s while focusing, plus immediate ping on session state change)
+  useEffect(() => {
+    if (!fbAuthReady || !fbUser || hydratedCloudUid !== fbUser.uid) return;
+    const isStudying = Boolean(
+      state.activeSession && state.activeSession.pausedAt === null && state.activeSession.phase === 'focus'
+    );
+
+    const pushPresence = (studying: boolean) => {
+      const s = latestStateRef.current;
+      const recent7Keys = new Set(getRecentDateKeys(7));
+      const weeklyFocusMinutes = Array.from(recent7Keys).reduce(
+        (sum, k) => sum + (s.days[k]?.focusMinutes || 0),
+        0
+      );
+      const weeklyExamScore =
+        Math.round(
+          s.mockTests
+            .filter((m) => recent7Keys.has(m.date))
+            .reduce((sum, m) => sum + Math.max(0, Number(m.score) || 0), 0) * 100
+        ) / 100;
+      const primaryBatchTag =
+        s.settings.unlockedBatches && s.settings.unlockedBatches.length > 0
+          ? s.settings.unlockedBatches[s.settings.unlockedBatches.length - 1]
+          : 'Public';
+
+      void syncScholarLeaderboardEntry(fbUser, {
+        displayName:
+          s.studentProfile.fullName || fbUser.displayName || s.settings.ownerName || 'Scholar',
+        batchTag: primaryBatchTag,
+        academicLevel: s.settings.academicLevel || 'hsc',
+        weeklyFocusMinutes,
+        weeklyExamScore,
+        totalExamsTaken: s.mockTests.length,
+        xp: s.xp,
+        isStudyingNow: studying,
+        studySubject: studying ? s.activeSession?.subject || '' : '',
+        studyHeartbeatAt: studying ? Date.now() : 0,
+      });
+    };
+
+    pushPresence(isStudying);
+    if (!isStudying) return;
+    const hbId = window.setInterval(() => pushPresence(true), 90_000);
+    return () => window.clearInterval(hbId);
+  }, [
+    fbAuthReady,
+    fbUser,
+    hydratedCloudUid,
+    state.activeSession?.id,
+    state.activeSession?.pausedAt,
+    state.activeSession?.phase,
+    state.activeSession?.subject,
+  ]);
 
   // Immediate cloud flush when hiding/leaving tab so nothing is lost
   useEffect(() => {
@@ -1387,7 +1459,31 @@ export default function App() {
 
   const todayKey = getDateKey();
   const todayMinutes = state.days[todayKey]?.focusMinutes ?? 0;
-  const streak = useMemo(() => calculateStreak(state.days), [state.days]);
+  const streak = useMemo(
+    () => calculateStreak(state.days, state.streakFreezeDates ?? []),
+    [state.days, state.streakFreezeDates]
+  );
+
+  const handleUseStreakFreeze = useCallback(() => {
+    setState((prev) => {
+      const check = canFreezeYesterday(prev.days, prev.streakFreezeDates ?? []);
+      if (!check.eligible) return prev;
+      const nextFreezes = Array.from(new Set([...(prev.streakFreezeDates ?? []), check.yesterdayKey]));
+      const nextStreak = calculateStreak(prev.days, nextFreezes);
+      return {
+        ...prev,
+        streakFreezeDates: nextFreezes,
+        longestStreakEver: Math.max(prev.longestStreakEver, nextStreak),
+      };
+    });
+    setWelcomeBanner(
+      state.settings.language === 'bn'
+        ? 'স্ট্রিক ফ্রিজ সক্রিয় হয়েছে! গতকালের স্ট্রিক সুরক্ষিত থাকলো।'
+        : 'Streak Freeze applied! Your yesterday streak has been protected.'
+    );
+    window.setTimeout(() => setWelcomeBanner(null), 4000);
+  }, [state.settings.language]);
+
   const isBn = state.settings.language === 'bn';
   const hasLocalCreatorHash =
     typeof window !== 'undefined' && Boolean(localStorage.getItem(CREATOR_ADMIN_LOCAL_HASH_KEY));
@@ -1693,9 +1789,9 @@ export default function App() {
           </div>
         )}
 
-        {/* Mobile Header */}
+        {/* Mobile Header (compact for thumb-zone bottom bar budget) */}
         <header
-          className="no-print fm-blur-panel md:hidden sticky top-0 z-30 flex items-center justify-between gap-2 px-4 py-3 border-b"
+          className="no-print fm-blur-panel md:hidden sticky top-0 z-30 flex items-center justify-between gap-2 px-3.5 py-2 border-b"
           style={{
             background: 'var(--fm-sidebar)',
             borderColor: 'var(--fm-line)',
@@ -1845,7 +1941,8 @@ export default function App() {
           </div>
         )}
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1360px] w-full mx-auto">
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-24 md:pb-8 max-w-[1360px] w-full mx-auto">
+          <div key={activeNav} className="fm-fade-up">
           {activeNav !== 'dashboard' && (
             <div
               className="no-print mb-4 flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl border shadow-xs"
@@ -1870,6 +1967,8 @@ export default function App() {
             <Dashboard
               state={state}
               isAdmin={isAdmin}
+              livePeers={scholarRows}
+              onUseStreakFreeze={handleUseStreakFreeze}
               onNavigate={setActiveNav}
               onOpenSurah={(surahNum) => {
                 setSalahDeepTarget({ tab: 'audio', surahNum });
@@ -1923,6 +2022,8 @@ export default function App() {
           {activeNav === 'focus' && (
             <FocusRoom
               state={state}
+              livePeers={scholarRows}
+              onUseStreakFreeze={handleUseStreakFreeze}
               onStartSession={startFocusSession}
               onAddCustomSubject={(name) =>
                 setState((prev) =>
@@ -2288,6 +2389,7 @@ export default function App() {
               }
               targetPackId={studyTargetPackId}
               authUser={fbUser}
+              livePeers={scholarRows}
             />
           )}
 
@@ -2561,10 +2663,11 @@ export default function App() {
               onOpenAuthGateway={handleSignOut}
             />
           )}
+          </div>
         </main>
 
         <footer
-          className="no-print px-4 sm:px-6 lg:px-8 py-4 border-t text-center text-[11px] tracking-wide space-y-1"
+          className="no-print px-4 sm:px-6 lg:px-8 py-4 pb-24 md:pb-4 border-t text-center text-[11px] tracking-wide space-y-1"
           style={{ borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}
         >
           <p className="font-semibold" style={{ color: 'var(--fm-text)' }}>
@@ -2575,6 +2678,77 @@ export default function App() {
           </p>
         </footer>
         <FloatingScroller language={state.settings.language} />
+
+        {/* Fixed Mobile Bottom Navigation Bar */}
+        <nav
+          aria-label="Mobile quick navigation"
+          className="no-print fm-blur-panel md:hidden fixed bottom-0 left-0 right-0 z-40 border-t pb-safe"
+          style={{
+            background: 'var(--fm-sidebar)',
+            borderColor: 'var(--fm-line)',
+          }}
+        >
+          <div className="grid grid-cols-5 items-stretch max-w-lg mx-auto">
+            {[
+              {
+                id: 'dashboard' as NavSection,
+                label: isBn ? 'হোম' : 'Home',
+                icon: <Home className="w-[18px] h-[18px]" />,
+                onTap: () => setActiveNav('dashboard'),
+              },
+              {
+                id: 'focus' as NavSection,
+                label: isBn ? 'ফোকাস' : 'Focus',
+                icon: <Timer className="w-[18px] h-[18px]" />,
+                onTap: () => setActiveNav('focus'),
+              },
+              {
+                id: 'planner' as NavSection,
+                label: isBn ? 'এক্সাম' : 'Exams',
+                icon: <Award className="w-[18px] h-[18px]" />,
+                onTap: () => {
+                  setStudyTargetPackId(`__live_exams__:${Date.now()}`);
+                  setActiveNav('planner');
+                },
+              },
+              {
+                id: 'salah' as NavSection,
+                label: isBn ? 'সালাত' : 'Salah',
+                icon: <MoonStar className="w-[18px] h-[18px]" />,
+                onTap: () => setActiveNav('salah'),
+              },
+              {
+                id: 'ai' as NavSection,
+                label: 'AI',
+                icon: <Sparkles className="w-[18px] h-[18px]" />,
+                onTap: () => setActiveNav('ai'),
+              },
+            ].map((item) => {
+              const active = activeNav === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={item.onTap}
+                  className="min-h-[50px] py-1.5 px-1 flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-colors relative"
+                  style={{
+                    color: active ? 'var(--fm-accent)' : 'var(--fm-muted)',
+                    background: active ? 'var(--fm-accent-soft)' : 'transparent',
+                  }}
+                >
+                  {active && (
+                    <span
+                      className="absolute top-0 left-4 right-4 h-[2px] rounded-full"
+                      style={{ background: 'var(--fm-accent)' }}
+                    />
+                  )}
+                  {item.icon}
+                  <span className="text-[10px] font-bold whitespace-nowrap">{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
       </div>
 
       <AppUpdatePopup language={state.settings.language} localContentVersion={state.contentVersion} />

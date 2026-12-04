@@ -9,10 +9,12 @@ import {
   Download,
   FileText,
   Flame,
+  ImageDown,
   MoonStar,
   PieChart,
   Printer,
   Save,
+  Share2,
   ShieldCheck,
   Target,
   Trophy,
@@ -26,6 +28,11 @@ import {
   getDateKey,
   getRecentDateKeys,
 } from '../utils/storage';
+import {
+  buildWeeklyShareText,
+  downloadWeeklyReportPng,
+  type WeeklyReportCardPayload,
+} from '../utils/weeklyReportCard';
 
 interface InsightsProps {
   state: FocusmateState;
@@ -41,6 +48,7 @@ export const Insights: React.FC<InsightsProps> = ({ state, onSaveReview }) => {
   const [monthlyGoal, setMonthlyGoal] = useState(state.review.monthlyGoal ?? '');
   const [monthlyReflection, setMonthlyReflection] = useState(state.review.monthlyReflection ?? '');
   const [reviewSaved, setReviewSaved] = useState(false);
+  const [weeklyCopied, setWeeklyCopied] = useState(false);
 
   useEffect(() => {
     setNextWeekGoal(state.review.nextWeekGoal);
@@ -57,7 +65,7 @@ export const Insights: React.FC<InsightsProps> = ({ state, onSaveReview }) => {
     const totalAllMins = Object.values(state.days).reduce((acc, d) => acc + d.focusMinutes, 0);
     const totalSessions = Object.values(state.days).reduce((acc, d) => acc + d.sessions, 0);
     const totalCycles = Object.values(state.days).reduce((acc, d) => acc + d.cycles, 0);
-    const streak = calculateStreak(state.days);
+    const streak = calculateStreak(state.days, state.streakFreezeDates ?? []);
     const longestStreak = Math.max(streak, state.longestStreakEver || 0);
 
     let longestSession = 0;
@@ -83,7 +91,7 @@ export const Insights: React.FC<InsightsProps> = ({ state, onSaveReview }) => {
       bestDayMins,
       bestDayKey,
     };
-  }, [state.days, state.longestStreakEver]);
+  }, [state.days, state.longestStreakEver, state.streakFreezeDates]);
 
   const weeklyChart = useMemo(() => {
     const keys = getRecentDateKeys(7);
@@ -282,6 +290,102 @@ export const Insights: React.FC<InsightsProps> = ({ state, onSaveReview }) => {
     downloadTextFile('zihnora-study-report.md', md, 'text/markdown;charset=utf-8');
   };
 
+  const weeklyReportPayload: WeeklyReportCardPayload = useMemo(() => {
+    const keys7 = getRecentDateKeys(7);
+    const dailyGoal = Math.max(1, state.settings.dailyTarget);
+    const targetHitDays = keys7.filter(
+      (k) => (state.days[k]?.focusMinutes ?? 0) >= dailyGoal
+    ).length;
+    const salahCompleted7d = keys7.reduce((acc, k) => {
+      const log = state.salahLogs[k] ?? createEmptySalahLog();
+      return (
+        acc +
+        (['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'] as const).filter((p) => log[p]).length
+      );
+    }, 0);
+    const recentMocks = state.mockTests.filter((m) => keys7.includes(m.date));
+    const avgExamPercent =
+      recentMocks.length > 0
+        ? Math.round(
+            recentMocks.reduce(
+              (acc, m) => acc + (m.score / Math.max(1, m.total)) * 100,
+              0
+            ) / recentMocks.length
+          )
+        : consistencyMetrics.mockAvg;
+
+    const subjectTotals7d: Record<string, number> = {};
+    keys7.forEach((k) => {
+      Object.entries(state.days[k]?.subjects || {}).forEach(([subj, mins]) => {
+        subjectTotals7d[subj] = (subjectTotals7d[subj] ?? 0) + mins;
+      });
+    });
+    const topSubjects = Object.entries(subjectTotals7d)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 4)
+      .map(([subj, minutes]) => ({ subject: subj, minutes }));
+
+    const primaryBatch =
+      state.settings.unlockedBatches && state.settings.unlockedBatches.length > 0
+        ? state.settings.unlockedBatches[state.settings.unlockedBatches.length - 1]
+        : state.settings.academicLevel.toUpperCase();
+
+    return {
+      studentName: state.studentProfile.fullName || state.settings.ownerName || 'ZIHNORA Scholar',
+      targetExam: state.studentProfile.targetExam || state.settings.academicLevel.toUpperCase(),
+      batchTag: primaryBatch,
+      weekLabel: `${keys7[0]} – ${keys7[keys7.length - 1]}`,
+      totalMinutes: summary.weeklyMins,
+      dailyTargetMinutes: dailyGoal,
+      targetHitDays,
+      streakDays: summary.streak,
+      salahCompleted7d,
+      salahTotal7d: 35,
+      avgExamPercent,
+      examsTaken7d: recentMocks.length,
+      xp: state.xp,
+      topSubjects,
+      isBn,
+    };
+  }, [
+    consistencyMetrics.mockAvg,
+    isBn,
+    state.days,
+    state.mockTests,
+    state.salahLogs,
+    state.settings.academicLevel,
+    state.settings.dailyTarget,
+    state.settings.ownerName,
+    state.settings.unlockedBatches,
+    state.studentProfile.fullName,
+    state.studentProfile.targetExam,
+    state.xp,
+    summary.streak,
+    summary.weeklyMins,
+  ]);
+
+  const handleShareWeeklySummary = async () => {
+    const shareText = buildWeeklyShareText(weeklyReportPayload);
+    if (typeof navigator !== 'undefined' && navigator.share) {
+      try {
+        await navigator.share({
+          title: isBn ? 'ZIHNORA সাপ্তাহিক প্রগ্রেস রিপোর্ট' : 'ZIHNORA Weekly Progress Report',
+          text: shareText,
+        });
+        return;
+      } catch {
+        // fallback to clipboard copy
+      }
+    }
+    try {
+      await navigator.clipboard?.writeText(shareText);
+      setWeeklyCopied(true);
+      window.setTimeout(() => setWeeklyCopied(false), 2200);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
   return (
     <div className="space-y-6">
       <section className="no-print fm-hero p-6 flex flex-wrap items-center justify-between gap-4">
@@ -296,6 +400,31 @@ export const Insights: React.FC<InsightsProps> = ({ state, onSaveReview }) => {
         </div>
 
         <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => downloadWeeklyReportPng(weeklyReportPayload)}
+            className="fm-btn-secondary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+            style={{ borderColor: 'var(--fm-gold)', color: 'var(--fm-gold)' }}
+          >
+            <ImageDown className="w-3.5 h-3.5" />
+            <span>{isBn ? 'অভিভাবক রিপোর্ট (PNG)' : 'Parent Report (PNG)'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleShareWeeklySummary()}
+            className="fm-btn-secondary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+            style={{
+              borderColor: weeklyCopied ? 'var(--fm-green)' : 'var(--fm-cyan)',
+              color: weeklyCopied ? 'var(--fm-green)' : 'var(--fm-cyan)',
+            }}
+          >
+            {weeklyCopied ? <Check className="w-3.5 h-3.5" /> : <Share2 className="w-3.5 h-3.5" />}
+            <span>
+              {weeklyCopied
+                ? isBn ? 'কপি হয়েছে ✓' : 'Copied ✓'
+                : isBn ? 'শেয়ার / কপি সারাংশ' : 'Share / Copy'}
+            </span>
+          </button>
           {state.settings.userRole === 'admin' && (
             <>
               <button

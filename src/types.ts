@@ -19,7 +19,8 @@ export type ThemeId =
   | 'emerald-focus'
   | 'warm-sunset'
   | 'cyber-neon'
-  | 'ocean-glass';
+  | 'ocean-glass'
+  | 'warm-paper';
 
 export type ChallengeCategory = 'Random' | 'Mathematics' | 'English' | 'IQ';
 export type ChallengeDifficulty = 'Easy' | 'Medium' | 'Advanced' | 'Very Hard' | 'Expert';
@@ -228,6 +229,9 @@ export interface ScholarLeaderboardEntry {
   weeklyExamScore: number;
   totalExamsTaken: number;
   xp: number;
+  isStudyingNow?: boolean;
+  studySubject?: string;
+  studyHeartbeatAt?: number;
   updatedAt: number;
 }
 
@@ -550,6 +554,7 @@ export interface FocusmateState {
   activeSession: ActiveSession | null;
   lastBackupAt: number | null;
   longestStreakEver: number;
+  streakFreezeDates?: string[];
   xp: number;
   unlockedAchievements: string[];
   bookmarkedReflections: string[];

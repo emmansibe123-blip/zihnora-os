@@ -94,7 +94,7 @@ export function getGeminiClient(): GoogleGenAI | null {
   return createGeminiClient(keys[0]);
 }
 
-export type AssistMode = 'explain' | 'notes' | 'mcq' | 'strategy' | 'cq' | 'flashcards' | 'planner';
+export type AssistMode = 'explain' | 'notes' | 'mcq' | 'strategy' | 'cq' | 'flashcards' | 'planner' | 'cq_eval';
 
 export interface ImageAttachmentPayload {
   mimeType?: string;
@@ -118,7 +118,9 @@ export interface AssistRequestBody {
   prompt?: string;
   contextSummary?: string;
   count?: number;
+  maxScore?: number;
   image?: ImageAttachmentPayload | null;
+  images?: ImageAttachmentPayload[];
   plannerConfig?: PlannerConfigPayload | null;
 }
 
@@ -429,25 +431,34 @@ export async function processAssistPayload(
     };
   }
 
-  const validModes: AssistMode[] = ['explain', 'notes', 'mcq', 'strategy', 'cq', 'flashcards', 'planner'];
+  const validModes: AssistMode[] = ['explain', 'notes', 'mcq', 'strategy', 'cq', 'flashcards', 'planner', 'cq_eval'];
   const mode: AssistMode = body.mode && validModes.includes(body.mode) ? body.mode : 'explain';
   const language = body.language === 'bn' ? 'bn' : 'en';
   const subject = typeof body.subject === 'string' ? body.subject.trim().slice(0, 80) : 'General Study';
   const levelLabel = formatAcademicLevelLabel(body.academicLevel);
   const depthMode =
     body.depth === 'quick' || body.depth === 'admission' ? body.depth : 'board';
-  const rawPrompt = typeof body.prompt === 'string' ? body.prompt.trim().slice(0, 4000) : '';
+  const rawPrompt = typeof body.prompt === 'string' ? body.prompt.trim().slice(0, 6000) : '';
   const imagePart = sanitizeImagePart(body.image);
+  const extraImageParts = Array.isArray(body.images)
+    ? body.images
+        .slice(0, 4)
+        .map((img) => sanitizeImagePart(img))
+        .filter((p): p is { inlineData: { mimeType: string; data: string } } => p !== null)
+    : [];
+  const allImageParts = imagePart
+    ? [imagePart, ...extraImageParts].slice(0, 4)
+    : extraImageParts.slice(0, 4);
   const userPrompt =
-    rawPrompt || (imagePart ? 'Carefully inspect and solve every problem shown in this image step by step.' : '');
+    rawPrompt || (allImageParts.length > 0 ? 'Carefully inspect and solve every problem shown in this image step by step.' : '');
   const enrichedPrompt = enrichBanglishPrompt(userPrompt);
-  const deep = isDeepComprehensiveRequest(userPrompt) || Boolean(imagePart) || depthMode !== 'quick';
+  const deep = isDeepComprehensiveRequest(userPrompt) || allImageParts.length > 0 || depthMode !== 'quick';
   const contextSummary =
     typeof body.contextSummary === 'string' ? body.contextSummary.trim().slice(0, 1500) : '';
 
   const mcqCount = Math.min(50, Math.max(5, Math.round(Number(body.count ?? 6) || 6)));
 
-  if (!userPrompt && !imagePart && mode !== 'strategy' && mode !== 'planner') {
+  if (!userPrompt && allImageParts.length === 0 && mode !== 'strategy' && mode !== 'planner') {
     return { status: 400, data: { error: 'Please enter a topic, question, or attach a textbook photo first.' } };
   }
 
@@ -682,7 +693,58 @@ Build a realistic, high-execution study blueprint:
       promptText = `Academic Level: ${levelLabel}\nStudent Academic Telemetry:\n${contextSummary || 'No logged sessions yet.'}\n\nStudent Question/Goal: ${enrichedPrompt || 'Build my prioritized weekly recovery and revision plan.'}`;
     }
 
-    const contents = imagePart ? [imagePart, { text: promptText }] : promptText;
+    if (mode === 'cq_eval') {
+      const safeMaxScore = Math.max(1, Math.min(200, Number(body.maxScore ?? 10) || 10));
+      const evalPrompt = `Evaluate the student's Creative Question (CQ) submission below fairly according to Bangladeshi NCTB board marking rubrics. Maximum Score: ${safeMaxScore}.\n\n${enrichedPrompt}\n\nProvide:\n1. suggestedScore (a number between 0 and ${safeMaxScore}, e.g., 7.5)\n2. extractedSummary (brief summary of what the student actually wrote/solved in typed text and any attached handwritten photos)\n3. strengths (key correct steps)\n4. missingPoints (what steps/units/concepts were missed or wrong)\n5. creatorComment (concise, warm 1-2 sentence teacher feedback ready to send to the student).`;
+      const evalContents = allImageParts.length > 0 ? [...allImageParts, { text: evalPrompt }] : evalPrompt;
+
+      const response = await runWithModelRetry(
+        (ai, model, thinkingLevel) =>
+          ai.models.generateContent({
+            model,
+            contents: evalContents,
+            config: {
+              systemInstruction: `You are an experienced Bangladeshi NCTB Board Examiner evaluating a student's CQ script (${levelLabel}, Subject: ${subject}). Read handwritten notebook photos carefully if attached. ${langDirective} Output strictly valid JSON matching the schema.`,
+              ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
+              maxOutputTokens: 3072,
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  suggestedScore: { type: Type.NUMBER },
+                  extractedSummary: { type: Type.STRING },
+                  strengths: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  missingPoints: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  creatorComment: { type: Type.STRING },
+                },
+                required: ['suggestedScore', 'extractedSummary', 'strengths', 'missingPoints', 'creatorComment'],
+              },
+            },
+          }),
+        'balanced'
+      );
+
+      const parsed = JSON.parse((response.text ?? '{}').trim());
+      const rawScore = Number(parsed.suggestedScore);
+      const boundedScore = Number.isFinite(rawScore)
+        ? Math.round(Math.max(0, Math.min(safeMaxScore, rawScore)) * 2) / 2
+        : 0;
+      return {
+        status: 200,
+        data: {
+          mode: 'cq_eval',
+          evaluation: {
+            suggestedScore: boundedScore,
+            extractedSummary: String(parsed.extractedSummary || ''),
+            strengths: Array.isArray(parsed.strengths) ? parsed.strengths.map(String) : [],
+            missingPoints: Array.isArray(parsed.missingPoints) ? parsed.missingPoints.map(String) : [],
+            creatorComment: String(parsed.creatorComment || ''),
+          },
+        },
+      };
+    }
+
+    const contents = allImageParts.length > 0 ? [...allImageParts, { text: promptText }] : promptText;
 
     const response = await runWithModelRetry(
       (ai, model, thinkingLevel) =>

@@ -22,6 +22,7 @@ import {
   Timestamp,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 import type {
@@ -1181,6 +1182,67 @@ export async function publishReviewedExamResult(
   }
 }
 
+export async function bulkPublishExamResults(
+  rowsToPublish: ExamResultRecord[],
+  defaultComment: string,
+  user: User | null
+): Promise<number> {
+  if (!isVerifiedCreatorUser(user) || rowsToPublish.length === 0) return 0;
+  const safeDefaultComment = String(defaultComment || '').trim().slice(0, 500);
+  const chunkSize = 180;
+  let publishedCount = 0;
+
+  try {
+    for (let i = 0; i < rowsToPublish.length; i += chunkSize) {
+      const slice = rowsToPublish.slice(i, i + chunkSize);
+      const batch = writeBatch(db);
+      for (const row of slice) {
+        const safeId = row.id.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 128);
+        if (!safeId) continue;
+        const safeMax = Math.max(0.5, Number(row.maxScore) || 1);
+        const boundedScore = Math.round(Math.max(0, Math.min(safeMax, Number(row.score) || 0)) * 100) / 100;
+        const pct = Math.round(Math.max(0, Math.min(100, (boundedScore / safeMax) * 100)) * 100) / 100;
+        const comment = row.creatorComment?.trim() ? row.creatorComment.trim().slice(0, 500) : safeDefaultComment;
+
+        batch.update(doc(db, 'examResults', safeId), {
+          score: boundedScore,
+          percentage: pct,
+          resultPublished: true,
+          creatorComment: comment,
+          reviewedAt: serverTimestamp(),
+        });
+
+        batch.update(doc(db, 'examLeaderboard', safeId), {
+          score: boundedScore,
+          percentage: pct,
+          resultPublished: true,
+        });
+        publishedCount += 1;
+      }
+      await batch.commit();
+    }
+    return publishedCount;
+  } catch (err) {
+    // Fallback if some rows do not have mirror docs in examLeaderboard
+    console.warn('Batch publish fallback to sequential due to partial leaderboard docs:', err);
+    let fallbackCount = 0;
+    for (const row of rowsToPublish) {
+      await publishReviewedExamResult(
+        row.id,
+        {
+          resultPublished: true,
+          creatorComment: row.creatorComment?.trim() || safeDefaultComment,
+          score: row.score,
+          maxScore: row.maxScore,
+        },
+        user
+      );
+      fallbackCount += 1;
+    }
+    return fallbackCount;
+  }
+}
+
 function mapExamResultDoc(docSnap: { id: string; data: () => Record<string, unknown> }): ExamResultRecord {
   const d = docSnap.data();
   const writtenAnswers = Array.isArray(d.writtenAnswers)
@@ -1502,6 +1564,9 @@ export async function syncScholarLeaderboardEntry(
     weeklyExamScore: number;
     totalExamsTaken: number;
     xp: number;
+    isStudyingNow?: boolean;
+    studySubject?: string;
+    studyHeartbeatAt?: number;
   }
 ): Promise<void> {
   if (typeof window === 'undefined' || window.location.protocol === 'file:') return;
@@ -1514,6 +1579,13 @@ export async function syncScholarLeaderboardEntry(
     payload.academicLevel === 'admission'
       ? payload.academicLevel
       : 'hsc';
+  const safeSubject = (payload.studySubject || '').trim().slice(0, 80);
+  const safeHeartbeat =
+    typeof payload.studyHeartbeatAt === 'number' && Number.isFinite(payload.studyHeartbeatAt)
+      ? Math.max(0, Math.round(payload.studyHeartbeatAt))
+      : payload.isStudyingNow
+        ? Date.now()
+        : 0;
   try {
     await setDoc(doc(db, 'scholarLeaderboard', user.uid), {
       uid: user.uid,
@@ -1524,6 +1596,9 @@ export async function syncScholarLeaderboardEntry(
       weeklyExamScore: Math.round(Math.max(0, Math.min(100_000, Number(payload.weeklyExamScore) || 0)) * 100) / 100,
       totalExamsTaken: Math.max(0, Math.min(10_000, Math.round(payload.totalExamsTaken || 0))),
       xp: Math.max(0, Math.min(10_000_000, Math.round(payload.xp || 0))),
+      isStudyingNow: Boolean(payload.isStudyingNow),
+      studySubject: safeSubject,
+      studyHeartbeatAt: safeHeartbeat,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -1551,6 +1626,9 @@ export function subscribeScholarLeaderboard(
           weeklyExamScore: Number(d.weeklyExamScore) || 0,
           totalExamsTaken: Number(d.totalExamsTaken) || 0,
           xp: Number(d.xp) || 0,
+          isStudyingNow: Boolean(d.isStudyingNow),
+          studySubject: typeof d.studySubject === 'string' ? d.studySubject : '',
+          studyHeartbeatAt: Number(d.studyHeartbeatAt) || 0,
           updatedAt: tsToMillis(d.updatedAt),
         };
       });

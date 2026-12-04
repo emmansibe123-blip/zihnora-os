@@ -337,6 +337,7 @@ export function createInitialState(): FocusmateState {
     activeSession: null,
     lastBackupAt: null,
     longestStreakEver: 0,
+    streakFreezeDates: [],
     xp: 0,
     unlockedAchievements: [],
     bookmarkedReflections: [],
@@ -486,6 +487,7 @@ export function mergeWithDefaults(parsed: Partial<FocusmateState>): FocusmateSta
       : null,
     lastBackupAt: parsed.lastBackupAt ?? null,
     longestStreakEver: parsed.longestStreakEver ?? 0,
+    streakFreezeDates: Array.isArray(parsed.streakFreezeDates) ? parsed.streakFreezeDates : [],
     xp: typeof parsed.xp === 'number' ? parsed.xp : 0,
     unlockedAchievements: Array.isArray(parsed.unlockedAchievements) ? parsed.unlockedAchievements : [],
     bookmarkedReflections: Array.isArray(parsed.bookmarkedReflections) ? parsed.bookmarkedReflections : [],
@@ -792,6 +794,9 @@ export function mergeCloudAndLocalWorkspace(
     },
     activeSession: local.activeSession,
     longestStreakEver: Math.max(local.longestStreakEver || 0, cloud.longestStreakEver || 0),
+    streakFreezeDates: Array.from(
+      new Set([...(local.streakFreezeDates || []), ...(cloud.streakFreezeDates || [])])
+    ),
     xp: Math.max(local.xp || 0, cloud.xp || 0),
     unlockedAchievements: Array.from(
       new Set([...(local.unlockedAchievements || []), ...(cloud.unlockedAchievements || [])])
@@ -852,7 +857,13 @@ export function getRecentDateKeys(count: number): string[] {
   return keys;
 }
 
-export function calculateStreak(days: Record<string, DayStats>): number {
+export const MONTHLY_FREEZE_LIMIT = 2;
+
+export function calculateStreak(
+  days: Record<string, DayStats>,
+  streakFreezeDates: string[] = []
+): number {
+  const freezeSet = new Set(streakFreezeDates);
   let streak = 0;
   const cursor = new Date();
   for (let i = 0; i < 366; i++) {
@@ -861,6 +872,8 @@ export function calculateStreak(days: Record<string, DayStats>): number {
     if (stat && stat.sessions > 0) {
       streak++;
       cursor.setDate(cursor.getDate() - 1);
+    } else if (freezeSet.has(key)) {
+      cursor.setDate(cursor.getDate() - 1);
     } else if (i === 0) {
       cursor.setDate(cursor.getDate() - 1);
     } else {
@@ -868,6 +881,43 @@ export function calculateStreak(days: Record<string, DayStats>): number {
     }
   }
   return streak;
+}
+
+export function getMonthlyFreezeStatus(
+  streakFreezeDates: string[] = [],
+  referenceDate = new Date()
+): { used: number; remaining: number; limit: number; monthPrefix: string } {
+  const monthPrefix = `${referenceDate.getFullYear()}-${String(referenceDate.getMonth() + 1).padStart(2, '0')}`;
+  const used = Array.from(new Set(streakFreezeDates)).filter((d) => d.startsWith(monthPrefix)).length;
+  return {
+    used,
+    remaining: Math.max(0, MONTHLY_FREEZE_LIMIT - used),
+    limit: MONTHLY_FREEZE_LIMIT,
+    monthPrefix,
+  };
+}
+
+export function canFreezeYesterday(
+  days: Record<string, DayStats>,
+  streakFreezeDates: string[] = [],
+  referenceDate = new Date()
+): { eligible: boolean; yesterdayKey: string; remaining: number; potentialStreak: number } {
+  const todayKey = getDateKey(referenceDate);
+  const yesterdayKey = addDaysToDateKey(todayKey, -1);
+  const { remaining } = getMonthlyFreezeStatus(streakFreezeDates, referenceDate);
+  const yesterdaySessions = days[yesterdayKey]?.sessions ?? 0;
+  const alreadyFrozen = streakFreezeDates.includes(yesterdayKey);
+  if (remaining <= 0 || yesterdaySessions > 0 || alreadyFrozen) {
+    return { eligible: false, yesterdayKey, remaining, potentialStreak: calculateStreak(days, streakFreezeDates) };
+  }
+  const withFreeze = calculateStreak(days, [...streakFreezeDates, yesterdayKey]);
+  const withoutFreeze = calculateStreak(days, streakFreezeDates);
+  return {
+    eligible: withFreeze > withoutFreeze,
+    yesterdayKey,
+    remaining,
+    potentialStreak: withFreeze,
+  };
 }
 
 export function daysUntilDate(targetDate: string): number {
