@@ -173,6 +173,7 @@ export interface CreatorQuestionItem {
   answer: string;
   subQuestions?: string[];
   explanation?: string;
+  audioNoteId?: string;
 }
 
 export interface CreatorExamSettings {
@@ -181,6 +182,8 @@ export interface CreatorExamSettings {
   negativeMarks?: number;
   shuffleOptions?: boolean;
   scheduledAt?: number;
+  closesAt?: number;
+  allowAnytime?: boolean;
 }
 
 export interface CreatorContentPack {
@@ -196,6 +199,35 @@ export interface CreatorContentPack {
   examSettings?: CreatorExamSettings;
   status?: 'published' | 'draft';
   createdAt: number;
+  updatedAt: number;
+}
+
+export interface ExamLeaderboardEntry {
+  id: string;
+  packId: string;
+  examTitle: string;
+  subject: string;
+  batchTag: string;
+  uid: string;
+  studentName: string;
+  score: number;
+  maxScore: number;
+  percentage: number;
+  durationSeconds: number;
+  contentType: 'mcq' | 'cq';
+  resultPublished: boolean;
+  submittedAt: number;
+}
+
+export interface ScholarLeaderboardEntry {
+  uid: string;
+  displayName: string;
+  batchTag: string;
+  academicLevel: AcademicLevel;
+  weeklyFocusMinutes: number;
+  weeklyExamScore: number;
+  totalExamsTaken: number;
+  xp: number;
   updatedAt: number;
 }
 

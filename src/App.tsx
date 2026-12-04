@@ -69,6 +69,7 @@ import {
   formatSecondsClock,
   getActiveAuthUserId,
   getDateKey,
+  getRecentDateKeys,
   hashPasscode,
   loadLocalAccounts,
   loadState,
@@ -135,6 +136,7 @@ import {
   subscribeCustomBatches,
   subscribeExamResults,
   syncFullWorkspaceToFirestore,
+  syncScholarLeaderboardEntry,
   syncStudyWorkspaceSummary,
   syncUserProfileToFirestore,
   type ExamResultRecord,
@@ -450,13 +452,28 @@ export default function App() {
     };
   }, [fbAuthReady, fbUser, hydratedCloudUid]);
 
-  // Throttled Full Firestore Workspace Sync for signed-in Google users (ALL progress, zero loss)
+  // Throttled Full Firestore Workspace Sync + Batch Weekly Leaderboard Sync
   useEffect(() => {
     if (!fbAuthReady || !fbUser || hydratedCloudUid !== fbUser.uid) return;
     const totalMinutes = Object.values(state.days).reduce(
       (sum, d) => sum + (d?.focusMinutes || 0),
       0
     );
+    const recent7Keys = new Set(getRecentDateKeys(7));
+    const weeklyFocusMinutes = Array.from(recent7Keys).reduce(
+      (sum, k) => sum + (state.days[k]?.focusMinutes || 0),
+      0
+    );
+    const weeklyExamScore = Math.round(
+      state.mockTests
+        .filter((m) => recent7Keys.has(m.date))
+        .reduce((sum, m) => sum + Math.max(0, Number(m.score) || 0), 0) * 100
+    ) / 100;
+    const primaryBatchTag =
+      state.settings.unlockedBatches && state.settings.unlockedBatches.length > 0
+        ? state.settings.unlockedBatches[state.settings.unlockedBatches.length - 1]
+        : 'Public';
+
     const id = window.setTimeout(() => {
       void syncStudyWorkspaceSummary(fbUser, {
         xp: state.xp,
@@ -467,6 +484,16 @@ export default function App() {
       });
       void syncFullWorkspaceToFirestore(fbUser, state).catch((err) => {
         console.error(err);
+      });
+      void syncScholarLeaderboardEntry(fbUser, {
+        displayName:
+          state.studentProfile.fullName || fbUser.displayName || state.settings.ownerName || 'Scholar',
+        batchTag: primaryBatchTag,
+        academicLevel: state.settings.academicLevel || 'hsc',
+        weeklyFocusMinutes,
+        weeklyExamScore,
+        totalExamsTaken: state.mockTests.length,
+        xp: state.xp,
       });
     }, 2000);
     return () => window.clearTimeout(id);
@@ -1885,6 +1912,10 @@ export default function App() {
               onOpenCreatorExamResults={() => {
                 setCreatorStudioInitialTab('results');
                 setCreatorStudioOpen(true);
+              }}
+              onOpenLiveExamHall={() => {
+                setStudyTargetPackId(`__live_exams__:${Date.now()}`);
+                setActiveNav('planner');
               }}
             />
           )}

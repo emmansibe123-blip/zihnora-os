@@ -438,6 +438,184 @@
           "format": "date-time"
         }
       }
+    },
+    "AudioNote": {
+      "title": "Creator Voice Explanation Note",
+      "description": "Short compressed audio explanation clip attached to a Creator MCQ/CQ item, stored separately from pack documents.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "packId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "dataUrl": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 350000
+        },
+        "mimeType": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 64
+        },
+        "durationSec": {
+          "type": "number"
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "dataUrl", "mimeType", "durationSec", "authorUid", "updatedAt"]
+    },
+    "ExamLeaderboardEntry": {
+      "title": "Flying Live Exam Leaderboard Entry",
+      "description": "Public non-PII live exam leaderboard row showing score and completion speed.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "packId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "examTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "batchTag": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "score": {
+          "type": "number"
+        },
+        "maxScore": {
+          "type": "number"
+        },
+        "percentage": {
+          "type": "number"
+        },
+        "durationSeconds": {
+          "type": "integer"
+        },
+        "contentType": {
+          "type": "string",
+          "enum": ["mcq", "cq"]
+        },
+        "resultPublished": {
+          "type": "boolean"
+        },
+        "submittedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "packId",
+        "examTitle",
+        "subject",
+        "batchTag",
+        "uid",
+        "studentName",
+        "score",
+        "maxScore",
+        "percentage",
+        "durationSeconds",
+        "contentType",
+        "resultPublished",
+        "submittedAt"
+      ]
+    },
+    "ScholarLeaderboardEntry": {
+      "title": "Batch Weekly Scholar Leaderboard Entry",
+      "description": "Public non-PII batch competition leaderboard entry tracking weekly study focus, exam score, and XP.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "batchTag": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "academicLevel": {
+          "type": "string",
+          "enum": ["junior", "ssc", "hsc", "admission"]
+        },
+        "weeklyFocusMinutes": {
+          "type": "integer"
+        },
+        "weeklyExamScore": {
+          "type": "number"
+        },
+        "totalExamsTaken": {
+          "type": "integer"
+        },
+        "xp": {
+          "type": "integer"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "batchTag",
+        "academicLevel",
+        "weeklyFocusMinutes",
+        "weeklyExamScore",
+        "totalExamsTaken",
+        "xp",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -456,6 +634,18 @@
     "/creatorPacks/{packId}": {
       "schema": { "$ref": "#/entities/CreatorPack" },
       "description": "Study packs published by the verified Creator admin using native Firestore maps and arrays."
+    },
+    "/audioNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/AudioNote" },
+      "description": "Voice explanation audio clips attached by Creator Admin to MCQ/CQ questions."
+    },
+    "/examLeaderboard/{entryId}": {
+      "schema": { "$ref": "#/entities/ExamLeaderboardEntry" },
+      "description": "Public non-PII live exam leaderboard entries sorted by score and completion time."
+    },
+    "/scholarLeaderboard/{userId}": {
+      "schema": { "$ref": "#/entities/ScholarLeaderboardEntry" },
+      "description": "Public non-PII weekly batch competition leaderboard entries."
     },
     "/studentAttendance/{userId}": {
       "schema": { "$ref": "#/entities/StudentAttendance" },

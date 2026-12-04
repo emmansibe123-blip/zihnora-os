@@ -7,6 +7,7 @@ import {
   Award,
   BookOpen,
   Bookmark,
+  BrainCircuit,
   CalendarClock,
   Camera,
   Check,
@@ -18,6 +19,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  FileCheck2,
   FileText,
   FolderOpen,
   ImagePlus,
@@ -27,17 +29,22 @@ import {
   ListTodo,
   Loader2,
   Lock,
+  Medal,
   MessageSquare,
   NotebookPen,
   PenLine,
   Plus,
+  Printer,
   Repeat,
   RotateCcw,
   Sparkles,
   Stethoscope,
   Trash2,
+  Trophy,
   Upload,
+  Volume2,
   X,
+  Zap,
   ZoomIn,
 } from 'lucide-react';
 import type {
@@ -46,12 +53,15 @@ import type {
   ChapterStatus,
   ChapterTopic,
   CreatorContentPack,
+  CreatorQuestionItem,
   DigitalNote,
+  ExamLeaderboardEntry,
   FlashcardItem,
   FocusmateState,
   MistakeEntry,
   MockTestResult,
   PriorityLevel,
+  ScholarLeaderboardEntry,
   StudyResource,
   StudyTask,
 } from '../types';
@@ -75,8 +85,11 @@ import {
   saveResourceFileToIDB,
 } from '../utils/idb';
 import {
+  getAudioNoteFromFirestore,
   submitExamResultToFirestore,
+  subscribeExamLeaderboard,
   subscribeMyExamResults,
+  subscribeScholarLeaderboard,
   type ExamResultRecord,
   type WrittenAnswerImageItem,
 } from '../firebase';
@@ -93,6 +106,92 @@ import {
   serializeStudentCqAnswers,
   type CqSolutionPart,
 } from '../utils/cqHelpers';
+import {
+  downloadResultCertificatePng,
+  type CertificatePayload,
+} from '../utils/resultCertificate';
+
+const API_BASE = (import.meta.env?.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+
+function isPackStudyOnly(pack: CreatorContentPack): boolean {
+  return (
+    pack.packMode === 'study' ||
+    (!pack.packMode && (pack.contentType !== 'mcq' || pack.items.length > 40)) ||
+    pack.contentType === 'sq' ||
+    pack.contentType === 'note'
+  );
+}
+
+function formatCountdownDuration(ms: number, isBn: boolean): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const days = Math.floor(totalSec / 86400);
+  const hours = Math.floor((totalSec % 86400) / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  if (days > 0) {
+    return isBn ? `${days}দি ${hours}ঘ ${mins}মি` : `${days}d ${hours}h ${mins}m`;
+  }
+  if (hours > 0) {
+    return isBn ? `${hours}ঘ ${mins}মি ${secs}সে` : `${hours}h ${mins}m ${secs}s`;
+  }
+  return isBn ? `${mins}মি ${secs}সে` : `${mins}m ${secs}s`;
+}
+
+function getPackScheduleStatus(pack: CreatorContentPack, nowMs: number, isBn: boolean) {
+  const cfg = pack.examSettings;
+  const isAnytime = cfg?.allowAnytime ?? (!cfg?.scheduledAt && !cfg?.closesAt);
+  if (isAnytime) {
+    return {
+      state: 'always-open' as const,
+      badge: isBn ? '🌐 যেকোনো সময় Open' : '🌐 Always Open',
+      canStart: true,
+      windowHint: '',
+    };
+  }
+  const startMs = cfg?.scheduledAt;
+  const endMs = cfg?.closesAt;
+  const fmt = (ts: number) =>
+    new Date(ts).toLocaleString([], {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  if (startMs && nowMs < startMs) {
+    return {
+      state: 'upcoming' as const,
+      badge: isBn
+        ? `🕒 শুরু হতে ${formatCountdownDuration(startMs - nowMs, true)}`
+        : `🕒 Opens in ${formatCountdownDuration(startMs - nowMs, false)}`,
+      canStart: false,
+      windowHint: isBn ? `শুরু: ${fmt(startMs)}` : `Starts: ${fmt(startMs)}`,
+    };
+  }
+  if (endMs && nowMs > endMs) {
+    return {
+      state: 'closed' as const,
+      badge: isBn ? '⛔ সময় শেষ (Closed)' : '⛔ Window Closed',
+      canStart: false,
+      windowHint: isBn ? `বন্ধ হয়েছে: ${fmt(endMs)}` : `Closed: ${fmt(endMs)}`,
+    };
+  }
+  if (endMs && nowMs <= endMs) {
+    return {
+      state: 'live' as const,
+      badge: isBn
+        ? `🟢 চলছে · শেষ হতে ${formatCountdownDuration(endMs - nowMs, true)}`
+        : `🟢 Live · Ends in ${formatCountdownDuration(endMs - nowMs, false)}`,
+      canStart: true,
+      windowHint: isBn ? `শেষ: ${fmt(endMs)}` : `Ends: ${fmt(endMs)}`,
+    };
+  }
+  return {
+    state: 'live' as const,
+    badge: isBn ? '🟢 লাইভ চলছে' : '🟢 Live Now',
+    canStart: true,
+    windowHint: startMs ? (isBn ? `শুরু হয়েছিল: ${fmt(startMs)}` : `Started: ${fmt(startMs)}`) : '',
+  };
+}
 
 interface StudyPlannerProps {
   state: FocusmateState;
@@ -141,7 +240,11 @@ interface StudyPlannerProps {
 
 type PlannerTab = 'tasks' | 'syllabus' | 'flashcards' | 'notebook' | 'practice';
 
-function resolveCreatorPackItems(pack: CreatorContentPack, shuffleSeed: number) {
+function resolveCreatorPackItems(
+  pack: CreatorContentPack,
+  shuffleSeed: number,
+  disableShuffle = false
+) {
   const examCfg = pack.examSettings;
   return pack.items.map((item, itemIdx) => {
     let mcqOpts: string[] = [];
@@ -190,7 +293,7 @@ function resolveCreatorPackItems(pack: CreatorContentPack, shuffleSeed: number) 
         }
         mcqOpts = mcqOpts.slice(0, 4);
 
-        if (examCfg?.shuffleOptions) {
+        if (!disableShuffle && examCfg?.shuffleOptions) {
           const indexed = mcqOpts.map((text, idx) => ({ text, origIdx: idx }));
           const seedBase = shuffleSeed + itemIdx * 7 + pack.id.length;
           for (let k = indexed.length - 1; k > 0; k--) {
@@ -273,10 +376,21 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
   const todayKey = getDateKey();
   const [activeTab, setActiveTab] = useState<PlannerTab>('tasks');
 
+  const creatorPacksRef = useRef(state.creatorPacks);
+  creatorPacksRef.current = state.creatorPacks;
+
   useEffect(() => {
-    if (targetPackId) {
-      setActiveTab('practice');
-      setActivePackId(targetPackId);
+    if (!targetPackId) return;
+    setActiveTab('practice');
+    if (targetPackId.startsWith('__live_exams__')) {
+      setPracticeSubTab('live-exams');
+      setActivePackId(null);
+      return;
+    }
+    setActivePackId(targetPackId);
+    const matched = creatorPacksRef.current.find((p) => p.id === targetPackId);
+    if (matched) {
+      setPracticeSubTab(isPackStudyOnly(matched) ? 'study-sheets' : 'live-exams');
     }
   }, [targetPackId]);
 
@@ -347,7 +461,11 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
   const [mcqSubmitted, setMcqSubmitted] = useState(false);
   const [openCQId, setOpenCQId] = useState<string | null>(null);
   const [showBuiltInBank, setShowBuiltInBank] = useState(false);
-  const [packModeFilter, setPackModeFilter] = useState<'all' | 'exam' | 'study'>('all');
+  const [practiceSubTab, setPracticeSubTab] = useState<
+    'live-exams' | 'study-sheets' | 'leaderboard' | 'weakness'
+  >('live-exams');
+  const [studySearch, setStudySearch] = useState('');
+  const [nowTick, setNowTick] = useState(() => Date.now());
   const [resTitle, setResTitle] = useState('');
   const [resSubject, setResSubject] = useState(allSubjects[0] ?? 'Physics');
   const [resUrl, setResUrl] = useState('');
@@ -373,6 +491,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
     solutionParts: CqSolutionPart[] | null;
     cleanedAnswer: string;
     explanation?: string;
+    audioNoteId?: string;
     canShowSolution: boolean;
     studentWrittenCq?: string;
     submittedPhotos?: WrittenAnswerImageItem[];
@@ -388,6 +507,22 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
     Record<string, 'saving' | 'saved' | 'local-only' | 'error'>
   >({});
   const [myExamResults, setMyExamResults] = useState<ExamResultRecord[]>([]);
+  const [examLeaderboardRows, setExamLeaderboardRows] = useState<ExamLeaderboardEntry[]>([]);
+  const [scholarLeaderboardRows, setScholarLeaderboardRows] = useState<ScholarLeaderboardEntry[]>([]);
+  const [lbExamFilter, setLbExamFilter] = useState<string>('all');
+  const [lbBatchFilter, setLbBatchFilter] = useState<string>('all');
+  const [audioNotesCache, setAudioNotesCache] = useState<Record<string, string>>({});
+  const [loadingAudioId, setLoadingAudioId] = useState<string | null>(null);
+  const [audioErrorId, setAudioErrorId] = useState<string | null>(null);
+  const [certPreview, setCertPreview] = useState<CertificatePayload | null>(null);
+  const [revisionQuiz, setRevisionQuiz] = useState<{
+    title: string;
+    items: CreatorQuestionItem[];
+    answers: Record<string, number>;
+    submitted: boolean;
+  } | null>(null);
+  const [aiRevBusy, setAiRevBusy] = useState(false);
+  const [aiRevError, setAiRevError] = useState<string | null>(null);
   const submittedAttemptRef = useRef<Record<string, number>>({});
 
   useEffect(() => {
@@ -396,6 +531,26 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
     });
     return () => unsub();
   }, [authUser]);
+
+  useEffect(() => {
+    const unsubExamLb = subscribeExamLeaderboard((rows) => {
+      setExamLeaderboardRows(rows);
+    });
+    const unsubScholarLb = subscribeScholarLeaderboard((rows) => {
+      setScholarLeaderboardRows(rows);
+    });
+    return () => {
+      unsubExamLb();
+      unsubScholarLb();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (activeTab !== 'practice' || practiceSubTab !== 'live-exams') return;
+    setNowTick(Date.now());
+    const id = window.setInterval(() => setNowTick(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [activeTab, practiceSubTab]);
 
   useEffect(() => {
     if (!timedExamPackId || timedExamSubmitted[timedExamPackId]) return;
@@ -416,6 +571,292 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
       ),
     [state.creatorPacks, state.settings.userRole]
   );
+
+  const liveExamPacks = useMemo(
+    () => visibleCreatorPacks.filter((p) => !isPackStudyOnly(p)),
+    [visibleCreatorPacks]
+  );
+
+  const studySheetPacks = useMemo(() => {
+    const q = studySearch.trim().toLowerCase();
+    return visibleCreatorPacks.filter((p) => {
+      if (!isPackStudyOnly(p)) return false;
+      if (!q) return true;
+      return (
+        p.title.toLowerCase().includes(q) ||
+        p.subject.toLowerCase().includes(q) ||
+        (p.batchTag || '').toLowerCase().includes(q)
+      );
+    });
+  }, [visibleCreatorPacks, studySearch]);
+
+  const handlePlayVoiceNote = async (audioNoteId: string) => {
+    if (!audioNoteId) return;
+    if (audioNotesCache[audioNoteId]) return;
+    setLoadingAudioId(audioNoteId);
+    setAudioErrorId(null);
+    try {
+      const note = await getAudioNoteFromFirestore(audioNoteId);
+      if (note?.dataUrl) {
+        setAudioNotesCache((prev) => ({ ...prev, [audioNoteId]: note.dataUrl }));
+      } else {
+        setAudioErrorId(audioNoteId);
+      }
+    } catch {
+      setAudioErrorId(audioNoteId);
+    } finally {
+      setLoadingAudioId(null);
+    }
+  };
+
+  const getResultMeritInfo = (res: ExamResultRecord) => {
+    const rows = examLeaderboardRows.filter((r) => r.packId === res.packId);
+    const idx = rows.findIndex(
+      (r) =>
+        r.id === res.id ||
+        (r.uid === res.uid &&
+          Math.abs(r.score - res.score) < 0.01 &&
+          r.durationSeconds === res.durationSeconds)
+    );
+    return {
+      rank: idx >= 0 ? idx + 1 : null,
+      totalParticipants: rows.length,
+    };
+  };
+
+  const openCertificateForResult = (res: ExamResultRecord, pack?: CreatorContentPack) => {
+    const merit = getResultMeritInfo(res);
+    setCertPreview({
+      studentName:
+        state.studentProfile.fullName ||
+        authUser?.displayName ||
+        res.studentName ||
+        state.settings.ownerName ||
+        'Scholar',
+      batchTag: pack?.batchTag || state.settings.unlockedBatches[0] || 'Public',
+      examTitle: res.examTitle,
+      subject: res.subject,
+      score: res.score,
+      maxScore: res.maxScore,
+      percentage: res.percentage,
+      correctCount: res.correctCount,
+      wrongCount: res.wrongCount,
+      totalQuestions: res.totalQuestions,
+      durationSeconds: res.durationSeconds,
+      contentType: res.contentType === 'cq' ? 'cq' : 'mcq',
+      rank: merit.rank,
+      totalParticipants: merit.totalParticipants,
+      creatorComment: res.creatorComment,
+      submittedAt: res.submittedAt,
+      isBn,
+    });
+  };
+
+  const weaknessAnalysis = useMemo(() => {
+    const missedQuestions: Array<{
+      key: string;
+      subject: string;
+      examTitle: string;
+      item: CreatorQuestionItem;
+    }> = [];
+    const seenKeys = new Set<string>();
+    const subjectStats: Record<string, { wrong: number; total: number }> = {};
+
+    myExamResults.forEach((res) => {
+      if (!res.resultPublished || res.contentType === 'cq') return;
+      const pack = visibleCreatorPacks.find((p) => p.id === res.packId);
+      if (!pack) return;
+      const resolved = resolveCreatorPackItems(pack, 1, true);
+      resolved.forEach((r, qIdx) => {
+        if (!r.hasOptions) return;
+        const picked = res.selectedAnswers?.[qIdx];
+        if (!subjectStats[pack.subject]) {
+          subjectStats[pack.subject] = { wrong: 0, total: 0 };
+        }
+        subjectStats[pack.subject].total += 1;
+        if (picked === undefined || picked < 0 || picked !== r.correctIndex) {
+          subjectStats[pack.subject].wrong += 1;
+          const dedupKey = `${pack.subject}::${r.displayQuestion.slice(0, 80)}`;
+          if (!seenKeys.has(dedupKey)) {
+            seenKeys.add(dedupKey);
+            missedQuestions.push({
+              key: `${pack.id}-${r.item.id}`,
+              subject: pack.subject,
+              examTitle: pack.title,
+              item: {
+                ...r.item,
+                question: r.displayQuestion,
+                options: r.mcqOpts,
+                correctIndex: r.correctIndex,
+                explanation: r.explanationText || r.item.explanation,
+              },
+            });
+          }
+        }
+      });
+    });
+
+    const weakTopicTags: Record<string, number> = {};
+    state.mockTests.forEach((mt) => {
+      mt.weakTopics.forEach((wt) => {
+        weakTopicTags[wt] = (weakTopicTags[wt] || 0) + 1;
+      });
+    });
+    state.mistakes.forEach((mk) => {
+      if (!mk.resolved) {
+        const label = `${mk.subject}: ${mk.topic}`;
+        weakTopicTags[label] = (weakTopicTags[label] || 0) + 1;
+        if (!subjectStats[mk.subject]) {
+          subjectStats[mk.subject] = { wrong: 1, total: 1 };
+        } else {
+          subjectStats[mk.subject].wrong += 1;
+          subjectStats[mk.subject].total += 1;
+        }
+      }
+    });
+
+    const weakSubjects = Object.entries(subjectStats)
+      .filter(([, st]) => st.wrong > 0)
+      .map(([subj, st]) => ({
+        subject: subj,
+        wrong: st.wrong,
+        total: Math.max(1, st.total),
+        errorPct: Math.min(100, Math.round((st.wrong / Math.max(1, st.total)) * 100)),
+      }))
+      .sort((a, b) => b.wrong - a.wrong || b.errorPct - a.errorPct);
+
+    const topWeakTags = Object.entries(weakTopicTags)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 6);
+
+    return {
+      missedQuestions,
+      weakSubjects,
+      topWeakTags,
+    };
+  }, [myExamResults, visibleCreatorPacks, state.mockTests, state.mistakes]);
+
+  const startMissedRevisionTest = () => {
+    setAiRevError(null);
+    if (weaknessAnalysis.missedQuestions.length > 0) {
+      setRevisionQuiz({
+        title: isBn
+          ? `অটো উইকনেস রিভিশন টেস্ট (${weaknessAnalysis.missedQuestions.length}টি ভুল প্রশ্ন)`
+          : `Auto Weakness Revision Test (${weaknessAnalysis.missedQuestions.length} Missed MCQs)`,
+        items: weaknessAnalysis.missedQuestions.slice(0, 30).map((m) => m.item),
+        answers: {},
+        submitted: false,
+      });
+      return;
+    }
+    const targetSubj = weaknessAnalysis.weakSubjects[0]?.subject;
+    const samplePool = targetSubj
+      ? PRACTICE_MCQ_BANK.filter((q) => q.subject.toLowerCase().includes(targetSubj.toLowerCase()))
+      : PRACTICE_MCQ_BANK;
+    const chosenPool = samplePool.length > 0 ? samplePool : PRACTICE_MCQ_BANK;
+    setRevisionQuiz({
+      title: isBn ? 'স্যাম্পল দুর্বল টপিক রিভিশন কুইজ' : 'Targeted Weakness Practice Quiz',
+      items: chosenPool.slice(0, 15).map((q) => ({
+        id: `sample-rev-${q.id}`,
+        type: 'mcq' as const,
+        question: q.question,
+        options: q.options,
+        correctIndex: q.correctIndex,
+        answer: q.options[q.correctIndex] || '',
+        explanation: q.explanation,
+      })),
+      answers: {},
+      submitted: false,
+    });
+  };
+
+  const generateAiWeaknessRevision = async () => {
+    setAiRevBusy(true);
+    setAiRevError(null);
+    try {
+      const topSubject =
+        weaknessAnalysis.weakSubjects[0]?.subject ||
+        allSubjects[0] ||
+        'Physics';
+      const topTopics =
+        weaknessAnalysis.topWeakTags.map(([t]) => t).slice(0, 3).join(', ') || topSubject;
+      const sampleSnippets = weaknessAnalysis.missedQuestions
+        .slice(0, 5)
+        .map((m, idx) => `${idx + 1}. ${m.item.question.slice(0, 120)}`)
+        .join('\n');
+
+      const promptText = isBn
+        ? `শিক্ষার্থীর দুর্বল বিষয়: ${topSubject}। দুর্বল টপিক: ${topTopics}। ${
+            sampleSnippets ? `সাম্প্রতিক ভুল করা কিছু প্রশ্ন:\n${sampleSnippets}\n` : ''
+          }এই দুর্বলতাগুলো কাটিয়ে ওঠার জন্য ১০টি মানসম্মত অনুশীলনী MCQ (৪টি অপশন, সঠিক উত্তর index ও সংক্ষিপ্ত ব্যাখ্যাসহ) বাংলায় তৈরি করো।`
+        : `Student weak subject: ${topSubject}. Weak topics: ${topTopics}. ${
+            sampleSnippets ? `Sample missed questions:\n${sampleSnippets}\n` : ''
+          }Generate 10 high-yield targeted revision MCQs with 4 options, correctIndex, and concise explanation.`;
+
+      const res = await fetch(`${API_BASE}/api/ai/assist`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'mcq',
+          subject: topSubject,
+          academicLevel: state.settings.academicLevel,
+          language: isBn ? 'bn' : 'en',
+          count: 10,
+          prompt: promptText,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || `AI returned ${res.status}`);
+      }
+      const rawQuestions = Array.isArray(data?.questions)
+        ? data.questions
+        : Array.isArray(data?.mcqs)
+          ? data.mcqs
+          : [];
+      if (rawQuestions.length === 0) {
+        throw new Error(isBn ? 'AI থেকে কোনো MCQ পাওয়া যায়নি।' : 'No MCQs returned by AI.');
+      }
+      const items: CreatorQuestionItem[] = rawQuestions.map((q: Record<string, unknown>, idx: number) => {
+        const opts =
+          Array.isArray(q.options) && q.options.length >= 2
+            ? q.options.slice(0, 4).map((o) => stripLeadingOptionMarker(String(o)))
+            : ['ক', 'খ', 'গ', 'ঘ'];
+        while (opts.length < 4) opts.push('—');
+        const cIdx =
+          typeof q.correctIndex === 'number' && q.correctIndex >= 0 && q.correctIndex < 4
+            ? q.correctIndex
+            : 0;
+        return {
+          id: `ai-rev-${Date.now()}-${idx}`,
+          type: 'mcq',
+          question: String(q.question || `Revision Question ${idx + 1}`),
+          options: opts,
+          correctIndex: cIdx,
+          answer: opts[cIdx] || opts[0],
+          explanation: String(q.explanation || ''),
+        };
+      });
+      setRevisionQuiz({
+        title: isBn
+          ? `🤖 AI উইকনেস রিভিশন প্যাক — ${topSubject} (${items.length} MCQ)`
+          : `🤖 AI Weakness Revision — ${topSubject} (${items.length} MCQs)`,
+        items,
+        answers: {},
+        submitted: false,
+      });
+    } catch (err) {
+      setAiRevError(
+        err instanceof Error
+          ? err.message
+          : isBn
+            ? 'AI রিভিশন তৈরি করা যায়নি।'
+            : 'Could not generate AI revision pack.'
+      );
+    } finally {
+      setAiRevBusy(false);
+    }
+  };
 
   // Auto-submit exam result (MCQ or Written CQ) to Firestore & MockTest history whenever a pack exam is finalized
   useEffect(() => {
@@ -473,6 +914,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
             packId: pack.id,
             examTitle: pack.title,
             subject: pack.subject,
+            batchTag: pack.batchTag || 'Public',
             score: 0,
             maxScore,
             correctCount: 0,
@@ -545,6 +987,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
           packId: pack.id,
           examTitle: pack.title,
           subject: pack.subject,
+          batchTag: pack.batchTag || 'Public',
           score: netScore,
           maxScore,
           correctCount: correctMcqCount,
@@ -978,6 +1421,45 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
       a.click();
       a.remove();
     }
+  };
+
+  const renderVoiceNoteBlock = (audioNoteId?: string) => {
+    if (!audioNoteId) return null;
+    const cachedUrl = audioNotesCache[audioNoteId];
+    const isBusy = loadingAudioId === audioNoteId;
+    const hasErr = audioErrorId === audioNoteId;
+    return (
+      <div
+        className="mt-2 p-2.5 rounded-xl border flex flex-wrap items-center justify-between gap-2"
+        style={{ background: 'rgba(130, 228, 237, 0.08)', borderColor: 'rgba(130, 228, 237, 0.35)' }}
+      >
+        <div className="flex items-center gap-1.5 text-[11px] font-bold" style={{ color: 'var(--fm-cyan)' }}>
+          <Volume2 className="w-3.5 h-3.5 shrink-0" />
+          <span>{isBn ? '🎙️ ক্রিয়েটরের ভয়েস ব্যাখ্যা' : '🎙️ Creator Voice Explanation'}</span>
+        </div>
+        {cachedUrl ? (
+          <audio src={cachedUrl} controls className="h-8 max-w-full sm:max-w-[280px]" />
+        ) : (
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => void handlePlayVoiceNote(audioNoteId)}
+              className="fm-btn-secondary px-2.5 py-1 text-[11px] font-bold flex items-center gap-1.5 cursor-pointer"
+              style={{ color: 'var(--fm-cyan)', borderColor: 'var(--fm-cyan)' }}
+            >
+              {isBusy ? <Loader2 className="w-3 h-3 animate-spin" /> : <Volume2 className="w-3 h-3" />}
+              <span>{isBusy ? (isBn ? 'লোড হচ্ছে...' : 'Loading...') : isBn ? 'অডিও ব্যাখ্যা শুনুন' : 'Listen Voice Note'}</span>
+            </button>
+            {hasErr && (
+              <span className="text-[10px]" style={{ color: 'var(--fm-red)' }}>
+                {isBn ? 'অডিও পাওয়া যায়নি' : 'Audio unavailable'}
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+    );
   };
 
   return (
@@ -2293,71 +2775,621 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
         </div>
       )}
 
-      {/* TAB 5: CREATOR EXAMS, STUDY SHEETS, RESULTS & RESOURCE LIBRARY */}
+      {/* TAB 5: FIXED LIVE EXAM HALL, STUDY SHEETS, FLYING LEADERBOARDS & AI WEAKNESS */}
       {activeTab === 'practice' && (
+        <div className="space-y-5">
+          {/* Sub-navigation bar separating Fixed Live Exams, Study Sheets, Leaderboards & AI Weakness */}
+          <div
+            className="fm-card p-3 flex flex-wrap items-center justify-between gap-2"
+            style={{ background: 'var(--fm-surface)' }}
+          >
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  {
+                    id: 'live-exams',
+                    label: isBn ? `📝 লাইভ এক্সাম হল (${liveExamPacks.length})` : `📝 Live Exam Hall (${liveExamPacks.length})`,
+                  },
+                  {
+                    id: 'study-sheets',
+                    label: isBn ? `📚 স্টাডি ও ব্যাখ্যা শিট (${studySheetPacks.length})` : `📚 Study Sheets (${studySheetPacks.length})`,
+                  },
+                  {
+                    id: 'leaderboard',
+                    label: isBn ? '🏆 ফ্লাইং লিডারবোর্ড ও ব্যাচ' : '🏆 Live Leaderboard & Batch',
+                  },
+                  {
+                    id: 'weakness',
+                    label: isBn ? '🧠 উইকনেস ও AI রিভিশন' : '🧠 Weakness & AI Revision',
+                  },
+                ] as const
+              ).map((sub) => (
+                <button
+                  key={sub.id}
+                  type="button"
+                  onClick={() => setPracticeSubTab(sub.id)}
+                  className="px-3 py-1.5 rounded-xl text-xs font-extrabold cursor-pointer transition-all border"
+                  style={{
+                    background:
+                      practiceSubTab === sub.id ? 'var(--fm-accent)' : 'var(--fm-input)',
+                    color:
+                      practiceSubTab === sub.id ? 'var(--fm-accent-text)' : 'var(--fm-text)',
+                    borderColor:
+                      practiceSubTab === sub.id ? 'var(--fm-accent)' : 'var(--fm-line)',
+                  }}
+                >
+                  {sub.label}
+                </button>
+              ))}
+            </div>
+            <div className="text-[11px] font-semibold hidden sm:block" style={{ color: 'var(--fm-muted)' }}>
+              {practiceSubTab === 'live-exams'
+                ? isBn
+                  ? 'ক্রিয়েটরের ফিক্সড ও শিডিউলড লাইভ পরীক্ষা — সবাই অংশ নিতে পারবেন'
+                  : 'Fixed & scheduled Creator Live Exams open to eligible students'
+                : practiceSubTab === 'study-sheets'
+                  ? isBn
+                    ? '১০০+ MCQ ও সৃজনশীল ব্যাখ্যাসহ অনুশীলন এবং ভয়েস নোট'
+                    : '100+ MCQ & CQ study packs with full explanations and voice notes'
+                  : practiceSubTab === 'leaderboard'
+                    ? isBn
+                      ? 'রিয়েল-টাইম টপ-১০ এক্সাম মেরিট ও সাপ্তাহিক ব্যাচ প্রতিযোগিতা'
+                      : 'Real-time Top-10 exam board & weekly batch competition'
+                    : isBn
+                      ? 'ভুল উত্তর বিশ্লেষণ ও অটো AI রিভিশন প্র্যাকটিস প্যাক'
+                      : 'Auto weak-topic analyzer & targeted AI revision quiz'}
+            </div>
+          </div>
+
+          {practiceSubTab === 'leaderboard' ? (
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
+              {/* LEFT: Flying Real-Time Live Student Leaderboard (Top 10) */}
+              <section className="xl:col-span-6 fm-card p-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-display text-lg font-extrabold flex items-center gap-2">
+                      <Trophy className="w-5 h-5" style={{ color: 'var(--fm-gold)' }} />
+                      <span>{isBn ? '⚡ ফ্লাইং লাইভ স্টুডেন্ট লিডারবোর্ড (Top 10)' : '⚡ Flying Live Exam Leaderboard (Top 10)'}</span>
+                    </h2>
+                    <p className="text-[11px] mt-0.5" style={{ color: 'var(--fm-muted)' }}>
+                      {isBn
+                        ? 'সাবমিট করার সাথে সাথে রিয়েল-টাইম স্কোর ও সময় অনুযায়ী টপ-১০ মেধা তালিকা আপডেট হয়।'
+                        : 'Real-time Top-10 ranking ordered by percentage, net score, and fastest completion time.'}
+                    </p>
+                  </div>
+                </div>
+
+                {(() => {
+                  const uniqueExamOpts = Array.from(
+                    new Map(
+                      examLeaderboardRows.map((r) => [r.packId, r.examTitle] as const)
+                    ).entries()
+                  );
+                  const uniqueBatches = Array.from(
+                    new Set(
+                      examLeaderboardRows
+                        .map((r) => r.batchTag || 'Public')
+                        .filter(Boolean)
+                    )
+                  );
+                  const filteredExamRows = examLeaderboardRows
+                    .filter((r) => lbExamFilter === 'all' || r.packId === lbExamFilter)
+                    .filter((r) => lbBatchFilter === 'all' || (r.batchTag || 'Public') === lbBatchFilter);
+                  const top10 = filteredExamRows.slice(0, 10);
+
+                  return (
+                    <div className="space-y-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <select
+                          value={lbExamFilter}
+                          onChange={(e) => setLbExamFilter(e.target.value)}
+                          className="fm-input px-3 py-2 text-xs font-bold"
+                        >
+                          <option value="all">{isBn ? 'সব লাইভ পরীক্ষা' : 'All Live Exams'}</option>
+                          {uniqueExamOpts.map(([pId, pTitle]) => (
+                            <option key={pId} value={pId}>
+                              {pTitle}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          value={lbBatchFilter}
+                          onChange={(e) => setLbBatchFilter(e.target.value)}
+                          className="fm-input px-3 py-2 text-xs font-bold"
+                        >
+                          <option value="all">{isBn ? 'সব ব্যাচ' : 'All Batches'}</option>
+                          {uniqueBatches.map((b) => (
+                            <option key={b} value={b}>
+                              {b}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {top10.length === 0 ? (
+                        <div className="p-6 text-center rounded-xl border text-xs" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>
+                          {isBn
+                            ? 'এখনো কোনো লাইভ পরীক্ষার সাবমিশন পাওয়া যায়নি। প্রথম পরীক্ষা দিয়ে ১ম স্থান দখল করো!'
+                            : 'No live exam submissions yet for this filter. Take a live exam to claim Rank #1!'}
+                        </div>
+                      ) : (
+                        <>
+                          {/* Top 3 Flying Podium Cards */}
+                          <div className="grid grid-cols-3 gap-2">
+                            {top10.slice(0, 3).map((entry, idx) => {
+                              const medal = idx === 0 ? '🥇' : idx === 1 ? '🥈' : '🥉';
+                              const accent = idx === 0 ? 'var(--fm-gold)' : idx === 1 ? 'var(--fm-cyan)' : 'var(--fm-green)';
+                              const mm = Math.floor(entry.durationSeconds / 60);
+                              const ss = String(entry.durationSeconds % 60).padStart(2, '0');
+                              return (
+                                <div
+                                  key={entry.id}
+                                  className="p-3 rounded-xl border text-center space-y-1"
+                                  style={{ background: 'var(--fm-input)', borderColor: accent }}
+                                >
+                                  <div className="text-lg">{medal}</div>
+                                  <div className="text-xs font-extrabold truncate">{entry.studentName}</div>
+                                  <div className="text-[10px] truncate" style={{ color: 'var(--fm-muted)' }}>
+                                    {entry.batchTag || 'Public'}
+                                  </div>
+                                  <div className="font-mono-num text-xs font-extrabold" style={{ color: accent }}>
+                                    {entry.percentage}% ({entry.score}/{entry.maxScore})
+                                  </div>
+                                  <div className="text-[10px] font-mono-num" style={{ color: 'var(--fm-muted)' }}>
+                                    ⏱ {mm}:{ss}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+
+                          {/* Top 10 Ranked List */}
+                          <div className="space-y-1.5 max-h-[380px] overflow-y-auto pr-1">
+                            {top10.map((entry, idx) => {
+                              const isMe = Boolean(authUser?.uid && entry.uid === authUser.uid);
+                              const mm = Math.floor(entry.durationSeconds / 60);
+                              const ss = String(entry.durationSeconds % 60).padStart(2, '0');
+                              return (
+                                <div
+                                  key={entry.id}
+                                  className="px-3 py-2.5 rounded-xl border flex items-center justify-between gap-2 text-xs"
+                                  style={{
+                                    background: isMe ? 'rgba(56, 189, 248, 0.12)' : 'var(--fm-input)',
+                                    borderColor: isMe ? 'var(--fm-cyan)' : 'var(--fm-line)',
+                                  }}
+                                >
+                                  <div className="flex items-center gap-2.5 min-w-0">
+                                    <span
+                                      className="w-6 h-6 rounded-lg font-mono-num text-[11px] font-extrabold flex items-center justify-center shrink-0"
+                                      style={{
+                                        background: idx < 3 ? 'rgba(232, 201, 138, 0.16)' : 'var(--fm-surface)',
+                                        color: idx < 3 ? 'var(--fm-gold)' : 'var(--fm-muted)',
+                                      }}
+                                    >
+                                      #{idx + 1}
+                                    </span>
+                                    <div className="min-w-0">
+                                      <div className="font-bold truncate">
+                                        {entry.studentName}{' '}
+                                        {isMe && (
+                                          <span className="text-[10px] font-extrabold" style={{ color: 'var(--fm-cyan)' }}>
+                                            ({isBn ? 'আপনি' : 'You'})
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div className="text-[10px] truncate" style={{ color: 'var(--fm-muted)' }}>
+                                        {entry.examTitle} · {entry.batchTag || 'Public'}
+                                      </div>
+                                    </div>
+                                  </div>
+                                  <div className="text-right shrink-0">
+                                    <div className="font-mono-num font-extrabold" style={{ color: 'var(--fm-green)' }}>
+                                      {entry.score}/{entry.maxScore} ({entry.percentage}%)
+                                    </div>
+                                    <div className="text-[10px] font-mono-num" style={{ color: 'var(--fm-muted)' }}>
+                                      ⏱ {mm}m {ss}s {entry.resultPublished ? '· ✅' : '· ⚡ Live'}
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  );
+                })()}
+              </section>
+
+              {/* RIGHT: Weekly Group/Batch Competition Board */}
+              <section className="xl:col-span-6 fm-card p-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-display text-lg font-extrabold flex items-center gap-2">
+                      <Medal className="w-5 h-5" style={{ color: 'var(--fm-cyan)' }} />
+                      <span>{isBn ? '🏅 গ্রুপ / ব্যাচ সাপ্তাহিক প্রতিযোগিতা' : '🏅 Batch Weekly Study & Score Board'}</span>
+                    </h2>
+                    <p className="text-[11px] mt-0.5" style={{ color: 'var(--fm-muted)' }}>
+                      {isBn
+                        ? 'একই ব্যাচের শিক্ষার্থীদের ৭ দিনের ফোকাস সময়, এক্সাম স্কোর ও XP ভিত্তিক সুস্থ প্রতিযোগিতা বোর্ড।'
+                        : 'Weekly focus study hours, exam scores, and XP competition among batch classmates.'}
+                    </p>
+                  </div>
+                </div>
+
+                {(() => {
+                  const batchOptions = Array.from(
+                    new Set(scholarLeaderboardRows.map((r) => r.batchTag || 'Public'))
+                  );
+                  const batchFiltered = scholarLeaderboardRows.filter(
+                    (r) => lbBatchFilter === 'all' || (r.batchTag || 'Public') === lbBatchFilter
+                  );
+
+                  return (
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setLbBatchFilter('all')}
+                          className="px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer"
+                          style={{
+                            background: lbBatchFilter === 'all' ? 'var(--fm-accent)' : 'var(--fm-input)',
+                            color: lbBatchFilter === 'all' ? 'var(--fm-accent-text)' : 'var(--fm-muted)',
+                            borderColor: 'var(--fm-line)',
+                          }}
+                        >
+                          {isBn ? 'সব ব্যাচ' : 'All Batches'}
+                        </button>
+                        {batchOptions.map((b) => (
+                          <button
+                            key={b}
+                            type="button"
+                            onClick={() => setLbBatchFilter(b)}
+                            className="px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer"
+                            style={{
+                              background: lbBatchFilter === b ? 'var(--fm-accent)' : 'var(--fm-input)',
+                              color: lbBatchFilter === b ? 'var(--fm-accent-text)' : 'var(--fm-muted)',
+                              borderColor: 'var(--fm-line)',
+                            }}
+                          >
+                            {b}
+                          </button>
+                        ))}
+                      </div>
+
+                      {batchFiltered.length === 0 ? (
+                        <div className="p-6 text-center rounded-xl border text-xs" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>
+                          {isBn
+                            ? 'Google সাইন-ইন করে ফোকাস বা পরীক্ষা দিলে এখানে সাপ্তাহিক ব্যাচ র‍্যাংকিং দেখাবে।'
+                            : 'Sign in with Google and study or take exams to appear on the weekly batch board.'}
+                        </div>
+                      ) : (
+                        <div className="space-y-2 max-h-[430px] overflow-y-auto pr-1">
+                          {batchFiltered.slice(0, 20).map((row, idx) => {
+                            const isMe = Boolean(authUser?.uid && row.uid === authUser.uid);
+                            const hrs = Math.floor(row.weeklyFocusMinutes / 60);
+                            const mins = row.weeklyFocusMinutes % 60;
+                            const focusText = hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
+                            return (
+                              <div
+                                key={row.uid}
+                                className="px-3.5 py-2.5 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs"
+                                style={{
+                                  background: isMe ? 'rgba(126, 219, 176, 0.12)' : 'var(--fm-input)',
+                                  borderColor: isMe ? 'var(--fm-green)' : 'var(--fm-line)',
+                                }}
+                              >
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <span
+                                    className="w-7 h-7 rounded-lg font-mono-num text-xs font-extrabold flex items-center justify-center shrink-0"
+                                    style={{
+                                      background: idx === 0 ? 'rgba(232, 201, 138, 0.2)' : 'var(--fm-surface)',
+                                      color: idx === 0 ? 'var(--fm-gold)' : 'var(--fm-cyan)',
+                                    }}
+                                  >
+                                    #{idx + 1}
+                                  </span>
+                                  <div className="min-w-0">
+                                    <div className="font-extrabold truncate">
+                                      {row.displayName}{' '}
+                                      {isMe && (
+                                        <span className="text-[10px]" style={{ color: 'var(--fm-green)' }}>
+                                          ({isBn ? 'আপনি' : 'You'})
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-[10px]" style={{ color: 'var(--fm-muted)' }}>
+                                      {row.batchTag} · {row.academicLevel.toUpperCase()} · {row.totalExamsTaken} {isBn ? 'টি পরীক্ষা' : 'exams'}
+                                    </div>
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-3 font-mono-num text-[11px] shrink-0">
+                                  <span style={{ color: 'var(--fm-cyan)' }}>⏱ {focusText}</span>
+                                  <span style={{ color: 'var(--fm-green)' }}>📝 {row.weeklyExamScore}</span>
+                                  <span className="font-bold" style={{ color: 'var(--fm-gold)' }}>{row.xp} XP</span>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+              </section>
+            </div>
+          ) : (
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
           <section className="xl:col-span-7 space-y-5">
-            {/* Creator Live Exams & Study Packs (Primary Clean Workspace) */}
+            {practiceSubTab === 'weakness' ? (
+              <div className="fm-card p-6 space-y-5">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h2 className="font-display text-lg font-extrabold flex items-center gap-2">
+                      <BrainCircuit className="w-5 h-5" style={{ color: 'var(--fm-cyan)' }} />
+                      <span>{isBn ? '🧠 অটো উইকনেস টপিক অ্যানালাইসিস ও AI রিভিশন' : '🧠 Auto Weakness Analyzer & AI Revision'}</span>
+                    </h2>
+                    <p className="text-[11px] mt-0.5" style={{ color: 'var(--fm-muted)' }}>
+                      {isBn
+                        ? 'আপনার প্রকাশিত পরীক্ষার ভুল উত্তর ও মিসটেক নোটবুক বিশ্লেষণ করে স্বয়ংক্রিয় রিভিশন কুইজ ও AI প্র্যাকটিস প্যাক তৈরি করে।'
+                        : 'Automatically detects your weak subjects & wrong MCQs across published exams and generates instant revision tests.'}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Action Triggers */}
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={startMissedRevisionTest}
+                    className="fm-btn-primary px-4 py-2 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Zap className="w-4 h-4" />
+                    <span>
+                      {isBn
+                        ? `⚡ ভুল প্রশ্ন দিয়ে অটো রিভিশন টেস্ট (${weaknessAnalysis.missedQuestions.length})`
+                        : `⚡ Auto Revision from Missed MCQs (${weaknessAnalysis.missedQuestions.length})`}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={aiRevBusy}
+                    onClick={() => void generateAiWeaknessRevision()}
+                    className="fm-btn-secondary px-4 py-2 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                    style={{ borderColor: 'var(--fm-cyan)', color: 'var(--fm-cyan)' }}
+                  >
+                    {aiRevBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+                    <span>
+                      {aiRevBusy
+                        ? isBn ? 'AI প্যাক তৈরি হচ্ছে...' : 'Generating AI Pack...'
+                        : isBn ? '🤖 দুর্বল টপিকে AI রিভিশন প্যাক তৈরি (১০ MCQ)' : '🤖 Generate AI Weakness Pack (10 MCQs)'}
+                    </span>
+                  </button>
+                </div>
+
+                {aiRevError && (
+                  <div className="p-3 rounded-xl border text-xs font-semibold" style={{ borderColor: 'var(--fm-red)', color: 'var(--fm-red)' }}>
+                    {aiRevError}
+                  </div>
+                )}
+
+                {/* Subject-wise Weakness Bars */}
+                <div className="space-y-2.5">
+                  <div className="text-xs font-extrabold" style={{ color: 'var(--fm-gold)' }}>
+                    {isBn ? '📊 বিষয়ভিত্তিক দুর্বলতা রিপোর্ট' : '📊 Weak Subjects Breakdown'}
+                  </div>
+                  {weaknessAnalysis.weakSubjects.length === 0 ? (
+                    <div className="p-4 rounded-xl border text-xs" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>
+                      {isBn
+                        ? 'এখনো প্রকাশিত পরীক্ষায় পর্যাপ্ত ভুল উত্তর রেকর্ড হয়নি। লাইভ পরীক্ষা দিলে অথবা AI বাটনে ক্লিক করে দুর্বল টপিক প্র্যাকটিস করতে পারবেন।'
+                        : 'No missed published exam questions recorded yet. Take a live exam or click AI Revision to start practicing.'}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {weaknessAnalysis.weakSubjects.map((ws) => (
+                        <div
+                          key={ws.subject}
+                          className="p-3 rounded-xl border space-y-1.5"
+                          style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}
+                        >
+                          <div className="flex items-center justify-between text-xs font-bold">
+                            <span>{ws.subject}</span>
+                            <span className="font-mono-num" style={{ color: 'var(--fm-red)' }}>
+                              {ws.wrong}/{ws.total} {isBn ? 'ভুল' : 'missed'} ({ws.errorPct}%)
+                            </span>
+                          </div>
+                          <div className="h-2 rounded-full overflow-hidden" style={{ background: 'var(--fm-surface)' }}>
+                            <div
+                              className="h-full rounded-full"
+                              style={{ width: `${Math.max(8, ws.errorPct)}%`, background: 'var(--fm-red)' }}
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Weak Topic Chips */}
+                {weaknessAnalysis.topWeakTags.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-xs font-extrabold" style={{ color: 'var(--fm-cyan)' }}>
+                      {isBn ? '🎯 যে অধ্যায়/টপিকে বেশি প্র্যাকটিস প্রয়োজন' : '🎯 Priority Practice Suggestions'}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {weaknessAnalysis.topWeakTags.map(([tag, cnt]) => (
+                        <span
+                          key={tag}
+                          className="px-2.5 py-1 rounded-full border text-[11px] font-bold"
+                          style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-gold)', color: 'var(--fm-gold)' }}
+                        >
+                          {tag} ({cnt})
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Interactive Auto Revision Quiz Runner */}
+                {revisionQuiz && (
+                  <div className="p-4 rounded-2xl border space-y-4" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-cyan)' }}>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b" style={{ borderColor: 'var(--fm-line)' }}>
+                      <div className="text-sm font-extrabold" style={{ color: 'var(--fm-cyan)' }}>
+                        {revisionQuiz.title}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setRevisionQuiz(null)}
+                        className="text-xs font-bold cursor-pointer opacity-75 hover:opacity-100"
+                      >
+                        ✕ {isBn ? 'বন্ধ' : 'Close'}
+                      </button>
+                    </div>
+
+                    <div className="space-y-3 max-h-[480px] overflow-y-auto pr-1">
+                      {revisionQuiz.items.map((rq, rIdx) => {
+                        const chosen = revisionQuiz.answers[rq.id];
+                        const cIdx = typeof rq.correctIndex === 'number' ? rq.correctIndex : 0;
+                        return (
+                          <div key={rq.id} className="p-3.5 rounded-xl border space-y-2" style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}>
+                            <div className="text-xs font-bold flex items-start gap-2">
+                              <span className="px-1.5 py-0.5 rounded font-mono text-[10px]" style={{ background: 'var(--fm-input)', color: 'var(--fm-gold)' }}>
+                                {rIdx + 1}
+                              </span>
+                              <MathText text={rq.question} className="flex-1 whitespace-pre-line" />
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              {(rq.options || []).map((opt, oi) => {
+                                const isSel = chosen === oi;
+                                const isRight = oi === cIdx;
+                                let bc = 'var(--fm-line)';
+                                let bg = 'var(--fm-input)';
+                                if (revisionQuiz.submitted) {
+                                  if (isRight) {
+                                    bc = 'var(--fm-green)';
+                                    bg = 'rgba(78, 205, 196, 0.14)';
+                                  } else if (isSel) {
+                                    bc = 'var(--fm-red)';
+                                    bg = 'rgba(255, 107, 107, 0.14)';
+                                  }
+                                } else if (isSel) {
+                                  bc = 'var(--fm-accent)';
+                                  bg = 'var(--fm-accent-soft)';
+                                }
+                                return (
+                                  <button
+                                    key={`${rq.id}-${oi}`}
+                                    type="button"
+                                    disabled={revisionQuiz.submitted}
+                                    onClick={() =>
+                                      setRevisionQuiz((prev) =>
+                                        prev ? { ...prev, answers: { ...prev.answers, [rq.id]: oi } } : prev
+                                      )
+                                    }
+                                    className="px-3 py-2 rounded-lg border text-left text-xs font-medium cursor-pointer"
+                                    style={{ background: bg, borderColor: bc }}
+                                  >
+                                    <span className="font-bold mr-1.5 opacity-80">
+                                      {isBn ? ['(ক)', '(খ)', '(গ)', '(ঘ)'][oi] : ['(A)', '(B)', '(C)', '(D)'][oi]}
+                                    </span>
+                                    <MathText text={opt} />
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            {revisionQuiz.submitted && rq.explanation && (
+                              <div className="text-[11px] pt-1 border-t" style={{ borderColor: 'var(--fm-line)', color: 'var(--fm-green)' }}>
+                                <strong>{isBn ? 'ব্যাখ্যা:' : 'Explanation:'}</strong> <MathText text={rq.explanation} />
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t" style={{ borderColor: 'var(--fm-line)' }}>
+                      {revisionQuiz.submitted ? (
+                        <>
+                          <span className="text-xs font-extrabold" style={{ color: 'var(--fm-green)' }}>
+                            {isBn ? 'রিভিশন স্কোর:' : 'Revision Score:'}{' '}
+                            {revisionQuiz.items.filter((it) => revisionQuiz.answers[it.id] === (it.correctIndex ?? 0)).length} / {revisionQuiz.items.length}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setRevisionQuiz((p) => (p ? { ...p, answers: {}, submitted: false } : p))}
+                            className="fm-btn-secondary px-3 py-1.5 text-xs font-bold cursor-pointer"
+                          >
+                            {isBn ? 'পুনরায় চেষ্টা করুন' : 'Retake Revision'}
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setRevisionQuiz((p) => (p ? { ...p, submitted: true } : p))}
+                          className="fm-btn-primary px-4 py-2 text-xs font-extrabold ml-auto cursor-pointer"
+                        >
+                          {isBn ? 'উত্তর যাচাই করুন' : 'Check Revision Answers'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+            /* Dedicated Live Exam Hall OR Study Sheets Library */
             <div className="fm-card p-6 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="font-display text-lg font-extrabold flex items-center gap-2">
-                    <Sparkles className="w-5 h-5" style={{ color: 'var(--fm-gold)' }} />
-                    <span>{isBn ? 'লাইভ পরীক্ষা ও অনুশীলন শিট' : 'Creator Exams & Study Packs'}</span>
+                    <Sparkles className="w-5 h-5" style={{ color: practiceSubTab === 'live-exams' ? 'var(--fm-cyan)' : 'var(--fm-gold)' }} />
+                    <span>
+                      {practiceSubTab === 'live-exams'
+                        ? isBn ? '📝 ফিক্সড লাইভ এক্সাম সেন্টার' : '📝 Fixed Live Exam Center'
+                        : isBn ? '📚 অনুশীলন ও ব্যাখ্যাসহ শিট' : '📚 Study & Explanation Sheets'}
+                    </span>
                   </h2>
                   <p className="text-[11px] mt-0.5" style={{ color: 'var(--fm-muted)' }}>
-                    {isBn
-                      ? '১০০+ MCQ শিট শুধু পড়ার ও ব্যাখ্যার জন্য; ৩০ MCQ পরীক্ষা দিয়ে সাবমিট করলে ক্রিয়েটর রেজাল্ট পাবলিশ করবেন।'
-                      : 'Study packs include explanations for reading; Exam packs hide answers until Creator reviews & publishes results.'}
+                    {practiceSubTab === 'live-exams'
+                      ? isBn
+                        ? 'এখানে ক্রিয়েটরের ফিক্সড ও শিডিউলড লাইভ পরীক্ষাগুলো থাকবে — পরীক্ষা চলাকালে কোনো উত্তর দেখা যাবে না।'
+                        : 'Dedicated Live Exams fixed by your Creator. Answers remain sealed until Creator grades & publishes.'
+                      : isBn
+                        ? '১০০+ MCQ ও CQ/SQ অনুশীলন শিট — প্রতিটি প্রশ্নের উত্তর, লিখিত ব্যাখ্যা ও ভয়েস নোট পড়ে প্রস্তুতি নিন।'
+                        : 'Read 100+ MCQ & CQ study sheets with step-by-step explanations and Creator voice notes.'}
                   </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl border" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
-                  {(
-                    [
-                      { id: 'all', label: isBn ? `সব (${visibleCreatorPacks.length})` : `All (${visibleCreatorPacks.length})` },
-                      { id: 'exam', label: isBn ? '📝 পরীক্ষা' : '📝 Exams' },
-                      { id: 'study', label: isBn ? '📚 অনুশীলন' : '📚 Study' },
-                    ] as const
-                  ).map((f) => (
-                    <button
-                      key={f.id}
-                      type="button"
-                      onClick={() => setPackModeFilter(f.id)}
-                      className="px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer"
-                      style={{
-                        background: packModeFilter === f.id ? 'var(--fm-accent)' : 'transparent',
-                        color: packModeFilter === f.id ? 'var(--fm-accent-text)' : 'var(--fm-muted)',
-                      }}
-                    >
-                      {f.label}
-                    </button>
-                  ))}
-                </div>
+                {practiceSubTab === 'study-sheets' && (
+                  <input
+                    type="text"
+                    value={studySearch}
+                    onChange={(e) => setStudySearch(e.target.value)}
+                    placeholder={isBn ? 'শিট বা বিষয় খুঁজুন...' : 'Search sheet or subject...'}
+                    className="fm-input px-3 py-1.5 text-xs w-48"
+                  />
+                )}
               </div>
 
-              {visibleCreatorPacks.length === 0 ? (
+              {(practiceSubTab === 'live-exams' ? liveExamPacks : studySheetPacks).length === 0 ? (
                 <div className="p-8 rounded-xl border text-center space-y-1.5" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
-                  <div className="text-sm font-bold">{isBn ? 'এখনো কোনো প্যাক পাবলিশ করা হয়নি' : 'No Creator Packs Published Yet'}</div>
+                  <div className="text-sm font-bold">
+                    {practiceSubTab === 'live-exams'
+                      ? isBn ? 'এখনো কোনো ফিক্সড লাইভ পরীক্ষা যুক্ত হয়নি' : 'No Live Exams Published Yet'
+                      : isBn ? 'কোনো স্টাডি শিট পাওয়া যায়নি' : 'No Study Sheets Found'}
+                  </div>
                   <p className="text-xs" style={{ color: 'var(--fm-muted)' }}>
-                    {isBn
-                      ? 'ক্রিয়েটর স্টুডিও থেকে নতুন পরীক্ষা বা ১০০ MCQ অনুশীলন শিট পাবলিশ করলে সাথে সাথে এখানে দেখা যাবে।'
-                      : 'Once your mentor publishes an exam or study pack, it will appear neatly right here.'}
+                    {practiceSubTab === 'live-exams'
+                      ? isBn
+                        ? 'ক্রিয়েটর স্টুডিও থেকে "লাইভ পরীক্ষা (Exam)" মোডে প্রশ্ন পাবলিশ করলে যে কেউ এখানে পরীক্ষা দিতে পারবে।'
+                        : 'When the Creator publishes an Exam pack from Creator Studio, eligible students can take it right here.'
+                      : isBn
+                        ? 'ক্রিয়েটর স্টুডিও থেকে ১০০ MCQ বা CQ স্টাডি শিট পাবলিশ করলে এখানে দেখা যাবে।'
+                        : 'Study sheets published from Creator Studio will appear cleanly here.'}
                   </p>
                 </div>
               ) : (
                 <div className="space-y-3">
-                  {visibleCreatorPacks
-                    .filter((pack) => {
-                      const isStudyPack =
-                        pack.packMode === 'study' ||
-                        (!pack.packMode && (pack.contentType !== 'mcq' || pack.items.length > 40)) ||
-                        pack.contentType === 'sq' ||
-                        pack.contentType === 'note';
-                      if (packModeFilter === 'exam') return !isStudyPack;
-                      if (packModeFilter === 'study') return isStudyPack;
-                      return true;
-                    })
+                  {(practiceSubTab === 'live-exams' ? liveExamPacks : studySheetPacks)
                     .map((pack: CreatorContentPack) => {
                       const matchedBatchMeta = getAllBatches().find(
                         (b) => b.code === pack.batchTag || b.tag === pack.batchTag
@@ -2374,12 +3406,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                             state.settings.unlockedBatches.includes(matchedBatchMeta.tag))
                         );
 
-                      const isStudyOnlyPack =
-                        pack.packMode === 'study' ||
-                        (!pack.packMode && (pack.contentType !== 'mcq' || pack.items.length > 40)) ||
-                        pack.contentType === 'sq' ||
-                        pack.contentType === 'note';
-
+                      const isStudyOnlyPack = isPackStudyOnly(pack);
                       const isCqPack = pack.contentType === 'cq';
                       const isOpen = activePackId === pack.id;
                       const examCfg = pack.examSettings;
@@ -2390,6 +3417,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                       const durationMins = Number(examCfg?.durationMinutes ?? (isCqPack ? 25 : 30)) || 30;
                       const isTimedActive = timedExamPackId === pack.id;
                       const isExamLocked = Boolean(timedExamSubmitted[pack.id]);
+                      const schedStatus = getPackScheduleStatus(pack, nowTick, isBn);
 
                       const latestCloudResult = myExamResults.find((r) => r.packId === pack.id);
                       const isPublishedByCreator = Boolean(latestCloudResult?.resultPublished);
@@ -2400,8 +3428,13 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                       const awaitingCreatorReview =
                         !isStudyOnlyPack && (hasPendingCloudResult || (isExamLocked && !isPublishedByCreator));
                       const canShowAnswersInPack = isStudyOnlyPack || isPublishedByCreator;
+                      const meritInfo = latestCloudResult ? getResultMeritInfo(latestCloudResult) : { rank: null, totalParticipants: 0 };
 
-                      const resolvedPackItems = resolveCreatorPackItems(pack, shuffleSeed);
+                      const resolvedPackItems = resolveCreatorPackItems(
+                        pack,
+                        shuffleSeed,
+                        isStudyOnlyPack || isPublishedByCreator
+                      );
                       const totalMcqCount = resolvedPackItems.filter((r) => r.hasOptions).length;
                       const answeredMcqCount = resolvedPackItems.filter(
                         (r) => r.hasOptions && packMcqAnswers[r.item.id] !== undefined
@@ -2446,6 +3479,27 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                       ? isBn ? '✍️ CQ লাইভ পরীক্ষা' : '✍️ CQ Live Exam'
                                       : isBn ? '📝 লাইভ পরীক্ষা' : '📝 Live Exam'}
                                 </span>
+                                {!isStudyOnlyPack && (
+                                  <span
+                                    className="text-[10px] font-bold px-2 py-0.5 rounded-full border"
+                                    style={{
+                                      borderColor:
+                                        schedStatus.state === 'closed'
+                                          ? 'var(--fm-red)'
+                                          : schedStatus.state === 'upcoming'
+                                            ? 'var(--fm-gold)'
+                                            : 'var(--fm-green)',
+                                      color:
+                                        schedStatus.state === 'closed'
+                                          ? 'var(--fm-red)'
+                                          : schedStatus.state === 'upcoming'
+                                            ? 'var(--fm-gold)'
+                                            : 'var(--fm-green)',
+                                    }}
+                                  >
+                                    {schedStatus.badge}
+                                  </span>
+                                )}
                                 {!isStudyOnlyPack && hasPendingCloudResult && (
                                   <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border bg-amber-500/15 border-amber-500/40 text-amber-300">
                                     {isBn ? '⏳ রেজাল্ট অপেক্ষমাণ' : '⏳ Pending Review'}
@@ -2456,6 +3510,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                     {isBn
                                       ? `✅ প্রকাশিত: ${latestCloudResult.score}/${latestCloudResult.maxScore}`
                                       : `✅ Published: ${latestCloudResult.score}/${latestCloudResult.maxScore}`}
+                                    {meritInfo.rank ? ` · 🏆 #${meritInfo.rank}` : ''}
                                   </span>
                                 )}
                               </div>
@@ -2470,6 +3525,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                       ? ` · ⏱ ${durationMins}m · +${marksPerQ}/-${negPerQ}`
                                       : ''
                                   : ''}
+                                {!isStudyOnlyPack && schedStatus.windowHint ? ` · ${schedStatus.windowHint}` : ''}
                               </div>
                             </div>
 
@@ -2510,7 +3566,9 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                 ) : (
                                   <button
                                     type="button"
+                                    disabled={!schedStatus.canStart && !inBlindExamSession}
                                     onClick={() => {
+                                      if (!schedStatus.canStart && !inBlindExamSession) return;
                                       if (inBlindExamSession && isOpen) {
                                         setActivePackId(null);
                                         return;
@@ -2545,13 +3603,17 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                       setTimedExamLeftSec(durationMins * 60);
                                       setTimedExamPackId(pack.id);
                                     }}
-                                    className="fm-btn-primary px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                                    className="fm-btn-primary px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                                   >
                                     <Clock className="w-3.5 h-3.5" />
                                     <span>
                                       {inBlindExamSession
                                         ? isBn ? 'পরীক্ষা চলছে (দেখুন/বন্ধ)' : 'Exam Active'
-                                        : isBn ? `পরীক্ষা শুরু (${durationMins} মি.)` : `Start Exam (${durationMins}m)`}
+                                        : !schedStatus.canStart
+                                          ? schedStatus.state === 'upcoming'
+                                            ? isBn ? 'সময় শুরু হয়নি' : 'Not Open Yet'
+                                            : isBn ? 'সময় শেষ' : 'Closed'
+                                          : isBn ? `পরীক্ষা শুরু (${durationMins} মি.)` : `Start Exam (${durationMins}m)`}
                                     </span>
                                   </button>
                                 )}
@@ -2632,7 +3694,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                 </div>
                               )}
 
-                              {/* Published Exam Result Card + Creator Compliment */}
+                              {/* Published Exam Result Card + Merit Rank + Certificate Download */}
                               {!isStudyOnlyPack && isPublishedByCreator && latestCloudResult && (
                                 <div
                                   className="p-4 rounded-xl border space-y-2.5"
@@ -2646,8 +3708,15 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                       <Award className="w-4 h-4" />
                                       <span>{isBn ? '🎉 ক্রিয়েটর কর্তৃক প্রকাশিত ফলাফল' : '🎉 Published Exam Result'}</span>
                                     </div>
-                                    <div className="font-mono-num text-sm font-extrabold" style={{ color: 'var(--fm-gold)' }}>
-                                      {latestCloudResult.score} / {latestCloudResult.maxScore} ({latestCloudResult.percentage}%)
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      {meritInfo.rank && (
+                                        <span className="text-[11px] font-extrabold px-2.5 py-0.5 rounded-full border" style={{ borderColor: 'var(--fm-gold)', color: 'var(--fm-gold)', background: 'rgba(232, 201, 138, 0.12)' }}>
+                                          🏆 {isBn ? `মেধাক্রম #${meritInfo.rank}/${meritInfo.totalParticipants}` : `Rank #${meritInfo.rank}/${meritInfo.totalParticipants}`}
+                                        </span>
+                                      )}
+                                      <span className="font-mono-num text-sm font-extrabold" style={{ color: 'var(--fm-gold)' }}>
+                                        {latestCloudResult.score} / {latestCloudResult.maxScore} ({latestCloudResult.percentage}%)
+                                      </span>
                                     </div>
                                   </div>
                                   <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono-num">
@@ -2664,6 +3733,15 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                     <span style={{ color: 'var(--fm-muted)' }}>
                                       ⏱ {Math.floor(latestCloudResult.durationSeconds / 60)}m {latestCloudResult.durationSeconds % 60}s
                                     </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => openCertificateForResult(latestCloudResult, pack)}
+                                      className="ml-auto px-3 py-1 rounded-lg border font-bold flex items-center gap-1.5 cursor-pointer transition hover:opacity-90"
+                                      style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-gold)', color: 'var(--fm-gold)' }}
+                                    >
+                                      <FileCheck2 className="w-3.5 h-3.5" />
+                                      <span>{isBn ? '🎓 রেজাল্ট কার্ড (PNG / PDF)' : '🎓 Certificate (PNG / PDF)'}</span>
+                                    </button>
                                   </div>
                                   {latestCloudResult.creatorComment && (
                                     <div
@@ -2733,6 +3811,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                                     solutionParts: cqInfo.solutionParts,
                                                     cleanedAnswer: cqInfo.cleanedAnswer || item.answer,
                                                     explanation: explanationText || item.explanation,
+                                                    audioNoteId: item.audioNoteId,
                                                     canShowSolution: canShowAnswersInPack,
                                                     studentWrittenCq,
                                                     submittedPhotos: isPublishedByCreator
@@ -3008,6 +4087,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                                     solutionParts: cqInfo.solutionParts,
                                                     cleanedAnswer: cqInfo.cleanedAnswer || item.answer,
                                                     explanation: explanationText || item.explanation,
+                                                    audioNoteId: item.audioNoteId,
                                                     canShowSolution: canShowAnswersInPack,
                                                     studentWrittenCq,
                                                     submittedPhotos: isPublishedByCreator
@@ -3061,6 +4141,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                                         solutionParts: cqInfo.solutionParts,
                                                         cleanedAnswer: cqInfo.cleanedAnswer || item.answer,
                                                         explanation: explanationText || item.explanation,
+                                                        audioNoteId: item.audioNoteId,
                                                         canShowSolution: canShowAnswersInPack,
                                                         studentWrittenCq,
                                                         submittedPhotos: isPublishedByCreator
@@ -3119,6 +4200,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                                   <MathText text={explanationText || item.explanation} />
                                                 </div>
                                               )}
+                                              {renderVoiceNoteBlock(item.audioNoteId)}
                                             </div>
                                           )}
                                         </div>
@@ -3174,9 +4256,12 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                                   disabled={
                                                     inBlindExamSession
                                                       ? false
-                                                      : isPublishedByCreator || (isStudyOnlyPack && answered)
+                                                      : !isStudyOnlyPack || isPublishedByCreator || answered
                                                   }
-                                                  onClick={() => setPackMcqAnswers((p) => ({ ...p, [item.id]: oi }))}
+                                                  onClick={() => {
+                                                    if (!inBlindExamSession && !isStudyOnlyPack) return;
+                                                    setPackMcqAnswers((p) => ({ ...p, [item.id]: oi }));
+                                                  }}
                                                   className="px-3 py-2 rounded-lg border text-left text-xs font-medium flex items-center justify-between gap-2 transition-all cursor-pointer disabled:cursor-default"
                                                   style={{ background: btnBg, borderColor: btnBorder, color: btnColor }}
                                                 >
@@ -3264,6 +4349,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                                                 <MathText text={explanationText || item.explanation} />
                                               </div>
                                             )}
+                                            {renderVoiceNoteBlock(item.audioNoteId)}
                                           </div>
                                         )}
                                       </div>
@@ -3279,8 +4365,10 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                 </div>
               )}
             </div>
+            )}
 
-            {/* Optional Collapsed Built-in Sample Practice Bank (keeps Study & Management spotless!) */}
+            {/* Optional Collapsed Built-in Sample Practice Bank (keeps Live Exam Hall spotless!) */}
+            {practiceSubTab === 'study-sheets' && (
             <div className="fm-card p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-xs font-bold flex items-center gap-2" style={{ color: 'var(--fm-muted)' }}>
@@ -3437,15 +4525,16 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                 </div>
               )}
             </div>
+            )}
           </section>
 
           <section className="xl:col-span-5 space-y-5">
-            {/* My Exam Results & Creator Feedback */}
+            {/* My Exam Results, Merit Rank & Result Certificate */}
             <div className="fm-card p-6 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="font-display text-base font-extrabold flex items-center gap-2">
                   <Award className="w-4 h-4" style={{ color: 'var(--fm-gold)' }} />
-                  <span>{isBn ? 'আমার পরীক্ষার ফলাফল ও কমপ্লিমেন্ট' : 'My Exam Results & Feedback'}</span>
+                  <span>{isBn ? 'আমার পরীক্ষার ফলাফল ও সার্টিফিকেট' : 'My Exam Results & Certificates'}</span>
                 </h2>
                 <span className="text-[11px] font-mono-num" style={{ color: 'var(--fm-muted)' }}>
                   {myExamResults.length}
@@ -3455,15 +4544,18 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
               {myExamResults.length === 0 ? (
                 <div className="text-xs py-3 text-center rounded-xl border" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>
                   {isBn
-                    ? 'কোনো লাইভ পরীক্ষায় অংশ নিলে এখানে তার স্ট্যাটাস, নম্বর ও ক্রিয়েটরের কমপ্লিমেন্ট দেখতে পাবেন।'
-                    : 'Submit any Live Exam to track review status, published scores, and Creator feedback here.'}
+                    ? 'কোনো লাইভ পরীক্ষায় অংশ নিলে এখানে তার স্ট্যাটাস, মেধাক্রম, নম্বর ও সার্টিফিকেট ডাউনলোড অপশন দেখতে পাবেন।'
+                    : 'Submit any Live Exam to track review status, merit rank, feedback, and download your report card.'}
                 </div>
               ) : (
-                <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
-                  {myExamResults.map((res) => (
+                <div className="space-y-2.5 max-h-80 overflow-y-auto pr-1">
+                  {myExamResults.map((res) => {
+                    const merit = getResultMeritInfo(res);
+                    const matchedPack = visibleCreatorPacks.find((p) => p.id === res.packId);
+                    return (
                     <div
                       key={res.id}
-                      className="p-3 rounded-xl border space-y-1.5 text-xs"
+                      className="p-3 rounded-xl border space-y-2 text-xs"
                       style={{
                         background: 'var(--fm-input)',
                         borderColor: res.resultPublished ? 'var(--fm-green)' : 'var(--fm-gold)',
@@ -3472,26 +4564,44 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                       <div className="flex items-start justify-between gap-2">
                         <div>
                           <div className="font-extrabold">{res.examTitle}</div>
-                          <div className="text-[10px]" style={{ color: 'var(--fm-muted)' }}>{res.subject}</div>
+                          <div className="text-[10px]" style={{ color: 'var(--fm-muted)' }}>
+                            {res.subject}
+                            {merit.rank ? ` · 🏆 #${merit.rank}/${merit.totalParticipants}` : ''}
+                          </div>
                         </div>
                         {res.resultPublished ? (
-                          <span className="font-mono-num font-extrabold text-xs px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300">
+                          <span className="font-mono-num font-extrabold text-xs px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 shrink-0">
                             {res.score}/{res.maxScore} ({res.percentage}%)
                           </span>
                         ) : (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300">
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 shrink-0">
                             {isBn ? '⏳ ক্রিয়েটর রিভিউ চলছে' : '⏳ Pending Review'}
                           </span>
                         )}
                       </div>
                       {res.resultPublished && (
                         <>
-                          <div className="text-[11px] font-mono-num flex items-center gap-3">
-                            <span className="text-emerald-400">✓ {res.correctCount}</span>
-                            <span className="text-rose-400">✗ {res.wrongCount}</span>
+                          <div className="text-[11px] font-mono-num flex flex-wrap items-center gap-2">
+                            {res.contentType !== 'cq' && (
+                              <>
+                                <span className="text-emerald-400">✓ {res.correctCount}</span>
+                                <span className="text-rose-400">✗ {res.wrongCount}</span>
+                              </>
+                            )}
                             <button
                               type="button"
-                              onClick={() => setActivePackId(res.packId)}
+                              onClick={() => openCertificateForResult(res, matchedPack)}
+                              className="px-2 py-0.5 rounded border text-[10px] font-extrabold cursor-pointer"
+                              style={{ borderColor: 'var(--fm-gold)', color: 'var(--fm-gold)', background: 'var(--fm-surface)' }}
+                            >
+                              {isBn ? '🎓 রেজাল্ট কার্ড' : '🎓 Certificate'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPracticeSubTab('live-exams');
+                                setActivePackId(res.packId);
+                              }}
                               className="ml-auto font-bold underline cursor-pointer"
                               style={{ color: 'var(--fm-cyan)' }}
                             >
@@ -3507,7 +4617,8 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                         </>
                       )}
                     </div>
-                  ))}
+                  );
+                  })}
                 </div>
               )}
             </div>
@@ -3624,6 +4735,8 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
               </div>
             )}
           </section>
+        </div>
+          )}
         </div>
       )}
 
@@ -3824,6 +4937,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                         <MathText text={expandedCqReader.explanation} />
                       </div>
                     )}
+                    {renderVoiceNoteBlock(expandedCqReader.audioNoteId)}
                   </div>
                 )}
               </div>
@@ -3831,6 +4945,140 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
           </div>
         );
       })()}
+
+      {/* Downloadable / Printable Merit Result Certificate Modal */}
+      {certPreview && (
+        <div
+          className="fixed inset-0 z-[218] bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 no-print"
+          onClick={() => setCertPreview(null)}
+        >
+          <div
+            className="fm-card w-full max-w-3xl overflow-hidden border shadow-2xl"
+            style={{ borderColor: 'var(--fm-gold)', background: 'var(--fm-surface)' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-3.5 border-b flex flex-wrap items-center justify-between gap-2 no-print" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
+              <div className="text-sm font-extrabold flex items-center gap-2" style={{ color: 'var(--fm-gold)' }}>
+                <FileCheck2 className="w-4 h-4" />
+                <span>{isBn ? '🎓 অফিশিয়াল মেরিট সার্টিফিকেট ও রেজাল্ট কার্ড' : '🎓 Official Merit Certificate & Report Card'}</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => downloadResultCertificatePng(certPreview)}
+                  className="fm-btn-primary px-3 py-1.5 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{isBn ? 'PNG ইমেজ ডাউনলোড' : 'Download PNG'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="fm-btn-secondary px-3 py-1.5 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                  style={{ borderColor: 'var(--fm-cyan)', color: 'var(--fm-cyan)' }}
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>{isBn ? 'PDF সেভ / প্রিন্ট' : 'Save PDF / Print'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCertPreview(null)}
+                  className="p-1.5 rounded-lg border cursor-pointer"
+                  style={{ borderColor: 'var(--fm-line)' }}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="p-5 sm:p-7 overflow-y-auto max-h-[82vh]">
+              <div
+                id="printable-result-certificate"
+                className="rounded-2xl border-2 p-6 sm:p-8 text-center space-y-5"
+                style={{
+                  background: 'linear-gradient(145deg, #071121, #0d1d36 55%, #081529)',
+                  borderColor: '#e8c98a',
+                  color: '#f4f7fc',
+                }}
+              >
+                <div className="text-xs font-extrabold tracking-[0.2em] uppercase" style={{ color: '#82e4ed' }}>
+                  ZIHNORA · ACADEMIC MERIT &amp; RESULT CERTIFICATE
+                </div>
+
+                <div className="inline-block px-4 py-1.5 rounded-full border text-xs font-extrabold" style={{ borderColor: '#e8c98a', color: '#e8c98a', background: 'rgba(232,201,138,0.14)' }}>
+                  {certPreview.rank
+                    ? isBn
+                      ? `🏆 মেধাক্রম #${certPreview.rank}${certPreview.totalParticipants ? ` (${certPreview.totalParticipants} জনের মধ্যে)` : ''}`
+                      : `🏆 MERIT RANK #${certPreview.rank}${certPreview.totalParticipants ? ` OF ${certPreview.totalParticipants}` : ''}`
+                    : isBn
+                      ? '🎓 অফিশিয়াল রেজাল্ট কার্ড'
+                      : '🎓 OFFICIAL REPORT CARD'}
+                </div>
+
+                <div className="space-y-1">
+                  <div className="text-xs" style={{ color: '#93a3bc' }}>
+                    {isBn ? 'এই মর্মে প্রত্যয়ন করা যাচ্ছে যে, শিক্ষার্থী' : 'This official report card is proudly awarded to'}
+                  </div>
+                  <div className="font-display text-2xl sm:text-3xl font-extrabold text-white">
+                    {certPreview.studentName}
+                  </div>
+                  <div className="text-sm font-bold" style={{ color: '#82e4ed' }}>
+                    {certPreview.examTitle} · {certPreview.subject}
+                  </div>
+                  <div className="text-[11px]" style={{ color: '#93a3bc' }}>
+                    Batch: {certPreview.batchTag} · Mode: {certPreview.contentType.toUpperCase()}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
+                  <div className="p-3 rounded-xl border" style={{ background: 'rgba(11,20,34,0.85)', borderColor: 'rgba(169,190,220,0.2)' }}>
+                    <div className="text-[10px] font-bold" style={{ color: '#93a3bc' }}>{isBn ? 'প্রাপ্ত নম্বর' : 'SCORE'}</div>
+                    <div className="font-mono-num text-lg font-extrabold mt-1" style={{ color: '#e8c98a' }}>
+                      {certPreview.score} / {certPreview.maxScore}
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl border" style={{ background: 'rgba(11,20,34,0.85)', borderColor: 'rgba(169,190,220,0.2)' }}>
+                    <div className="text-[10px] font-bold" style={{ color: '#93a3bc' }}>{isBn ? 'শতকরা হার' : 'PERCENTAGE'}</div>
+                    <div className="font-mono-num text-lg font-extrabold mt-1" style={{ color: '#7edbb0' }}>
+                      {certPreview.percentage}%
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl border" style={{ background: 'rgba(11,20,34,0.85)', borderColor: 'rgba(169,190,220,0.2)' }}>
+                    <div className="text-[10px] font-bold" style={{ color: '#93a3bc' }}>
+                      {certPreview.contentType === 'cq' ? (isBn ? 'মোট প্রশ্ন' : 'QUESTIONS') : isBn ? 'সঠিক / ভুল' : 'RIGHT / WRONG'}
+                    </div>
+                    <div className="font-mono-num text-base font-extrabold mt-1" style={{ color: '#82e4ed' }}>
+                      {certPreview.contentType === 'cq'
+                        ? `${certPreview.totalQuestions} CQ`
+                        : `✓ ${certPreview.correctCount} · ✗ ${certPreview.wrongCount}`}
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl border" style={{ background: 'rgba(11,20,34,0.85)', borderColor: 'rgba(169,190,220,0.2)' }}>
+                    <div className="text-[10px] font-bold" style={{ color: '#93a3bc' }}>{isBn ? 'সময় লেগেছে' : 'TIME TAKEN'}</div>
+                    <div className="font-mono-num text-lg font-extrabold mt-1" style={{ color: '#83a9ff' }}>
+                      {Math.floor(certPreview.durationSeconds / 60)}m {String(certPreview.durationSeconds % 60).padStart(2, '0')}s
+                    </div>
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-xl border space-y-1" style={{ background: 'rgba(130,228,237,0.08)', borderColor: 'rgba(130,228,237,0.35)' }}>
+                  <div className="text-[10px] font-extrabold uppercase tracking-wider" style={{ color: '#82e4ed' }}>
+                    {isBn ? 'ক্রিয়েটর কমপ্লিমেন্ট ও মূল্যায়ন' : 'CREATOR COMPLIMENT & EVALUATION'}
+                  </div>
+                  <div className="text-sm font-semibold text-white">
+                    "{certPreview.creatorComment?.trim() || (certPreview.percentage >= 80 ? (isBn ? 'অসাধারণ পারফরম্যান্স! এই ধারাবাহিকতা ধরে রাখো।' : 'Outstanding academic performance! Keep up this momentum.') : (isBn ? 'ভালো চেষ্টা! ভুল টপিকগুলো রিভিশন দিয়ে আরও এগিয়ে যাও।' : 'Solid effort! Review weak topics to rank higher next time.'))}"
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between text-[11px] pt-2" style={{ color: '#93a3bc' }}>
+                  <span>Issued: {new Date(certPreview.submittedAt || Date.now()).toLocaleDateString()}</span>
+                  <span style={{ color: '#e8c98a' }}>ZIHNORA · Verified Mentor Assessment</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {cqLightboxSrc && (
         <div

@@ -96,6 +96,7 @@ interface DashboardProps {
   onOpenCreatorStudio?: () => void;
   pendingExamSubmissions?: ExamResultRecord[];
   onOpenCreatorExamResults?: () => void;
+  onOpenLiveExamHall?: () => void;
 }
 
 const NextSalahCard: React.FC<{
@@ -178,6 +179,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onOpenCreatorStudio,
   pendingExamSubmissions = [],
   onOpenCreatorExamResults,
+  onOpenLiveExamHall,
 }) => {
   const isBn = state.settings.language === 'bn';
   const isAdmin = Boolean(isAdminProp);
@@ -1038,6 +1040,17 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     : `Start ${state.settings.defaultFocusMinutes}m Focus`}
                 </span>
               </button>
+              {onOpenLiveExamHall && (
+                <button
+                  type="button"
+                  onClick={onOpenLiveExamHall}
+                  className="fm-btn-secondary px-3 py-2.5 text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  style={{ borderColor: 'rgba(130, 228, 237, 0.35)', color: 'var(--fm-cyan)' }}
+                >
+                  <Award className="w-4 h-4" />
+                  <span>{isBn ? 'লাইভ এক্সাম হল' : 'Live Exams'}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => onNavigate('ai')}

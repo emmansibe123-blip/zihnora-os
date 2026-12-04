@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { User as FirebaseUser } from 'firebase/auth';
 import {
   Award,
   BookOpen,
   Bot,
+  CalendarClock,
   Camera,
   Check,
   CheckCircle2,
@@ -19,15 +20,18 @@ import {
   Loader2,
   Lock,
   Megaphone,
+  Mic,
   Plus,
   RefreshCw,
   Search,
   Send,
   Settings,
   Sparkles,
+  Square,
   Trash2,
   Upload,
   Users,
+  Volume2,
   X,
   ZoomIn,
 } from 'lucide-react';
@@ -46,9 +50,12 @@ import {
   saveCustomBatches,
 } from '../utils/storage';
 import {
+  deleteAudioNoteFromFirestore,
+  getAudioNoteFromFirestore,
   getLocalDateKey,
   publishLiveAnnouncementToFirestore,
   publishReviewedExamResult,
+  saveAudioNoteToFirestore,
   subscribeCustomBatches,
   subscribeExamResults,
   subscribeLiveAnnouncement,
@@ -245,17 +252,17 @@ export function extractMcqOptionsFromText(rawText: string): {
     options = lineOpts;
   }
 
-  // Robust answer slot resolution (letters, numbers, or matching option text)
+  // Robust answer slot resolution (standalone letters/numbers only, or matching option text)
   let correctIndex = 0;
   if (rawAnsVal) {
-    const valUpper = rawAnsVal.trim().toUpperCase();
-    if (/^[\(\[]?(B|খ|2|২)[\)\]\.\:\-\s]|^[\(\[]?(B|খ|2|২)$/i.test(valUpper)) {
+    const valTrim = rawAnsVal.trim();
+    if (/^[\(\[]?(?:B|খ|2|২)(?:[\)\]\.\:\-\—\।\s]|$)/i.test(valTrim)) {
       correctIndex = 1;
-    } else if (/^[\(\[]?(C|গ|3|৩)[\)\]\.\:\-\s]|^[\(\[]?(C|গ|3|৩)$/i.test(valUpper)) {
+    } else if (/^[\(\[]?(?:C|গ|3|৩)(?:[\)\]\.\:\-\—\।\s]|$)/i.test(valTrim)) {
       correctIndex = 2;
-    } else if (/^[\(\[]?(D|ঘ|4|৪)[\)\]\.\:\-\s]|^[\(\[]?(D|ঘ|4|৪)$/i.test(valUpper)) {
+    } else if (/^[\(\[]?(?:D|ঘ|4|৪)(?:[\)\]\.\:\-\—\।\s]|$)/i.test(valTrim)) {
       correctIndex = 3;
-    } else if (/^[\(\[]?(A|ক|1|১)[\)\]\.\:\-\s]|^[\(\[]?(A|ক|1|১)$/i.test(valUpper)) {
+    } else if (/^[\(\[]?(?:A|ক|1|১)(?:[\)\]\.\:\-\—\।\s]|$)/i.test(valTrim)) {
       correctIndex = 0;
     } else if (/[\(\[]\s*([খB2২])\s*[\)\]]/i.test(rawAnsVal)) {
       correctIndex = 1;
@@ -269,7 +276,7 @@ export function extractMcqOptionsFromText(rawText: string): {
       const cleanVal = stripLeadingOptionMarker(rawAnsVal).toLowerCase();
       for (let i = 0; i < options.length; i++) {
         const optClean = stripLeadingOptionMarker(options[i]).toLowerCase();
-        if (optClean === cleanVal || (cleanVal.length >= 2 && optClean.includes(cleanVal))) {
+        if (optClean === cleanVal || (cleanVal.length >= 2 && (optClean.includes(cleanVal) || cleanVal.includes(optClean)))) {
           correctIndex = i;
           break;
         }
@@ -333,11 +340,13 @@ export function extractAnswerAndExplanationFromBody(body: string): { ansLetter: 
   // 1. Remove leading [উত্তর | উত্তরমালা | সঠিক উত্তর | ans | answer]
   let work = text.replace(/^(?:\[|\()? *(?:উত্তর(?:\s*মালা|\s*পত্র)?|সঠিক(?:\s*উত্তর)?|ans(?:wer)?)\s*[:\-\.\]]*\s*/i, '').trim();
 
-  // 2. Extract answer token (ক, খ, গ, ঘ, A, B, C, D, 1, 2, 3, 4)
+  // 2. Extract standalone answer token (ক, খ, গ, ঘ, A, B, C, D, 1, 2, 3, 4) — never first char of a word!
   let ansLetter = '';
-  const tokenMatch = work.match(/^[\(\[]?([A-Da-dক-ঘ1-4])[\)\]\.\:\-]?\s*(?:[-–—:\.]\s*)?/);
+  const tokenMatch = work.match(
+    /^(?:[\(\[]\s*([A-Da-dক-ঘ1-4])\s*[\)\]]\s*(?:[-–—:\.\।]\s*)?|([A-Da-dক-ঘ1-4])(?:[\)\]\.\:\-\—\।]+\s*|\s+(?=[-–—:\.]|\S|$)|\s*$))/
+  );
   if (tokenMatch) {
-    ansLetter = tokenMatch[1];
+    ansLetter = tokenMatch[1] || tokenMatch[2] || '';
     work = work.slice(tokenMatch[0].length).trim();
   }
 
@@ -551,12 +560,23 @@ export function parseRawContentToItems(
         const bulkEntry = bulkExpMap.get(qNum);
 
         let finalCorrectIndex = parsedMcq.correctIndex;
-        if (bulkEntry && bulkEntry.ansLetter) {
-          const valUpper = bulkEntry.ansLetter.toUpperCase();
-          if (/^[Bখ2২]/.test(valUpper)) finalCorrectIndex = 1;
-          else if (/^[Cগ3৩]/.test(valUpper)) finalCorrectIndex = 2;
-          else if (/^[Dঘ4৪]/.test(valUpper)) finalCorrectIndex = 3;
-          else if (/^[Aক1১]/.test(valUpper)) finalCorrectIndex = 0;
+        if (bulkEntry) {
+          if (bulkEntry.ansLetter) {
+            const valUpper = bulkEntry.ansLetter.toUpperCase();
+            if (/^[Bখ2২]/.test(valUpper)) finalCorrectIndex = 1;
+            else if (/^[Cগ3৩]/.test(valUpper)) finalCorrectIndex = 2;
+            else if (/^[Dঘ4৪]/.test(valUpper)) finalCorrectIndex = 3;
+            else if (/^[Aক1১]/.test(valUpper)) finalCorrectIndex = 0;
+          } else if (bulkEntry.raw) {
+            const cleanBulkAns = stripLeadingOptionMarker(
+              bulkEntry.raw.replace(/^(?:উত্তর(?:\s*মালা)?|সঠিক(?:\s*উত্তর)?|ans(?:wer)?)\s*[:\-\.\]]*\s*/i, '')
+            ).toLowerCase();
+            const matchedOptIdx = finalOpts.findIndex((o) => {
+              const oc = stripLeadingOptionMarker(o).toLowerCase();
+              return oc === cleanBulkAns || (cleanBulkAns.length >= 2 && (oc.includes(cleanBulkAns) || cleanBulkAns.includes(oc)));
+            });
+            if (matchedOptIdx >= 0) finalCorrectIndex = matchedOptIdx;
+          }
         }
 
         const finalExp =
@@ -938,12 +958,24 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
   const [statusMsg, setStatusMsg] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
   const [ocrBusy, setOcrBusy] = useState(false);
 
-  // Exam Settings
+  // Exam Settings & Auto Schedule Window
   const [examDuration, setExamDuration] = useState<number>(30);
   const [examMarks, setExamMarks] = useState<number>(1);
   const [examNegative, setExamNegative] = useState<number>(0.25);
   const [examShuffle, setExamShuffle] = useState<boolean>(true);
+  const [examAllowAnytime, setExamAllowAnytime] = useState<boolean>(true);
+  const [examStartInput, setExamStartInput] = useState<string>('');
+  const [examEndInput, setExamEndInput] = useState<string>('');
   const [packStatus, setPackStatus] = useState<'published' | 'draft'>('published');
+
+  // Voice Note Recording & Audio Preview State per Item
+  const [recordingItemIndex, setRecordingItemIndex] = useState<number | null>(null);
+  const [recordingSeconds, setRecordingSeconds] = useState<number>(0);
+  const [audioBusyIndex, setAudioBusyIndex] = useState<number | null>(null);
+  const [audioPreviewMap, setAudioPreviewMap] = useState<Record<string, string>>({});
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const recordTimerRef = useRef<number | null>(null);
 
   // AI Topic Generator States
   const [aiTopic, setAiTopic] = useState('');
@@ -998,6 +1030,243 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
       unsubBatches();
     };
   }, [creatorUser]);
+
+  useEffect(() => {
+    return () => {
+      if (recordTimerRef.current) window.clearInterval(recordTimerRef.current);
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {
+          // ignore cleanup error
+        }
+      }
+      mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
+    };
+  }, []);
+
+  const toLocalDateTimeInput = (ms?: number): string => {
+    if (!ms || !Number.isFinite(ms)) return '';
+    const d = new Date(ms);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  };
+
+  const stopRecordingStream = () => {
+    if (recordTimerRef.current) {
+      window.clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
+    }
+    setRecordingItemIndex(null);
+    setRecordingSeconds(0);
+  };
+
+  const handleToggleVoiceRecord = async (itemIndex: number) => {
+    if (recordingItemIndex === itemIndex) {
+      stopRecordingStream();
+      return;
+    }
+    if (recordingItemIndex !== null) {
+      stopRecordingStream();
+    }
+    if (!creatorUser || !cloudSyncReady) {
+      setStatusMsg({
+        text: isBn
+          ? 'ভয়েস নোট ক্লাউডে সেভ করতে Creator Gmail দিয়ে Google লগইন থাকা প্রয়োজন।'
+          : 'Sign in with Creator Gmail to attach cloud voice notes.',
+        type: 'error',
+      });
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setStatusMsg({
+        text: isBn ? 'এই ব্রাউজারে মাইক্রোফোন রেকর্ডিং সাপোর্টেড নয়।' : 'Microphone recording is not supported in this browser.',
+        type: 'error',
+      });
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : MediaRecorder.isTypeSupported('audio/webm')
+          ? 'audio/webm'
+          : '';
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 24000 })
+        : new MediaRecorder(stream);
+      mediaRecorderRef.current = recorder;
+
+      const chunks: BlobPart[] = [];
+      const startedAt = Date.now();
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+      };
+
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        mediaStreamRef.current = null;
+        if (chunks.length === 0) return;
+
+        const actualType = recorder.mimeType || 'audio/webm';
+        const blob = new Blob(chunks, { type: actualType });
+        const durationSec = Math.max(1, Math.round(((Date.now() - startedAt) / 1000) * 10) / 10);
+
+        setAudioBusyIndex(itemIndex);
+        try {
+          const dataUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result || ''));
+            reader.onerror = () => reject(new Error('Audio read error'));
+            reader.readAsDataURL(blob);
+          });
+
+          if (dataUrl.length > 345_000) {
+            setStatusMsg({
+              text: isBn
+                ? 'অডিও ক্লিপটি ৩৫০KB-এর বেশি হয়ে গেছে। অনুগ্রহ করে ৪৫ সেকেন্ডের মধ্যে সংক্ষিপ্ত ভয়েস নোট রেকর্ড করুন।'
+                : 'Audio clip exceeds 350KB limit. Please record a shorter clip (under 45s).',
+              type: 'error',
+            });
+            return;
+          }
+
+          const noteId = `an-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          const ok = await saveAudioNoteToFirestore(
+            noteId,
+            { packId: packId || undefined, dataUrl, mimeType: actualType, durationSec },
+            creatorUser
+          );
+          if (ok) {
+            setAudioPreviewMap((prev) => ({ ...prev, [noteId]: dataUrl }));
+            setPreviewItems((prev) => {
+              const next = [...prev];
+              if (next[itemIndex]) {
+                next[itemIndex] = { ...next[itemIndex], audioNoteId: noteId };
+              }
+              return next;
+            });
+            setStatusMsg({
+              text: isBn
+                ? `🎙️ #${itemIndex + 1} প্রশ্নে ভয়েস নোট যুক্ত হয়েছে (${durationSec}s)!`
+                : `🎙️ Voice explanation attached to #${itemIndex + 1} (${durationSec}s)!`,
+              type: 'success',
+            });
+          }
+        } catch {
+          setStatusMsg({
+            text: isBn ? 'ভয়েস নোট সেভ করতে সমস্যা হয়েছে।' : 'Failed to save voice note.',
+            type: 'error',
+          });
+        } finally {
+          setAudioBusyIndex(null);
+        }
+      };
+
+      setRecordingItemIndex(itemIndex);
+      setRecordingSeconds(0);
+      recorder.start(300);
+
+      recordTimerRef.current = window.setInterval(() => {
+        setRecordingSeconds((prev) => {
+          if (prev >= 59) {
+            stopRecordingStream();
+            return 60;
+          }
+          return prev + 1;
+        });
+      }, 1000);
+    } catch {
+      setStatusMsg({
+        text: isBn
+          ? 'মাইক্রোফোন পারমিশন পাওয়া যায়নি। ব্রাউজার থেকে মাইক্রোফোন Allow করুন।'
+          : 'Microphone permission denied. Please allow microphone access.',
+        type: 'error',
+      });
+    }
+  };
+
+  const handleUploadAudioFile = async (itemIndex: number, file: File) => {
+    if (!creatorUser || !cloudSyncReady) {
+      setStatusMsg({
+        text: isBn ? 'ভয়েস নোট আপলোড করতে Creator Gmail দিয়ে লগইন করুন।' : 'Sign in with Creator Gmail to upload audio.',
+        type: 'error',
+      });
+      return;
+    }
+    if (file.size > 245 * 1024) {
+      setStatusMsg({
+        text: isBn
+          ? 'অডিও ফাইল ২৪০KB-এর কম হতে হবে (ছোট MP3/OGG/WebM ভয়েস ক্লিপ)।'
+          : 'Audio file must be under 240KB.',
+        type: 'error',
+      });
+      return;
+    }
+    setAudioBusyIndex(itemIndex);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Read failed'));
+        reader.readAsDataURL(file);
+      });
+      const noteId = `an-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const ok = await saveAudioNoteToFirestore(
+        noteId,
+        { packId: packId || undefined, dataUrl, mimeType: file.type || 'audio/mpeg', durationSec: 0 },
+        creatorUser
+      );
+      if (ok) {
+        setAudioPreviewMap((prev) => ({ ...prev, [noteId]: dataUrl }));
+        setPreviewItems((prev) => {
+          const next = [...prev];
+          if (next[itemIndex]) {
+            next[itemIndex] = { ...next[itemIndex], audioNoteId: noteId };
+          }
+          return next;
+        });
+        setStatusMsg({
+          text: isBn ? `🔊 #${itemIndex + 1} প্রশ্নে অডিও ব্যাখ্যা যুক্ত হয়েছে!` : `🔊 Audio explanation uploaded for #${itemIndex + 1}!`,
+          type: 'success',
+        });
+      }
+    } catch {
+      setStatusMsg({
+        text: isBn ? 'অডিও আপলোড করতে সমস্যা হয়েছে।' : 'Failed to upload audio file.',
+        type: 'error',
+      });
+    } finally {
+      setAudioBusyIndex(null);
+    }
+  };
+
+  const handleLoadAudioPreview = async (noteId: string) => {
+    if (audioPreviewMap[noteId]) return;
+    const note = await getAudioNoteFromFirestore(noteId);
+    if (note?.dataUrl) {
+      setAudioPreviewMap((prev) => ({ ...prev, [noteId]: note.dataUrl }));
+    }
+  };
+
+  const handleRemoveVoiceNote = (itemIndex: number, noteId: string) => {
+    setPreviewItems((prev) => {
+      const next = [...prev];
+      if (next[itemIndex]) {
+        const copy = { ...next[itemIndex] };
+        delete copy.audioNoteId;
+        next[itemIndex] = copy;
+      }
+      return next;
+    });
+    void deleteAudioNoteFromFirestore(noteId, creatorUser);
+  };
 
   // Handle parsing text into preview items
   const handleAutoConvert = () => {
@@ -1497,6 +1766,9 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
     setBulkExplanationsText('');
     setShowBulkExpBox(false);
     setPackMode('exam');
+    setExamAllowAnytime(true);
+    setExamStartInput('');
+    setExamEndInput('');
     setSourceFileName('');
     setPreviewItems([]);
     setStatusMsg(null);
@@ -1528,11 +1800,27 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
       return;
     }
 
+    const parsedStart = !examAllowAnytime && examStartInput ? new Date(examStartInput).getTime() : undefined;
+    const parsedEnd = !examAllowAnytime && examEndInput ? new Date(examEndInput).getTime() : undefined;
+    const validStart = parsedStart && Number.isFinite(parsedStart) ? parsedStart : undefined;
+    const validEnd = parsedEnd && Number.isFinite(parsedEnd) ? parsedEnd : undefined;
+
+    if (validStart && validEnd && validEnd <= validStart) {
+      setStatusMsg({
+        text: isBn ? 'এক্সাম শেষ হওয়ার সময় শুরুর সময়ের পরে হতে হবে।' : 'Exam end time must be after start time.',
+        type: 'error',
+      });
+      return;
+    }
+
     const examSettings: CreatorExamSettings = {
       durationMinutes: examDuration,
       marksPerQuestion: examMarks,
       negativeMarks: contentType === 'cq' ? 0 : examNegative,
       shuffleOptions: contentType === 'mcq' ? examShuffle : false,
+      allowAnytime: examAllowAnytime,
+      ...(validStart ? { scheduledAt: validStart } : {}),
+      ...(validEnd ? { closesAt: validEnd } : {}),
     };
 
     const effectiveMode: 'study' | 'exam' =
@@ -1562,6 +1850,9 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
     setRawText('');
     setBulkExplanationsText('');
     setShowBulkExpBox(false);
+    setExamAllowAnytime(true);
+    setExamStartInput('');
+    setExamEndInput('');
     setSourceFileName('');
     setPreviewItems([]);
     setStatusMsg({
@@ -1603,6 +1894,14 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
       setExamMarks(p.examSettings.marksPerQuestion || 1);
       setExamNegative(p.examSettings.negativeMarks ?? 0.25);
       setExamShuffle(Boolean(p.examSettings.shuffleOptions));
+      const anytime = p.examSettings.allowAnytime ?? (!p.examSettings.scheduledAt && !p.examSettings.closesAt);
+      setExamAllowAnytime(anytime);
+      setExamStartInput(toLocalDateTimeInput(p.examSettings.scheduledAt));
+      setExamEndInput(toLocalDateTimeInput(p.examSettings.closesAt));
+    } else {
+      setExamAllowAnytime(true);
+      setExamStartInput('');
+      setExamEndInput('');
     }
     setPackStatus(p.status || 'published');
     setStudioTab('editor');
@@ -3326,8 +3625,8 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                             );
                           })()}
 
-                          {/* Explanation */}
-                          <div className="pt-1">
+                          {/* Explanation & Voice Note Recorder / Uploader */}
+                          <div className="pt-1 space-y-2">
                             <input
                               type="text"
                               value={item.explanation || ''}
@@ -3335,6 +3634,86 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                               placeholder={isBn ? 'ব্যাখ্যা (ঐচ্ছিক): e.g. F = ma...' : 'Explanation (Optional)...'}
                               className="fm-input w-full px-2.5 py-1 text-[11px]"
                             />
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t" style={{ borderColor: 'var(--fm-line)' }}>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={audioBusyIndex === qIdx}
+                                  onClick={() => void handleToggleVoiceRecord(qIdx)}
+                                  className="px-2.5 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                                  style={{
+                                    borderColor: recordingItemIndex === qIdx ? 'var(--fm-red)' : 'var(--fm-cyan)',
+                                    background: recordingItemIndex === qIdx ? 'rgba(239, 68, 68, 0.14)' : 'rgba(56, 189, 248, 0.08)',
+                                    color: recordingItemIndex === qIdx ? 'var(--fm-red)' : 'var(--fm-cyan)',
+                                  }}
+                                >
+                                  {audioBusyIndex === qIdx ? (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                  ) : recordingItemIndex === qIdx ? (
+                                    <Square className="w-3 h-3 fill-current" />
+                                  ) : (
+                                    <Mic className="w-3 h-3" />
+                                  )}
+                                  <span>
+                                    {audioBusyIndex === qIdx
+                                      ? isBn ? 'সেভ হচ্ছে...' : 'Saving...'
+                                      : recordingItemIndex === qIdx
+                                        ? isBn ? `⏹ থামান (${recordingSeconds}s)` : `⏹ Stop (${recordingSeconds}s)`
+                                        : item.audioNoteId
+                                          ? isBn ? '🎙️ নতুন রেকর্ড' : '🎙️ Re-record'
+                                          : isBn ? '🎙️ ভয়েস ব্যাখ্যা' : '🎙️ Record Voice'}
+                                  </span>
+                                </button>
+                                <label
+                                  className="px-2 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                                  style={{ borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}
+                                >
+                                  <Upload className="w-3 h-3" />
+                                  <span>{isBn ? 'অডিও আপলোড' : 'Audio File'}</span>
+                                  <input
+                                    type="file"
+                                    accept="audio/*"
+                                    disabled={audioBusyIndex === qIdx}
+                                    onChange={(e) => {
+                                      const f = e.target.files?.[0];
+                                      e.target.value = '';
+                                      if (f) void handleUploadAudioFile(qIdx, f);
+                                    }}
+                                    className="hidden"
+                                  />
+                                </label>
+                              </div>
+
+                              {item.audioNoteId && (
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {audioPreviewMap[item.audioNoteId] ? (
+                                    <audio
+                                      controls
+                                      src={audioPreviewMap[item.audioNoteId]}
+                                      className="h-7 max-w-[190px]"
+                                    />
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleLoadAudioPreview(item.audioNoteId!)}
+                                      className="px-2 py-0.5 rounded-lg border text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                                      style={{ borderColor: 'var(--fm-green)', color: 'var(--fm-green)' }}
+                                    >
+                                      <Volume2 className="w-3 h-3" />
+                                      <span>{isBn ? 'শুনুন' : 'Listen'}</span>
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveVoiceNote(qIdx, item.audioNoteId!)}
+                                    className="p-1 rounded text-rose-400 hover:text-rose-300 cursor-pointer"
+                                    title={isBn ? 'ভয়েস নোট মুছুন' : 'Remove audio note'}
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              )}
+                            </div>
                           </div>
                         </div>
                       ))}
@@ -3506,7 +3885,7 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                   </div>
                 </div>
 
-                <div className="pt-2">
+                <div className="pt-2 space-y-3">
                   <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
                     <input
                       type="checkbox"
@@ -3516,6 +3895,88 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                     />
                     <span>{isBn ? 'ছাত্রদের জন্য অপশনগুলো অটোমেটিক এলোমেলো (Shuffle) করো' : 'Shuffle options randomly for each student'}</span>
                   </label>
+
+                  {/* Auto Exam Schedule & Time Window */}
+                  <div className="p-3.5 rounded-xl border space-y-3" style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-xs font-extrabold" style={{ color: 'var(--fm-gold)' }}>
+                        <CalendarClock className="w-4 h-4" />
+                        <span>{isBn ? 'অটো এক্সাম শিডিউল ও টাইম উইন্ডো' : 'Auto Exam Schedule & Time Window'}</span>
+                      </div>
+                      <label className="flex items-center gap-1.5 text-[11px] font-bold cursor-pointer" style={{ color: 'var(--fm-green)' }}>
+                        <input
+                          type="checkbox"
+                          checked={examAllowAnytime}
+                          onChange={(e) => setExamAllowAnytime(e.target.checked)}
+                          className="rounded"
+                        />
+                        <span>{isBn ? 'যেকোনো সময় Open (Fixed Exam)' : 'Always Open (Anytime)'}</span>
+                      </label>
+                    </div>
+
+                    {examAllowAnytime ? (
+                      <p className="text-[11px]" style={{ color: 'var(--fm-muted)' }}>
+                        {isBn
+                          ? '✅ এই পরীক্ষাটি সবসময় "লাইভ এক্সাম সেন্টার"-এ ফিক্সড থাকবে — যেকোনো শিক্ষার্থী (ব্যাচ অনুযায়ী) চাইলে নিজের সুবিধামতো সময়ে পরীক্ষা দিতে পারবে।'
+                          : '✅ Fixed Live Exam is always open in the Live Exam Hall so any eligible student can take it anytime.'}
+                      </p>
+                    ) : (
+                      <div className="space-y-2.5">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-[10px] font-bold mb-1" style={{ color: 'var(--fm-muted)' }}>
+                              {isBn ? 'শুরুর তারিখ ও সময় (Auto Open)' : 'Start Date & Time (Auto Open)'}
+                            </label>
+                            <input
+                              type="datetime-local"
+                              value={examStartInput}
+                              onChange={(e) => setExamStartInput(e.target.value)}
+                              className="fm-input w-full px-2.5 py-1.5 text-xs font-mono-num"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-bold mb-1" style={{ color: 'var(--fm-muted)' }}>
+                              {isBn ? 'শেষ হওয়ার তারিখ ও সময় (Auto Close)' : 'End Date & Time (Auto Close)'}
+                            </label>
+                            <input
+                              type="datetime-local"
+                              value={examEndInput}
+                              onChange={(e) => setExamEndInput(e.target.value)}
+                              className="fm-input w-full px-2.5 py-1.5 text-xs font-mono-num"
+                            />
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const now = Date.now();
+                              setExamStartInput(toLocalDateTimeInput(now));
+                              setExamEndInput(toLocalDateTimeInput(now + 60 * 60 * 1000));
+                            }}
+                            className="px-2 py-1 rounded-lg border text-[10px] font-bold cursor-pointer"
+                            style={{ borderColor: 'var(--fm-cyan)', color: 'var(--fm-cyan)' }}
+                          >
+                            {isBn ? '⏱️ এখন থেকে ১ ঘণ্টা' : '⏱️ 1 Hour Window'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const d = new Date();
+                              d.setHours(20, 0, 0, 0);
+                              const e = new Date(d.getTime() + 60 * 60 * 1000);
+                              setExamStartInput(toLocalDateTimeInput(d.getTime()));
+                              setExamEndInput(toLocalDateTimeInput(e.getTime()));
+                            }}
+                            className="px-2 py-1 rounded-lg border text-[10px] font-bold cursor-pointer"
+                            style={{ borderColor: 'var(--fm-gold)', color: 'var(--fm-gold)' }}
+                          >
+                            {isBn ? '🌙 আজ রাত ৮টা–৯টা' : '🌙 Tonight 8–9 PM'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
             )}
@@ -3606,12 +4067,30 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
-                            <div className="text-xs font-bold truncate">{p.title}</div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-xs font-bold truncate">{p.title}</span>
+                              <span
+                                className="text-[9px] font-extrabold px-1.5 py-0.5 rounded-full border"
+                                style={{
+                                  borderColor: (p.packMode || (p.contentType === 'mcq' && p.items.length > 40 ? 'study' : 'exam')) === 'exam' ? 'var(--fm-cyan)' : 'var(--fm-gold)',
+                                  color: (p.packMode || (p.contentType === 'mcq' && p.items.length > 40 ? 'study' : 'exam')) === 'exam' ? 'var(--fm-cyan)' : 'var(--fm-gold)',
+                                }}
+                              >
+                                {(p.packMode || (p.contentType === 'mcq' && p.items.length > 40 ? 'study' : 'exam')) === 'exam'
+                                  ? (isBn ? '📝 লাইভ এক্সাম' : '📝 Live Exam')
+                                  : (isBn ? '📚 অনুশীলন' : '📚 Study')}
+                              </span>
+                            </div>
                             <div className="text-[11px] font-mono-num mt-0.5" style={{ color: 'var(--fm-cyan)' }}>
                               {p.level.toUpperCase()} · {p.subject} · {p.contentType.toUpperCase()} ({p.items.length})
                             </div>
                             <div className="text-[10px] text-slate-400">
                               Batch: {p.batchTag}
+                              {p.examSettings?.scheduledAt && !p.examSettings?.allowAnytime && (
+                                <span className="ml-1.5 text-amber-300">
+                                  · 🕒 {new Date(p.examSettings.scheduledAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                                </span>
+                              )}
                             </div>
                           </div>
                         </div>

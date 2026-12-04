@@ -169,10 +169,115 @@ service cloud.firestore {
         && isValidVisibility(data.visibility)
         && isValidPackItems(data.items)
         && (!('rawSourceName' in data) || (data.rawSourceName is string && data.rawSourceName.size() <= 160))
+        && (!('examSettings' in data) || (data.examSettings is map && data.examSettings.keys().size() <= 12))
         && data.authorUid is string
         && data.authorUid == request.auth.uid
         && isValidId(data.authorUid)
         && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidAudioNote(data, noteId) {
+      return data.keys().hasAll(['id', 'dataUrl', 'mimeType', 'durationSec', 'authorUid', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'packId', 'dataUrl', 'mimeType', 'durationSec', 'authorUid', 'updatedAt'])
+        && data.id is string
+        && data.id == noteId
+        && isValidId(data.id)
+        && (!('packId' in data) || (data.packId is string && data.packId.size() <= 128))
+        && data.dataUrl is string
+        && data.dataUrl.size() >= 20
+        && data.dataUrl.size() <= 350000
+        && data.mimeType is string
+        && data.mimeType.size() >= 5
+        && data.mimeType.size() <= 64
+        && data.durationSec is number
+        && data.durationSec >= 0
+        && data.durationSec <= 180
+        && data.authorUid is string
+        && data.authorUid == request.auth.uid
+        && isValidId(data.authorUid)
+        && data.updatedAt == request.time;
+    }
+
+    function isValidExamLeaderboardEntry(data, entryId) {
+      return data.keys().hasAll([
+          'id', 'packId', 'examTitle', 'subject', 'batchTag', 'uid', 'studentName',
+          'score', 'maxScore', 'percentage', 'durationSeconds', 'contentType', 'resultPublished', 'submittedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'packId', 'examTitle', 'subject', 'batchTag', 'uid', 'studentName',
+          'score', 'maxScore', 'percentage', 'durationSeconds', 'contentType', 'resultPublished', 'submittedAt'
+        ])
+        && data.id is string
+        && data.id == entryId
+        && isValidId(data.id)
+        && data.packId is string
+        && data.packId.size() >= 1
+        && data.packId.size() <= 128
+        && data.examTitle is string
+        && data.examTitle.size() >= 1
+        && data.examTitle.size() <= 180
+        && data.subject is string
+        && data.subject.size() >= 1
+        && data.subject.size() <= 80
+        && data.batchTag is string
+        && data.batchTag.size() >= 1
+        && data.batchTag.size() <= 64
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.studentName is string
+        && data.studentName.size() >= 1
+        && data.studentName.size() <= 120
+        && data.score is number
+        && data.score >= -1000
+        && data.score <= 10000
+        && data.maxScore is number
+        && data.maxScore > 0
+        && data.maxScore <= 10000
+        && data.percentage is number
+        && data.percentage >= 0
+        && data.percentage <= 100
+        && data.durationSeconds is int
+        && data.durationSeconds >= 0
+        && data.durationSeconds <= 86400
+        && data.contentType is string
+        && isValidExamContentType(data.contentType)
+        && data.resultPublished is bool
+        && data.submittedAt is timestamp;
+    }
+
+    function isValidScholarLeaderboardEntry(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'batchTag', 'academicLevel',
+          'weeklyFocusMinutes', 'weeklyExamScore', 'totalExamsTaken', 'xp', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'batchTag', 'academicLevel',
+          'weeklyFocusMinutes', 'weeklyExamScore', 'totalExamsTaken', 'xp', 'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 120
+        && data.batchTag is string
+        && data.batchTag.size() >= 1
+        && data.batchTag.size() <= 64
+        && data.academicLevel is string
+        && isValidAcademicLevel(data.academicLevel)
+        && data.weeklyFocusMinutes is int
+        && data.weeklyFocusMinutes >= 0
+        && data.weeklyFocusMinutes <= 20000
+        && data.weeklyExamScore is number
+        && data.weeklyExamScore >= 0
+        && data.weeklyExamScore <= 100000
+        && data.totalExamsTaken is int
+        && data.totalExamsTaken >= 0
+        && data.totalExamsTaken <= 10000
+        && data.xp is int
+        && data.xp >= 0
+        && data.xp <= 10000000
         && data.updatedAt == request.time;
     }
 
@@ -419,6 +524,57 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt;
 
       allow delete: if isAdmin() && isValidId(packId);
+    }
+
+    match /audioNotes/{noteId} {
+      allow get: if isValidId(noteId);
+      allow list: if isAdmin();
+
+      allow create, update: if isAdmin()
+        && isValidId(noteId)
+        && isValidAudioNote(incoming(), noteId);
+
+      allow delete: if isAdmin() && isValidId(noteId);
+    }
+
+    match /examLeaderboard/{entryId} {
+      allow get, list: if true;
+
+      allow create: if isVerifiedUser()
+        && isValidId(entryId)
+        && isValidExamLeaderboardEntry(incoming(), entryId)
+        && incoming().uid == request.auth.uid
+        && incoming().submittedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(entryId)
+        && isValidExamLeaderboardEntry(incoming(), entryId)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'score', 'percentage', 'resultPublished'
+        ])
+        && incoming().id == existing().id
+        && incoming().uid == existing().uid
+        && incoming().maxScore == existing().maxScore
+        && incoming().submittedAt == existing().submittedAt;
+
+      allow delete: if isAdmin() && isValidId(entryId);
+    }
+
+    match /scholarLeaderboard/{userId} {
+      allow get, list: if true;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidScholarLeaderboardEntry(incoming(), userId);
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidScholarLeaderboardEntry(incoming(), userId)
+        && incoming().uid == existing().uid;
+
+      allow delete: if isAdmin() && isValidId(userId);
     }
 
     match /studentAttendance/{userId} {

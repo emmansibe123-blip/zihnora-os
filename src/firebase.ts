@@ -28,8 +28,11 @@ import type {
   AcademicLevel,
   CreatorContentPack,
   CreatorContentType,
+  CreatorExamSettings,
   CreatorQuestionItem,
+  ExamLeaderboardEntry,
   FocusmateState,
+  ScholarLeaderboardEntry,
 } from './types';
 import { ZIHNORA_VERSION } from './data/version';
 import type { BatchCatalogItem } from './utils/storage';
@@ -532,7 +535,37 @@ function sanitizeQuestionItem(item: CreatorQuestionItem): Record<string, unknown
   if (typeof item.explanation === 'string' && item.explanation.trim()) {
     clean.explanation = item.explanation.trim().slice(0, 2000);
   }
+  if (typeof item.audioNoteId === 'string' && item.audioNoteId.trim()) {
+    clean.audioNoteId = item.audioNoteId.trim().replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 128);
+  }
   return clean;
+}
+
+function sanitizeExamSettings(settings?: CreatorExamSettings): Record<string, unknown> | undefined {
+  if (!settings || typeof settings !== 'object') return undefined;
+  const out: Record<string, unknown> = {};
+  if (typeof settings.durationMinutes === 'number' && Number.isFinite(settings.durationMinutes)) {
+    out.durationMinutes = Math.max(1, Math.min(300, Math.round(settings.durationMinutes)));
+  }
+  if (typeof settings.marksPerQuestion === 'number' && Number.isFinite(settings.marksPerQuestion)) {
+    out.marksPerQuestion = Math.max(0.25, Math.min(100, settings.marksPerQuestion));
+  }
+  if (typeof settings.negativeMarks === 'number' && Number.isFinite(settings.negativeMarks)) {
+    out.negativeMarks = Math.max(0, Math.min(10, settings.negativeMarks));
+  }
+  if (typeof settings.shuffleOptions === 'boolean') {
+    out.shuffleOptions = settings.shuffleOptions;
+  }
+  if (typeof settings.scheduledAt === 'number' && Number.isFinite(settings.scheduledAt) && settings.scheduledAt > 0) {
+    out.scheduledAt = Math.round(settings.scheduledAt);
+  }
+  if (typeof settings.closesAt === 'number' && Number.isFinite(settings.closesAt) && settings.closesAt > 0) {
+    out.closesAt = Math.round(settings.closesAt);
+  }
+  if (typeof settings.allowAnytime === 'boolean') {
+    out.allowAnytime = settings.allowAnytime;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 export async function publishCreatorPackToFirestore(
@@ -550,6 +583,7 @@ export async function publishCreatorPackToFirestore(
 
   const sanitizedItems = pack.items.slice(0, 200).map(sanitizeQuestionItem);
   if (sanitizedItems.length === 0) return;
+  const cleanExamSettings = sanitizeExamSettings(pack.examSettings);
 
   try {
     const snap = await getDoc(packRef);
@@ -565,7 +599,7 @@ export async function publishCreatorPackToFirestore(
       ...(pack.rawSourceName?.trim()
         ? { rawSourceName: pack.rawSourceName.trim().slice(0, 160) }
         : {}),
-      ...(pack.examSettings ? { examSettings: pack.examSettings } : {}),
+      ...(cleanExamSettings ? { examSettings: cleanExamSettings } : {}),
       status: pack.status || 'published',
       updatedAt: serverTimestamp(),
     };
@@ -974,6 +1008,7 @@ export async function submitExamResultToFirestore(
     packId: string;
     examTitle: string;
     subject: string;
+    batchTag?: string;
     score: number;
     maxScore: number;
     correctCount: number;
@@ -1008,6 +1043,11 @@ export async function submitExamResultToFirestore(
     (payload.studentName || user.displayName || user.email.split('@')[0] || 'Scholar')
       .trim()
       .slice(0, 120) || 'Scholar';
+  const safePackId = String(payload.packId || 'pack').slice(0, 128);
+  const safeTitle = String(payload.examTitle || 'Creator Exam').trim().slice(0, 180) || 'Creator Exam';
+  const safeSubject = String(payload.subject || 'General').trim().slice(0, 80) || 'General';
+  const safeBatchTag = String(payload.batchTag || 'Public').trim().slice(0, 64) || 'Public';
+  const safeDuration = Math.max(0, Math.min(86400, Math.round(payload.durationSeconds || 0)));
   const safeAnswers = Array.isArray(payload.selectedAnswers)
     ? payload.selectedAnswers
         .slice(0, 200)
@@ -1040,16 +1080,16 @@ export async function submitExamResultToFirestore(
       uid: user.uid,
       studentName: safeName,
       maskedEmail: maskGmailAddress(user.email),
-      packId: String(payload.packId || 'pack').slice(0, 128),
-      examTitle: String(payload.examTitle || 'Creator Exam').trim().slice(0, 180) || 'Creator Exam',
-      subject: String(payload.subject || 'General').trim().slice(0, 80) || 'General',
+      packId: safePackId,
+      examTitle: safeTitle,
+      subject: safeSubject,
       score: safeScore,
       maxScore: Math.round(safeMax * 100) / 100,
       correctCount: Math.max(0, Math.min(500, Math.round(payload.correctCount || 0))),
       wrongCount: Math.max(0, Math.min(500, Math.round(payload.wrongCount || 0))),
       totalQuestions: Math.max(1, Math.min(500, Math.round(payload.totalQuestions || 1))),
       percentage: clampedPct,
-      durationSeconds: Math.max(0, Math.min(86400, Math.round(payload.durationSeconds || 0))),
+      durationSeconds: safeDuration,
       contentType: safeContentType,
       selectedAnswers: safeAnswers,
       writtenAnswers: safeWrittenAnswers,
@@ -1058,6 +1098,29 @@ export async function submitExamResultToFirestore(
       creatorComment: '',
       submittedAt: serverTimestamp(),
     });
+
+    // Mirror non-PII merit entry to real-time Flying Exam Leaderboard
+    try {
+      await setDoc(doc(db, 'examLeaderboard', safeResultId), {
+        id: safeResultId,
+        packId: safePackId,
+        examTitle: safeTitle,
+        subject: safeSubject,
+        batchTag: safeBatchTag,
+        uid: user.uid,
+        studentName: safeName,
+        score: safeScore,
+        maxScore: Math.round(safeMax * 100) / 100,
+        percentage: clampedPct,
+        durationSeconds: safeDuration,
+        contentType: safeContentType,
+        resultPublished: false,
+        submittedAt: serverTimestamp(),
+      });
+    } catch (lbErr) {
+      console.warn('Exam leaderboard mirror warning:', lbErr);
+    }
+
     return { savedToCloud: true, resultId: safeResultId };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
@@ -1101,6 +1164,18 @@ export async function publishReviewedExamResult(
 
   try {
     await updateDoc(doc(db, 'examResults', safeId), updateBody);
+    try {
+      const lbRef = doc(db, 'examLeaderboard', safeId);
+      const lbSnap = await getDoc(lbRef);
+      if (lbSnap.exists()) {
+        await updateDoc(lbRef, {
+          resultPublished: Boolean(payload.resultPublished),
+          ...(updateBody.score !== undefined ? { score: updateBody.score, percentage: updateBody.percentage } : {}),
+        });
+      }
+    } catch (lbUpdateErr) {
+      console.warn('Exam leaderboard sync update warning:', lbUpdateErr);
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -1295,6 +1370,197 @@ export function subscribeLiveAnnouncement(
         active: Boolean(d.active),
         updatedAt: tsToMillis(d.updatedAt),
       });
+    },
+    () => {}
+  );
+}
+
+// =========================================================================
+// Creator Voice Explanation Audio Notes (/audioNotes/{noteId})
+// =========================================================================
+export interface CloudAudioNote {
+  id: string;
+  packId?: string;
+  dataUrl: string;
+  mimeType: string;
+  durationSec: number;
+  updatedAt: number;
+}
+
+export async function saveAudioNoteToFirestore(
+  noteId: string,
+  payload: { packId?: string; dataUrl: string; mimeType: string; durationSec: number },
+  user: User | null
+): Promise<boolean> {
+  if (!isVerifiedCreatorUser(user) || !user) return false;
+  const safeId = noteId.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 128);
+  const safeDataUrl = String(payload.dataUrl || '').trim();
+  if (!safeDataUrl.startsWith('data:audio/') || safeDataUrl.length > 350_000) {
+    return false;
+  }
+  const path = `audioNotes/${safeId}`;
+  try {
+    await setDoc(doc(db, 'audioNotes', safeId), {
+      id: safeId,
+      ...(payload.packId ? { packId: String(payload.packId).slice(0, 128) } : {}),
+      dataUrl: safeDataUrl,
+      mimeType: String(payload.mimeType || 'audio/webm').slice(0, 64),
+      durationSec: Math.max(0, Math.min(180, Math.round((Number(payload.durationSec) || 0) * 10) / 10)),
+      authorUid: user.uid,
+      updatedAt: serverTimestamp(),
+    });
+    return true;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function getAudioNoteFromFirestore(noteId: string): Promise<CloudAudioNote | null> {
+  if (typeof window === 'undefined' || window.location.protocol === 'file:') return null;
+  const safeId = noteId.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 128);
+  if (!safeId) return null;
+  try {
+    const snap = await getDoc(doc(db, 'audioNotes', safeId));
+    if (!snap.exists()) return null;
+    const d = snap.data();
+    return {
+      id: String(d.id || snap.id),
+      packId: typeof d.packId === 'string' ? d.packId : undefined,
+      dataUrl: String(d.dataUrl || ''),
+      mimeType: String(d.mimeType || 'audio/webm'),
+      durationSec: Number(d.durationSec) || 0,
+      updatedAt: tsToMillis(d.updatedAt),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteAudioNoteFromFirestore(
+  noteId: string,
+  user: User | null
+): Promise<void> {
+  if (!isVerifiedCreatorUser(user)) return;
+  const safeId = noteId.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 128);
+  try {
+    await deleteDoc(doc(db, 'audioNotes', safeId));
+  } catch {
+    // Ignore missing audio note
+  }
+}
+
+// =========================================================================
+// Flying Real-Time Exam Leaderboard & Weekly Batch Scholar Leaderboard
+// =========================================================================
+export function subscribeExamLeaderboard(
+  onRows: (rows: ExamLeaderboardEntry[]) => void
+): () => void {
+  if (typeof window === 'undefined' || window.location.protocol === 'file:') {
+    return () => {};
+  }
+  return onSnapshot(
+    collection(db, 'examLeaderboard'),
+    (snapshot) => {
+      const rows: ExamLeaderboardEntry[] = snapshot.docs.map((docSnap) => {
+        const d = docSnap.data();
+        return {
+          id: String(d.id || docSnap.id),
+          packId: String(d.packId || ''),
+          examTitle: String(d.examTitle || 'Live Exam'),
+          subject: String(d.subject || 'General'),
+          batchTag: String(d.batchTag || 'Public'),
+          uid: String(d.uid || ''),
+          studentName: String(d.studentName || 'Scholar'),
+          score: Number(d.score) || 0,
+          maxScore: Number(d.maxScore) || 1,
+          percentage: Number(d.percentage) || 0,
+          durationSeconds: Number(d.durationSeconds) || 0,
+          contentType: d.contentType === 'cq' ? 'cq' : 'mcq',
+          resultPublished: Boolean(d.resultPublished),
+          submittedAt: tsToMillis(d.submittedAt),
+        };
+      });
+      rows.sort((a, b) => {
+        if (b.percentage !== a.percentage) return b.percentage - a.percentage;
+        if (b.score !== a.score) return b.score - a.score;
+        if (a.durationSeconds !== b.durationSeconds) return a.durationSeconds - b.durationSeconds;
+        return a.submittedAt - b.submittedAt;
+      });
+      onRows(rows);
+    },
+    () => {}
+  );
+}
+
+export async function syncScholarLeaderboardEntry(
+  user: User,
+  payload: {
+    displayName: string;
+    batchTag: string;
+    academicLevel: AcademicLevel;
+    weeklyFocusMinutes: number;
+    weeklyExamScore: number;
+    totalExamsTaken: number;
+    xp: number;
+  }
+): Promise<void> {
+  if (typeof window === 'undefined' || window.location.protocol === 'file:') return;
+  if (!user.uid) return;
+  const safeName = (payload.displayName || user.displayName || 'Scholar').trim().slice(0, 120) || 'Scholar';
+  const safeBatch = (payload.batchTag || 'Public').trim().slice(0, 64) || 'Public';
+  const safeLevel: AcademicLevel =
+    payload.academicLevel === 'junior' ||
+    payload.academicLevel === 'ssc' ||
+    payload.academicLevel === 'admission'
+      ? payload.academicLevel
+      : 'hsc';
+  try {
+    await setDoc(doc(db, 'scholarLeaderboard', user.uid), {
+      uid: user.uid,
+      displayName: safeName,
+      batchTag: safeBatch,
+      academicLevel: safeLevel,
+      weeklyFocusMinutes: Math.max(0, Math.min(20_000, Math.round(payload.weeklyFocusMinutes || 0))),
+      weeklyExamScore: Math.round(Math.max(0, Math.min(100_000, Number(payload.weeklyExamScore) || 0)) * 100) / 100,
+      totalExamsTaken: Math.max(0, Math.min(10_000, Math.round(payload.totalExamsTaken || 0))),
+      xp: Math.max(0, Math.min(10_000_000, Math.round(payload.xp || 0))),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    console.warn('Scholar leaderboard sync warning:', error);
+  }
+}
+
+export function subscribeScholarLeaderboard(
+  onRows: (rows: ScholarLeaderboardEntry[]) => void
+): () => void {
+  if (typeof window === 'undefined' || window.location.protocol === 'file:') {
+    return () => {};
+  }
+  return onSnapshot(
+    collection(db, 'scholarLeaderboard'),
+    (snapshot) => {
+      const rows: ScholarLeaderboardEntry[] = snapshot.docs.map((docSnap) => {
+        const d = docSnap.data();
+        return {
+          uid: String(d.uid || docSnap.id),
+          displayName: String(d.displayName || 'Scholar'),
+          batchTag: String(d.batchTag || 'Public'),
+          academicLevel: (d.academicLevel as AcademicLevel) || 'hsc',
+          weeklyFocusMinutes: Number(d.weeklyFocusMinutes) || 0,
+          weeklyExamScore: Number(d.weeklyExamScore) || 0,
+          totalExamsTaken: Number(d.totalExamsTaken) || 0,
+          xp: Number(d.xp) || 0,
+          updatedAt: tsToMillis(d.updatedAt),
+        };
+      });
+      rows.sort((a, b) => {
+        const aComposite = a.weeklyFocusMinutes + a.weeklyExamScore * 2 + a.xp * 0.1;
+        const bComposite = b.weeklyFocusMinutes + b.weeklyExamScore * 2 + b.xp * 0.1;
+        if (bComposite !== aComposite) return bComposite - aComposite;
+        return b.xp - a.xp;
+      });
+      onRows(rows);
     },
     () => {}
   );

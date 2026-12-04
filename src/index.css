@@ -252,7 +252,8 @@ body {
     color: #111827 !important;
   }
   #printable-student-profile,
-  #printable-insights-report {
+  #printable-insights-report,
+  #printable-result-certificate {
     box-shadow: none !important;
     border: 1.5px solid #0f172a !important;
     background: #ffffff !important;
@@ -260,7 +261,8 @@ body {
     margin: 0 auto !important;
   }
   #printable-student-profile *,
-  #printable-insights-report * {
+  #printable-insights-report *,
+  #printable-result-certificate * {
     color: #0f172a !important;
     border-color: #cbd5e1 !important;
   }
