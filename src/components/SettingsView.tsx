@@ -9,6 +9,8 @@ import {
   KeyRound,
   Lock,
   LogOut,
+  Monitor,
+  Moon,
   MousePointer2,
   Palette,
   RotateCcw,
@@ -16,10 +18,12 @@ import {
   ShieldCheck,
   Smartphone,
   Sparkles,
+  Sun,
   Trash2,
   Upload,
   Volume2,
 } from 'lucide-react';
+import { motion } from 'motion/react';
 import type {
   AcademicLevel,
   AcademicMode,
@@ -36,6 +40,7 @@ import { BATCH_CATALOG, getAllBatches, hashPasscode, matchBatchCode, setActiveAu
 import { ZIHNORA_VERSION } from '../data/version';
 import { playChime, requestNotificationPermission, showBrowserNotification } from '../utils/audio';
 import { AboutZihnoraModal } from './AboutZihnoraModal';
+import { ZihnoraLogo } from './ZihnoraLogo';
 import { decryptBackupWithPassword, encryptBackupWithPassword } from '../utils/cryptoVault';
 import {
   StateSnapshotMeta,
@@ -101,8 +106,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [notifPerm, setNotifPerm] = useState<string>(() =>
     typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported'
   );
+  const [themeFilter, setThemeFilter] = useState<'all' | 'realistic' | 'light' | 'dark'>('all');
 
   const activeSky = resolveSalahSkyPhase(new Date(), state.salahSettings, s.skyPhaseOverride ?? 'auto');
+  const activeTheme = THEMES.find((t) => t.id === s.theme) ?? THEMES.find((t) => t.id === 'midnight-blue') ?? THEMES[0];
+  const filteredThemes = THEMES.filter((theme) => {
+    if (themeFilter === 'realistic') return theme.category === 'realistic';
+    if (themeFilter === 'light') return theme.isLight;
+    if (themeFilter === 'dark') return !theme.isLight;
+    return true;
+  });
+  const brandTitle = s.customAppName?.trim() || 'ZIHNORA';
 
   React.useEffect(() => {
     listSnapshotsFromIDB().then(setSnapshots);
@@ -273,50 +287,339 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </section>
 
-      {/* Theme Gallery */}
-      <section className="fm-card p-6 space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="font-display text-lg font-extrabold flex items-center gap-2">
-            <Palette className="w-5 h-5" style={{ color: 'var(--fm-accent)' }} />
-            <span>{isBn ? `${THEMES.length}টি প্রিমিয়াম থিম` : `${THEMES.length} Curated Visual Themes`}</span>
-          </h2>
+      {/* Animated Brand Identity & Realistic Theme Studio */}
+      <section className="fm-card p-5 sm:p-6 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-display text-lg font-extrabold flex items-center gap-2">
+              <Palette className="w-5 h-5" style={{ color: 'var(--fm-accent)' }} />
+              <span>{isBn ? 'থিম ও অ্যানিমেটেড অ্যাপ আইডেন্টিটি স্টুডিও' : 'Theme & Animated App Identity Studio'}</span>
+            </h2>
+            <p className="text-xs mt-0.5" style={{ color: 'var(--fm-muted)' }}>
+              {isBn
+                ? `${THEMES.length}টি থিম (৬টি নতুন রিয়ালিস্টিক ম্যাটেরিয়াল থিমসহ) ও লাইভ প্রিভিউ`
+                : `${THEMES.length} themes including 6 realistic material themes with live cockpit preview`}
+            </p>
+          </div>
           <button
             type="button"
             onClick={() => onUpdateSettings({ language: isBn ? 'en' : 'bn' })}
-            className="fm-btn-secondary px-3 py-1.5 text-xs font-bold cursor-pointer"
+            className="fm-btn-secondary px-3.5 py-2 text-xs font-bold cursor-pointer whitespace-nowrap"
           >
             {isBn ? 'Switch to English' : 'বাংলা ভাষা চালু করুন'}
           </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          {THEMES.map((theme) => {
+        {/* Live Animated Logo Showcase + Interactive Mini-Workspace Preview */}
+        <div
+          className="rounded-2xl border p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-5 items-center"
+          style={{
+            background: 'var(--fm-hero-bg)',
+            borderColor: 'var(--fm-line)',
+          }}
+        >
+          {/* Left: Animated ZIHNORA Logo & Brand Identity */}
+          <div className="lg:col-span-5 flex flex-col sm:flex-row lg:flex-col items-center sm:items-start lg:items-center text-center sm:text-left lg:text-center gap-4">
+            <motion.div
+              whileHover={s.reducedMotion ? undefined : { scale: 1.04 }}
+              transition={{ type: 'spring', stiffness: 260, damping: 20 }}
+              className="relative p-3 rounded-2xl border"
+              style={{
+                background: 'var(--fm-surface)',
+                borderColor: 'var(--fm-line)',
+                boxShadow: 'var(--fm-shadow)',
+              }}
+            >
+              <ZihnoraLogo
+                size={68}
+                animated={!s.reducedMotion && s.animationsEnabled !== false}
+                showHalo={!s.reducedMotion && s.animationsEnabled !== false}
+              />
+            </motion.div>
+
+            <div className="space-y-1.5 min-w-0">
+              <div className="font-display text-xl font-extrabold tracking-tight truncate">
+                {brandTitle}
+              </div>
+              <div className="text-xs font-semibold flex flex-wrap items-center justify-center sm:justify-start lg:justify-center gap-1.5" style={{ color: 'var(--fm-cyan)' }}>
+                <span>{isBn ? activeTheme.nameBn : activeTheme.name}</span>
+                <span aria-hidden="true">·</span>
+                <span style={{ color: 'var(--fm-muted)' }}>
+                  {isBn ? activeTheme.materialTagBn : activeTheme.materialTag}
+                </span>
+              </div>
+              <div className="text-[11px]" style={{ color: 'var(--fm-muted)' }}>
+                {activeSky.emoji}{' '}
+                {isBn
+                  ? `সক্রিয় ওয়াক্তের আলো: ${activeSky.labelBn}`
+                  : `Sky Atmosphere: ${activeSky.labelEn}`}
+              </div>
+            </div>
+          </div>
+
+          {/* Right: Live Mini-App Cockpit Preview reflecting active theme, accent & sky */}
+          <div className="lg:col-span-7">
+            <div
+              className="rounded-xl border overflow-hidden"
+              style={{
+                background: 'var(--fm-bg)',
+                borderColor: 'var(--fm-line)',
+                boxShadow: 'var(--fm-shadow)',
+              }}
+            >
+              {/* Window Top Bar */}
+              <div
+                className="px-3.5 py-2 border-b flex items-center justify-between gap-2"
+                style={{
+                  background: 'var(--fm-sidebar)',
+                  borderColor: 'var(--fm-line)',
+                }}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <ZihnoraLogo size={20} animated={!s.reducedMotion && s.animationsEnabled !== false} />
+                  <span className="font-display text-[11px] font-bold truncate" style={{ color: 'var(--fm-text)' }}>
+                    {brandTitle}
+                  </span>
+                </div>
+                <span className="text-[10px] font-semibold flex items-center gap-1" style={{ color: 'var(--fm-muted)' }}>
+                  {activeTheme.isLight ? <Sun className="w-3 h-3" /> : <Moon className="w-3 h-3" />}
+                  <span>{activeTheme.isLight ? (isBn ? 'ডে-লাইট' : 'Daylight') : (isBn ? 'ডার্ক' : 'Nocturnal')}</span>
+                </span>
+              </div>
+
+              {/* Mini Sidebar + Cockpit Content */}
+              <div className="grid grid-cols-12 min-h-[146px]">
+                <div
+                  className="col-span-4 border-r p-2.5 space-y-1.5"
+                  style={{
+                    background: 'var(--fm-sidebar)',
+                    borderColor: 'var(--fm-line)',
+                  }}
+                >
+                  {[
+                    isBn ? 'ওভারভিউ' : 'Overview',
+                    isBn ? 'ফোকাস টাইমার' : 'Focus Room',
+                    isBn ? 'সালাত ও কুরআন' : 'Salah Hub',
+                  ].map((item, idx) => (
+                    <div
+                      key={item}
+                      className="px-2 py-1.5 rounded-lg text-[10px] font-bold truncate"
+                      style={{
+                        background: idx === 0 ? 'var(--fm-accent-soft)' : 'transparent',
+                        color: idx === 0 ? 'var(--fm-accent)' : 'var(--fm-muted)',
+                        border: idx === 0 ? '1px solid var(--fm-line)' : '1px solid transparent',
+                      }}
+                    >
+                      {item}
+                    </div>
+                  ))}
+                </div>
+
+                <div className="col-span-8 p-3 space-y-2.5">
+                  <div
+                    className="rounded-lg border p-2.5 flex items-center justify-between gap-2"
+                    style={{
+                      background: 'var(--fm-surface)',
+                      borderColor: 'var(--fm-line)',
+                    }}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-semibold" style={{ color: 'var(--fm-muted)' }}>
+                        {isBn ? 'আজকের লক্ষ্য' : 'Daily Focus Goal'}
+                      </div>
+                      <div className="font-mono-num text-sm font-extrabold tabular-nums" style={{ color: 'var(--fm-text)' }}>
+                        {s.defaultFocusMinutes}m · {Math.round(s.dailyTarget / 60 * 10) / 10}h
+                      </div>
+                    </div>
+                    <div
+                      className="px-2.5 py-1.5 rounded-lg text-[10px] font-extrabold shrink-0 whitespace-nowrap"
+                      style={{
+                        background: 'var(--fm-accent)',
+                        color: 'var(--fm-accent-text)',
+                      }}
+                    >
+                      {isBn ? 'ফোকাস শুরু' : 'Start Focus'}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div
+                      className="rounded-lg border px-2.5 py-2"
+                      style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}
+                    >
+                      <div className="text-[9px] font-semibold" style={{ color: 'var(--fm-muted)' }}>
+                        {isBn ? 'সালাত স্ট্রিক' : 'Salah Streak'}
+                      </div>
+                      <div className="font-mono-num text-xs font-extrabold tabular-nums" style={{ color: 'var(--fm-green)' }}>
+                        5 / 5
+                      </div>
+                    </div>
+                    <div
+                      className="rounded-lg border px-2.5 py-2"
+                      style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}
+                    >
+                      <div className="text-[9px] font-semibold" style={{ color: 'var(--fm-muted)' }}>
+                        {isBn ? 'ম্যাটেরিয়াল' : 'Surface'}
+                      </div>
+                      <div className="text-xs font-bold truncate" style={{ color: 'var(--fm-cyan)' }}>
+                        {isBn ? activeTheme.materialTagBn : activeTheme.materialTag}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Category Filter Tabs */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div
+            className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl border"
+            style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}
+          >
+            {(
+              [
+                { id: 'all' as const, labelBn: `সব থিম (${THEMES.length})`, labelEn: `All (${THEMES.length})` },
+                { id: 'realistic' as const, labelBn: 'নতুন রিয়ালিস্টিক (৬)', labelEn: 'Realistic Studio (6)' },
+                { id: 'light' as const, labelBn: 'ডে-লাইট ও পেপার', labelEn: 'Daylight & Paper' },
+                { id: 'dark' as const, labelBn: 'ডার্ক ও ফোকাস', labelEn: 'Nocturnal Dark' },
+              ]
+            ).map((tab) => {
+              const active = themeFilter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setThemeFilter(tab.id)}
+                  className="px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-all whitespace-nowrap"
+                  style={{
+                    background: active ? 'var(--fm-accent)' : 'transparent',
+                    color: active ? 'var(--fm-accent-text)' : 'var(--fm-muted)',
+                  }}
+                >
+                  {isBn ? tab.labelBn : tab.labelEn}
+                </button>
+              );
+            })}
+          </div>
+          <div className="text-[11px] font-medium flex items-center gap-1.5" style={{ color: 'var(--fm-muted)' }}>
+            <Monitor className="w-3.5 h-3.5" style={{ color: 'var(--fm-cyan)' }} />
+            <span>{isBn ? 'ক্লিক করলেই সাথে সাথে থিম বদলাবে' : 'Instant live preview on click'}</span>
+          </div>
+        </div>
+
+        {/* Realistic UI Preview Theme Grid */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+          {filteredThemes.map((theme) => {
             const active = s.theme === theme.id;
+            const tv = theme.vars;
             return (
               <button
                 key={theme.id}
                 type="button"
                 onClick={() => onUpdateSettings({ theme: theme.id as ThemeId })}
-                className="p-4 rounded-xl border text-left cursor-pointer transition-all"
+                className="group rounded-2xl border p-3 text-left cursor-pointer transition-all hover:-translate-y-0.5 active:scale-[0.985]"
                 style={{
                   background: active ? 'var(--fm-accent-soft)' : 'var(--fm-input)',
                   borderColor: active ? 'var(--fm-accent)' : 'var(--fm-line)',
+                  boxShadow: active ? '0 0 0 1px var(--fm-accent)' : undefined,
                 }}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-display text-sm font-extrabold">
-                    {isBn ? theme.nameBn : theme.name}
-                  </span>
-                  {active && <Check className="w-4 h-4" style={{ color: 'var(--fm-green)' }} />}
-                </div>
-                <div className="flex items-center gap-1.5 mt-2.5">
-                  {theme.swatches.map((hex) => (
+                {/* Miniature UI Frame rendered with the theme's authentic palette */}
+                <div
+                  className="rounded-xl border overflow-hidden mb-3"
+                  style={{
+                    background: tv['--fm-bg'],
+                    borderColor: tv['--fm-line'],
+                  }}
+                >
+                  <div
+                    className="h-5 px-2.5 flex items-center justify-between border-b"
+                    style={{ background: tv['--fm-sidebar'], borderColor: tv['--fm-line'] }}
+                  >
+                    <div className="flex items-center gap-1">
+                      <span className="w-1.5 h-1.5 rounded-full" style={{ background: tv['--fm-accent'] }} />
+                      <span className="w-1.5 h-1.5 rounded-full" style={{ background: tv['--fm-cyan'] }} />
+                    </div>
                     <span
-                      key={hex}
-                      className="w-5 h-5 rounded-md border"
-                      style={{ background: hex, borderColor: 'var(--fm-line)' }}
-                    />
-                  ))}
+                      className="text-[9px] font-bold uppercase tracking-wider"
+                      style={{ color: tv['--fm-muted'] }}
+                    >
+                      {isBn ? theme.materialTagBn : theme.materialTag}
+                    </span>
+                  </div>
+
+                  <div className="p-2.5 grid grid-cols-12 gap-2">
+                    <div
+                      className="col-span-4 rounded-lg p-1.5 space-y-1 border"
+                      style={{ background: tv['--fm-sidebar'], borderColor: tv['--fm-line'] }}
+                    >
+                      <div className="h-1.5 w-full rounded" style={{ background: tv['--fm-accent'] }} />
+                      <div className="h-1.5 w-3/4 rounded opacity-40" style={{ background: tv['--fm-muted'] }} />
+                      <div className="h-1.5 w-2/3 rounded opacity-30" style={{ background: tv['--fm-muted'] }} />
+                    </div>
+                    <div
+                      className="col-span-8 rounded-lg p-2 border flex flex-col justify-between gap-2"
+                      style={{ background: tv['--fm-hero-bg'], borderColor: tv['--fm-line'] }}
+                    >
+                      <div className="space-y-1">
+                        <div className="h-2 w-2/3 rounded" style={{ background: tv['--fm-text'] }} />
+                        <div className="h-1.5 w-1/2 rounded opacity-55" style={{ background: tv['--fm-muted'] }} />
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1">
+                          {theme.swatches.map((hex) => (
+                            <span
+                              key={hex}
+                              className="w-2.5 h-2.5 rounded-full border"
+                              style={{ background: hex, borderColor: tv['--fm-line'] }}
+                            />
+                          ))}
+                        </div>
+                        <span
+                          className="h-3.5 px-2 rounded text-[8px] font-extrabold inline-flex items-center"
+                          style={{ background: tv['--fm-accent'], color: tv['--fm-accent-text'] }}
+                        >
+                          ZIHNORA
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Theme Title & Metadata */}
+                <div className="flex items-start justify-between gap-2 px-0.5">
+                  <div className="min-w-0">
+                    <div className="font-display text-sm font-extrabold flex items-center gap-1.5 truncate">
+                      <span className="truncate">{isBn ? theme.nameBn : theme.name}</span>
+                      {theme.category === 'realistic' && (
+                        <span
+                          className="text-[10px] font-bold px-1.5 py-0.5 rounded border shrink-0"
+                          style={{
+                            borderColor: 'var(--fm-line)',
+                            background: 'var(--fm-surface)',
+                            color: 'var(--fm-cyan)',
+                          }}
+                        >
+                          {isBn ? 'রিয়ালিস্টিক' : 'Studio'}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] mt-1 line-clamp-2 leading-snug" style={{ color: 'var(--fm-muted)' }}>
+                      {isBn ? theme.descriptionBn : theme.description}
+                    </p>
+                  </div>
+                  <div
+                    className="w-6 h-6 rounded-lg border flex items-center justify-center shrink-0 mt-0.5"
+                    style={{
+                      background: active ? 'var(--fm-accent)' : 'var(--fm-surface)',
+                      borderColor: active ? 'var(--fm-accent)' : 'var(--fm-line)',
+                      color: active ? 'var(--fm-accent-text)' : 'var(--fm-muted)',
+                    }}
+                  >
+                    {active ? <Check className="w-3.5 h-3.5" /> : theme.isLight ? <Sun className="w-3 h-3" /> : <Moon className="w-3 h-3" />}
+                  </div>
                 </div>
               </button>
             );
@@ -676,6 +979,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 label: isBn ? 'সেশন শুরুতে স্বয়ংক্রিয় ফুলস্ক্রিন' : 'Auto-Fullscreen on Focus Start',
                 val: s.fullscreenOnFocus,
               },
+              {
+                key: 'animationsEnabled' as const,
+                label: isBn ? 'লোগো ও ইন্টারফেস অ্যানিমেশন' : 'Logo & Interface Animations',
+                val: s.animationsEnabled,
+              },
+              {
+                key: 'focusStartSound' as const,
+                label: isBn ? 'ফোকাস শুরুর চিইম সাউন্ড' : 'Focus Start Chime',
+                val: s.focusStartSound,
+              },
+              {
+                key: 'sessionAlarm' as const,
+                label: isBn ? 'সেশন শেষ হওয়ার অ্যালার্ম' : 'Session Complete Alarm',
+                val: s.sessionAlarm,
+              },
             ].map((row) => (
               <div key={row.key} className="flex items-center justify-between text-xs">
                 <span className="font-semibold">{row.label}</span>
@@ -898,17 +1216,31 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </button>
             </div>
             {s.onlyMeLockEnabled && (
-              <button
-                type="button"
-                onClick={() => {
-                  onUpdateSettings({ onlyMeLockEnabled: false, passcodeHash: null });
-                  setLockMsg(isBn ? 'লক বন্ধ করা হয়েছে।' : 'Only-Me lock disabled.');
-                }}
-                className="text-xs font-semibold cursor-pointer"
-                style={{ color: 'var(--fm-red)' }}
-              >
-                {isBn ? 'পাসকোড লক বন্ধ করুন' : 'Disable Passcode Lock'}
-              </button>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => onUpdateSettings({ lockOnOpen: !s.lockOnOpen })}
+                  className="px-3 py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer"
+                  style={{
+                    background: s.lockOnOpen ? 'var(--fm-accent-soft)' : 'var(--fm-input)',
+                    borderColor: s.lockOnOpen ? 'var(--fm-accent)' : 'var(--fm-line)',
+                    color: s.lockOnOpen ? 'var(--fm-green)' : 'var(--fm-muted)',
+                  }}
+                >
+                  {isBn ? 'অ্যাপ খুললেই লক:' : 'Lock on App Open:'} {s.lockOnOpen ? 'ON' : 'OFF'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onUpdateSettings({ onlyMeLockEnabled: false, passcodeHash: null });
+                    setLockMsg(isBn ? 'লক বন্ধ করা হয়েছে।' : 'Only-Me lock disabled.');
+                  }}
+                  className="text-xs font-semibold cursor-pointer"
+                  style={{ color: 'var(--fm-red)' }}
+                >
+                  {isBn ? 'পাসকোড লক বন্ধ করুন' : 'Disable Passcode Lock'}
+                </button>
+              </div>
             )}
             {lockMsg && (
               <div className="text-xs flex items-center gap-1" style={{ color: 'var(--fm-green)' }}>

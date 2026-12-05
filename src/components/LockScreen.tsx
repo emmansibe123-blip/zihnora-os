@@ -33,8 +33,8 @@ export const LockScreen: React.FC<LockScreenProps> = ({ ownerName, language, onV
   return (
     <div className="fm-overlay fixed inset-0 z-90 flex items-center justify-center p-5">
       <div className="fm-card w-full max-w-md p-7 text-center">
-        <div className="flex justify-center mb-4">
-          <ZihnoraLogo size={52} />
+        <div className="flex justify-center mb-3">
+          <ZihnoraLogo size={54} animated showHalo />
         </div>
         <div
           className={`text-[11px] font-bold uppercase flex items-center justify-center gap-1.5 ${isBn ? 'tracking-normal' : 'tracking-[0.16em]'}`}

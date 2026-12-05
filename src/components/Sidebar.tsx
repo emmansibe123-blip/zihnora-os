@@ -152,7 +152,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           style={{ borderColor: 'var(--fm-line)' }}
         >
           <div className="flex items-center gap-2.5 min-w-0">
-            <ZihnoraLogo size={36} className="shrink-0" />
+            <ZihnoraLogo size={36} animated className="shrink-0" />
             <div className="min-w-0">
               <div className="font-display font-bold text-[16px] tracking-tight truncate">
                 {brandTitle}

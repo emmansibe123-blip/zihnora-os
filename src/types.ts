@@ -15,6 +15,12 @@ export type NavSection =
   | 'settings';
 
 export type ThemeId =
+  | 'obsidian-graphite'
+  | 'nordic-slate'
+  | 'matcha-botanical'
+  | 'royal-madinah'
+  | 'espresso-leather'
+  | 'arctic-mist'
   | 'midnight-blue'
   | 'apple-light'
   | 'aurora-purple'
