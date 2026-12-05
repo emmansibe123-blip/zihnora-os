@@ -501,51 +501,51 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
       </div>
 
       {/* Main Animated Solar System Timer Centerpiece */}
-      <div className="relative z-10 my-auto py-6 flex flex-col items-center justify-center text-center">
-        <div className="relative w-[320px] h-[320px] sm:w-[420px] sm:h-[420px] flex items-center justify-center">
+      <div className="relative z-10 my-auto py-2 sm:py-6 flex flex-col items-center justify-center text-center">
+        <div className="relative w-[280px] h-[280px] sm:w-[420px] sm:h-[420px] flex items-center justify-center">
           {/* Orbit Track 1 */}
-          <div className="absolute w-[270px] h-[270px] rounded-full border border-dashed border-cyan-400/40 pointer-events-none" />
+          <div className="absolute w-[185px] h-[185px] sm:w-[270px] sm:h-[270px] rounded-full border border-dashed border-cyan-400/40 pointer-events-none" />
           {/* Orbit Track 2 */}
-          <div className="absolute w-[370px] h-[370px] rounded-full border border-cyan-300/30 pointer-events-none" />
+          <div className="absolute w-[250px] h-[250px] sm:w-[370px] sm:h-[370px] rounded-full border border-cyan-300/30 pointer-events-none" />
 
           {/* Orbiting Planet 1 */}
           <div
-            className="absolute w-[270px] h-[270px] rounded-full pointer-events-none fm-solar-orbit"
+            className="absolute w-[185px] h-[185px] sm:w-[270px] sm:h-[270px] rounded-full pointer-events-none fm-solar-orbit"
             style={{ animationPlayState: isPaused ? 'paused' : 'running' }}
           >
-            <div className="absolute top-0 left-1/2 -translate-x-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-cyan-300 shadow-[0_0_18px_#38bdf8]" />
+            <div className="absolute top-0 left-1/2 -translate-x-1/2 -translate-y-1/2 w-4 h-4 sm:w-5 sm:h-5 rounded-full bg-cyan-300 shadow-[0_0_16px_#38bdf8]" />
           </div>
 
           {/* Orbiting Planet 2 (Saturn-like Ringed Sphere) */}
           <div
-            className="absolute w-[370px] h-[370px] rounded-full pointer-events-none fm-solar-orbit-reverse"
+            className="absolute w-[250px] h-[250px] sm:w-[370px] sm:h-[370px] rounded-full pointer-events-none fm-solar-orbit-reverse"
             style={{ animationPlayState: isPaused ? 'paused' : 'running' }}
           >
-            <div className="absolute bottom-0 left-1/2 -translate-x-1/2 translate-y-1/2 w-7 h-7 rounded-full bg-amber-200 shadow-[0_0_22px_#f59e0b] flex items-center justify-center">
-              <div className="absolute w-10 h-2.5 rounded-full border border-amber-300/70 rotate-45" />
+            <div className="absolute bottom-0 left-1/2 -translate-x-1/2 translate-y-1/2 w-5 h-5 sm:w-7 sm:h-7 rounded-full bg-amber-200 shadow-[0_0_20px_#f59e0b] flex items-center justify-center">
+              <div className="absolute w-8 h-2 sm:w-10 sm:h-2.5 rounded-full border border-amber-300/70 rotate-45" />
             </div>
           </div>
 
           {/* Central Glowing Sun & Timer */}
           <div
-            className="relative z-20 w-48 h-48 sm:w-56 sm:h-56 rounded-full flex flex-col items-center justify-center p-4 text-center select-none"
+            className="relative z-20 w-36 h-36 sm:w-56 sm:h-56 rounded-full flex flex-col items-center justify-center p-2.5 sm:p-4 text-center select-none"
             style={{
               background: 'radial-gradient(circle, #fde047 0%, #f59e0b 50%, #b45309 85%, rgba(180,83,9,0.4) 100%)',
-              boxShadow: '0 0 70px rgba(245, 158, 11, 0.65), inset 0 0 35px rgba(255, 255, 255, 0.6)',
+              boxShadow: '0 0 60px rgba(245, 158, 11, 0.65), inset 0 0 30px rgba(255, 255, 255, 0.6)',
               animation: isPaused ? 'none' : 'fmLogoBreath 4s ease-in-out infinite',
             }}
           >
             <div
-              className="w-full h-full rounded-full flex flex-col items-center justify-center p-3"
+              className="w-full h-full rounded-full flex flex-col items-center justify-center p-2 sm:p-3"
               style={{
-                background: 'rgba(10, 15, 30, 0.76)',
+                background: 'rgba(10, 15, 30, 0.78)',
                 backdropFilter: 'blur(20px)',
                 border: '1px solid rgba(255, 255, 255, 0.3)',
                 boxShadow: 'inset 0 2px 6px rgba(255, 255, 255, 0.2)',
               }}
             >
               <div
-                className={`text-[11px] font-extrabold uppercase ${isBn ? 'tracking-normal' : 'tracking-[0.2em]'}`}
+                className={`text-[9px] sm:text-[11px] font-extrabold uppercase ${isBn ? 'tracking-normal' : 'tracking-[0.2em]'}`}
                 style={{ color: 'var(--fm-muted)' }}
               >
                 {isPaused
@@ -556,10 +556,10 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
                     ? isBn ? 'বিশ্রাম' : 'BREAK'
                     : isBn ? 'সৌর ফোকাস' : 'SOLAR TIMER'}
               </div>
-              <div className="font-mono-num text-4xl sm:text-5xl font-extrabold mt-1 tracking-tight text-white drop-shadow-[0_0_12px_rgba(255,255,255,0.7)]">
+              <div className="font-mono-num text-3xl sm:text-5xl font-extrabold mt-0.5 sm:mt-1 tracking-tight text-white drop-shadow-[0_0_12px_rgba(255,255,255,0.7)]">
                 {formatSecondsClock(remainingSeconds)}
               </div>
-              <div className="text-[10px] font-semibold mt-1 truncate max-w-[160px]" style={{ color: 'var(--fm-cyan)' }}>
+              <div className="text-[9px] sm:text-[10px] font-semibold mt-0.5 sm:mt-1 truncate max-w-[120px] sm:max-w-[160px]" style={{ color: 'var(--fm-cyan)' }}>
                 {session.subject}
               </div>
             </div>
@@ -569,18 +569,18 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
         {/* Auto Prayer Pause or Manual Pause Card */}
         {isPaused && !isManualPause && (
           <div
-            className="mt-6 p-5 rounded-2xl border max-w-md w-full space-y-3"
+            className="mt-4 sm:mt-6 p-4 sm:p-5 rounded-2xl border max-w-md w-full space-y-2.5 sm:space-y-3"
             style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-green)' }}
           >
-            <div className="flex items-center justify-center gap-2 text-sm font-extrabold" style={{ color: 'var(--fm-green)' }}>
-              <MoonStar className="w-5 h-5" />
+            <div className="flex items-center justify-center gap-2 text-xs sm:text-sm font-extrabold" style={{ color: 'var(--fm-green)' }}>
+              <MoonStar className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
               <span>
                 {isBn
                   ? 'সালাতের ওয়াক্ত হওয়ায় ফোকাস সাময়িকভাবে বিরত রাখা হয়েছে'
                   : 'Focus Paused Automatically for Salah Time'}
               </span>
             </div>
-            <p className="text-xs" style={{ color: 'var(--fm-muted)' }}>
+            <p className="text-[11px] sm:text-xs" style={{ color: 'var(--fm-muted)' }}>
               {isBn
                 ? 'সালাত আদায় করে ফিরে এসে নিচের বাটনে ক্লিক করলে টাইমার সেখান থেকেই পুনরায় শুরু হবে।'
                 : 'Perform your prayer peacefully. Click Resume when ready to continue right where you left off.'}
@@ -588,7 +588,7 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
             <button
               type="button"
               onClick={onResumeSession}
-              className="fm-btn-primary w-full py-2.5 text-xs flex items-center justify-center gap-2 cursor-pointer"
+              className="fm-btn-primary w-full py-2 sm:py-2.5 text-xs flex items-center justify-center gap-2 cursor-pointer"
             >
               <Play className="w-3.5 h-3.5" />
               <span>{isBn ? 'সালাত শেষে পড়া পুনরায় শুরু করুন' : 'Resume Focus Session'}</span>
@@ -598,14 +598,14 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
 
         {isManualPause && (
           <div
-            className="mt-6 p-4 rounded-2xl border max-w-md w-full space-y-2.5"
+            className="mt-4 sm:mt-6 p-3 sm:p-4 rounded-2xl border max-w-md w-full space-y-1.5"
             style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-gold)' }}
           >
-            <div className="flex items-center justify-center gap-2 text-sm font-extrabold" style={{ color: 'var(--fm-gold)' }}>
+            <div className="flex items-center justify-center gap-2 text-xs sm:text-sm font-extrabold" style={{ color: 'var(--fm-gold)' }}>
               <Pause className="w-4 h-4" />
               <span>{isBn ? 'টাইমার সাময়িকভাবে পজ করা হয়েছে' : 'Timer Paused (No Lock Active)'}</span>
             </div>
-            <p className="text-xs" style={{ color: 'var(--fm-muted)' }}>
+            <p className="text-[11px] sm:text-xs" style={{ color: 'var(--fm-muted)' }}>
               {isBn
                 ? 'চাইলে যেকোনো সময় টাইমার পুনরায় চালু করতে অথবা বন্ধ করতে পারেন।'
                 : 'Resume right where you left off or turn the timer off anytime.'}
@@ -613,28 +613,50 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
           </div>
         )}
 
-        {/* Ambient Bar */}
-        <div className="mt-7 flex flex-wrap items-center justify-center gap-2">
-          {(['off', 'rain', 'brown', 'drone'] as const).map((sound) => (
-            <button
-              key={sound}
-              type="button"
-              onClick={() => onSetAmbient(sound)}
-              className="px-3 py-1.5 rounded-lg text-xs font-semibold border capitalize cursor-pointer"
-              style={{
-                background: settings.ambientSound === sound ? 'var(--fm-accent-soft)' : 'var(--fm-surface)',
-                borderColor: settings.ambientSound === sound ? 'var(--fm-accent)' : 'var(--fm-line)',
-                color: settings.ambientSound === sound ? 'var(--fm-accent)' : 'var(--fm-muted)',
-              }}
-            >
-              {sound === 'off' ? (isBn ? 'অ্যাম্বিয়েন্ট বন্ধ' : 'Ambient Off') : sound}
-            </button>
-          ))}
+        {/* Ambient Soundscape Segmented Pill */}
+        <div className="mt-5 sm:mt-8 flex flex-col items-center gap-1.5">
+          <div
+            className="inline-flex items-center p-1 rounded-xl border backdrop-blur-md"
+            style={{
+              background: 'rgba(15, 23, 42, 0.75)',
+              borderColor: 'rgba(255, 255, 255, 0.12)',
+              boxShadow: '0 8px 24px rgba(0, 0, 0, 0.35)',
+            }}
+          >
+            {(
+              [
+                { id: 'off' as const, labelBn: 'বন্ধ', labelEn: 'Off' },
+                { id: 'rain' as const, labelBn: 'বৃষ্টি', labelEn: 'Rain' },
+                { id: 'brown' as const, labelBn: 'ব্রাউন', labelEn: 'Brown' },
+                { id: 'drone' as const, labelBn: 'ড্রোন', labelEn: 'Drone' },
+              ]
+            ).map((item) => {
+              const active = settings.ambientSound === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onSetAmbient(item.id)}
+                  className="px-2.5 sm:px-3.5 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold transition-all cursor-pointer whitespace-nowrap"
+                  style={{
+                    background: active
+                      ? 'linear-gradient(135deg, rgba(56, 189, 248, 0.28), rgba(14, 116, 144, 0.32))'
+                      : 'transparent',
+                    color: active ? '#7dd3fc' : 'rgba(255, 255, 255, 0.65)',
+                    border: active ? '1px solid rgba(56, 189, 248, 0.45)' : '1px solid transparent',
+                    boxShadow: active ? '0 0 12px rgba(56, 189, 248, 0.25)' : 'none',
+                  }}
+                >
+                  {isBn ? item.labelBn : item.labelEn}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* Quick Note Drawer */}
         {noteOpen && (
-          <form onSubmit={handleSaveNoteSubmit} className="mt-5 fm-card p-4 w-full max-w-md space-y-2 text-left">
+          <form onSubmit={handleSaveNoteSubmit} className="mt-4 fm-card p-3 sm:p-4 w-full max-w-md space-y-2 text-left">
             <div className="flex items-center justify-between text-xs font-bold">
               <span>{isBn ? 'পড়ার মাঝের কুইক নোট' : 'In-Session Distraction Capture'}</span>
               {noteSavedToast && <span style={{ color: 'var(--fm-green)' }}>{isBn ? 'সংরক্ষিত!' : 'Saved!'}</span>}
@@ -656,18 +678,18 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
       </div>
 
       {/* Bottom Controls */}
-      <div className="relative z-10 flex flex-wrap items-center justify-center gap-3">
+      <div className="relative z-10 w-full max-w-md mx-auto pt-2 pb-safe flex items-center justify-center gap-2 sm:gap-3">
         {!session.strictScheduleMode && (
           <button
             type="button"
             onClick={onTogglePauseSession}
-            className="fm-btn-primary px-5 py-2.5 text-xs font-bold flex items-center gap-2 cursor-pointer"
+            className="fm-btn-primary flex-1 py-2 sm:py-2.5 px-3 sm:px-5 text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 cursor-pointer shadow-lg whitespace-nowrap"
           >
-            {isPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
+            {isPaused ? <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" /> : <Pause className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />}
             <span>
               {isPaused
-                ? isBn ? 'টাইমার চালু করুন' : 'Resume Timer'
-                : isBn ? 'টাইমার পজ করুন' : 'Pause Timer'}
+                ? isBn ? 'চালু করুন' : 'Resume'
+                : isBn ? 'পজ করুন' : 'Pause'}
             </span>
           </button>
         )}
@@ -676,11 +698,12 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
           <button
             type="button"
             onClick={onMinimizeSession}
-            className="fm-btn-secondary px-5 py-2.5 text-xs font-bold flex items-center gap-2 cursor-pointer"
+            className="fm-btn-secondary flex-1 py-2 sm:py-2.5 px-2.5 sm:px-4 text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
             style={{ color: 'var(--fm-cyan)' }}
+            title={isBn ? 'অ্যাপের অন্য কাজ করতে মিনিমাইজ করুন' : 'Minimize to widget'}
           >
-            <Minimize2 className="w-4 h-4" />
-            <span>{isBn ? 'ছোট করে সবখানে ব্যবহার করুন' : 'Minimize & Use App'}</span>
+            <Minimize2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+            <span>{isBn ? 'মিনিমাইজ' : 'Minimize'}</span>
           </button>
         )}
 
@@ -688,23 +711,23 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
           <button
             type="button"
             onClick={onSkipBreak}
-            className="fm-btn-secondary px-5 py-2.5 text-xs font-bold flex items-center gap-2 cursor-pointer"
+            className="fm-btn-secondary flex-1 py-2 sm:py-2.5 px-3 sm:px-5 text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
           >
-            <Play className="w-3.5 h-3.5" />
-            <span>{isBn ? 'ব্রেক শেষ করুন' : 'End Break & Finish'}</span>
+            <Play className="w-3.5 h-3.5 shrink-0" />
+            <span>{isBn ? 'ব্রেক শেষ' : 'End Break'}</span>
           </button>
         ) : (
           <button
             type="button"
             onClick={handleRequestExit}
-            className="fm-btn-secondary px-5 py-2.5 text-xs font-bold flex items-center gap-2 cursor-pointer"
+            className="fm-btn-secondary flex-1 py-2 sm:py-2.5 px-2.5 sm:px-4 text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
             style={{ color: 'var(--fm-red)' }}
           >
-            <ShieldAlert className="w-4 h-4" />
+            <ShieldAlert className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
             <span>
               {session.strictScheduleMode
-                ? isBn ? 'সময়ের আগে বের হতে চ্যালেঞ্জ সমাধান করুন' : 'Exit Early (Solve Challenge Gate)'
-                : isBn ? 'টাইমার বন্ধ করুন' : 'Stop / Turn Off Timer'}
+                ? isBn ? 'এক্সিট গেট' : 'Exit Gate'
+                : isBn ? 'টাইমার বন্ধ' : 'Stop'}
             </span>
           </button>
         )}

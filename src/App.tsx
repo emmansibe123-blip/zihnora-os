@@ -3128,7 +3128,7 @@ export default function App() {
             Main Concept Builder: Ertisham Mottaki Mansibe · AI-Assisted Development: Google AI Studio
           </p>
         </footer>
-        <FloatingScroller language={state.settings.language} />
+        {!state.activeSession && <FloatingScroller language={state.settings.language} />}
 
         {/* Floating 2026 Liquid Glass Dynamic Pill Mobile Navigation Bar */}
         <nav
