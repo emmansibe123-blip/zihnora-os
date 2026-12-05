@@ -44,6 +44,8 @@ import type {
   CreatorExamSettings,
   CreatorQuestionItem,
   Language,
+  LibraryBook,
+  LibraryClassGrade,
 } from '../types';
 import {
   type BatchCatalogItem,
@@ -121,11 +123,14 @@ function formatOrdinalRank(rank: number): string {
 interface CreatorStudioModalProps {
   language: Language;
   packs: CreatorContentPack[];
+  libraryBooks?: LibraryBook[];
   creatorUser?: FirebaseUser | null;
   cloudSyncReady?: boolean;
-  initialTab?: 'editor' | 'ai' | 'settings' | 'attendance' | 'results' | 'notice';
+  initialTab?: 'editor' | 'ai' | 'settings' | 'attendance' | 'results' | 'notice' | 'library';
   onSavePack: (pack: CreatorContentPack) => void;
   onDeletePack: (id: string) => void;
+  onSaveLibraryBook?: (book: LibraryBook) => void;
+  onDeleteLibraryBook?: (id: string) => void;
   onClose: () => void;
 }
 
@@ -159,14 +164,14 @@ export function extractMcqOptionsFromText(rawText: string): {
   const bodyLines: string[] = [];
 
   for (const line of lines) {
-    if (/^[\[\(]?\s*(?:ans|answer|উত্তর|সঠিক(?:\s*উত্তর)?)\s*[:\-\]]/i.test(line)) {
+    if (/^[\[\(]?\s*(?:ans|answer|উত্তর(?:\s*মালা)?|সঠিক(?:\s*উত্তর)?)\s*[:ঃ\-\=\]]/i.test(line)) {
       rawAnsVal = line
-        .replace(/^[\[\(]?\s*(?:ans|answer|উত্তর|সঠিক(?:\s*উত্তর)?)\s*[:\-\]]\s*/i, '')
+        .replace(/^[\[\(]?\s*(?:ans|answer|উত্তর(?:\s*মালা)?|সঠিক(?:\s*উত্তর)?)\s*[:ঃ\-\=\]]\s*/i, '')
         .replace(/[\]\)]$/, '')
         .trim();
-    } else if (/^[\[\(]?\s*(?:exp|explanation|ব্যাখ্যা)\s*[:\-\]]/i.test(line)) {
+    } else if (/^[\[\(]?\s*(?:exp|explanation|ব্যাখ্যা(?:\s*মালা)?|সমাধান|solution)\s*[:ঃ\-\=\]]/i.test(line)) {
       explanation = line
-        .replace(/^[\[\(]?\s*(?:exp|explanation|ব্যাখ্যা)\s*[:\-\]]\s*/i, '')
+        .replace(/^[\[\(]?\s*(?:exp|explanation|ব্যাখ্যা(?:\s*মালা)?|সমাধান|solution)\s*[:ঃ\-\=\]]\s*/i, '')
         .replace(/[\]\)]$/, '')
         .trim();
     } else {
@@ -302,8 +307,8 @@ export function splitRawQuestions(text: string): string[] {
   const clean = String(text || '').replace(/\r\n/g, '\n').trim();
   if (!clean) return [];
 
-  // 1. Numbered questions: 1. or ১. or Q1. or 1) or ১) or (1) or (১)
-  const qNumRegex = /(?:^|\n)\s*(?:Q?\d{1,4}|[০-৯]{1,4})[\.\)]\s+/gi;
+  // 1. Numbered questions: 1. or ১. or Q1. or • ১. or (1) or ১। or 1.প্রশ্ন
+  const qNumRegex = /(?:^|\n)\s*(?:[•●▪▸►➤❖\-*]\s*)?(?:\(?\s*Q?\s*(?:\d{1,4}|[০-৯]{1,4})\s*[\.\)\।](?!\d))\s*/gi;
   const matches = [...clean.matchAll(qNumRegex)];
   if (matches.length > 1) {
     const blocks: string[] = [];
@@ -531,15 +536,27 @@ export function parseRawContentToItems(
       const blkLines = blk.split('\n').map((l) => l.trim()).filter(Boolean);
       if (blkLines.length === 0) return;
 
+      // Extract explicit serial number (e.g. "46.", "• ৪৬.", "(46)") before stripping it
+      let explicitQNum: number | null = null;
+      const numLeadMatch = blk.match(
+        /^\s*(?:[•●▪▸►➤❖\-*]\s*)?(?:\(?\s*Q?\s*(\d{1,4}|[০-৯]{1,4})\s*[\.\)\।])/i
+      );
+      if (numLeadMatch?.[1]) {
+        const enDigits = numLeadMatch[1].replace(/[০-৯]/g, (d) =>
+          String('০১২৩৪৫৬৭৮৯'.indexOf(d))
+        );
+        const parsedNum = parseInt(enDigits, 10);
+        if (Number.isFinite(parsedNum) && parsedNum > 0) {
+          explicitQNum = parsedNum;
+        }
+      }
+
       const parsedMcq = extractMcqOptionsFromText(blk);
-      let qText = parsedMcq.questionPrefix
-        .replace(/^(\d+[\.\)]|[০-৯0-9]+[\.\)]|Q\d*[:\.])\s*/i, '')
-        .trim();
+      const qStripRegex = /^(?:[•●▪▸►➤❖\-*]\s*)?(?:\(?\s*Q?\s*(?:\d{1,4}|[০-৯]{1,4})\s*[\.\)\।:]|\(?Q\d*[:\.\)])\s*/i;
+      let qText = parsedMcq.questionPrefix.replace(qStripRegex, '').trim();
 
       if (!qText && blkLines[0]) {
-        qText = blkLines[0]
-          .replace(/^(\d+[\.\)]|[০-৯0-9]+[\.\)]|Q\d*[:\.])\s*/i, '')
-          .trim();
+        qText = blkLines[0].replace(qStripRegex, '').trim();
       }
 
       const options = parsedMcq.options.map(stripLeadingOptionMarker);
@@ -560,9 +577,9 @@ export function parseRawContentToItems(
         }
         const finalOpts = options.slice(0, 4);
 
-        // Bind bulk explanation if provided serial-wise
-        const qNum = idx + 1;
-        const bulkEntry = bulkExpMap.get(qNum);
+        // Bind bulk explanation using explicit question number first, then sequential index
+        const qNum = explicitQNum ?? (idx + 1);
+        const bulkEntry = bulkExpMap.get(qNum) ?? bulkExpMap.get(idx + 1);
 
         let finalCorrectIndex = parsedMcq.correctIndex;
         if (bulkEntry) {
@@ -574,7 +591,7 @@ export function parseRawContentToItems(
             else if (/^[Aক1১]/.test(valUpper)) finalCorrectIndex = 0;
           } else if (bulkEntry.raw) {
             const cleanBulkAns = stripLeadingOptionMarker(
-              bulkEntry.raw.replace(/^(?:উত্তর(?:\s*মালা)?|সঠিক(?:\s*উত্তর)?|ans(?:wer)?)\s*[:\-\.\]]*\s*/i, '')
+              bulkEntry.raw.replace(/^(?:উত্তর(?:\s*মালা)?|সঠিক(?:\s*উত্তর)?|ans(?:wer)?)\s*[:ঃ\-\=\.\]]*\s*/i, '')
             ).toLowerCase();
             const matchedOptIdx = finalOpts.findIndex((o) => {
               const oc = stripLeadingOptionMarker(o).toLowerCase();
@@ -903,18 +920,21 @@ export function parseCqContentToItems(
 export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
   language,
   packs,
+  libraryBooks = [],
   creatorUser = null,
   cloudSyncReady = false,
   initialTab,
   onSavePack,
   onDeletePack,
+  onSaveLibraryBook,
+  onDeleteLibraryBook,
   onClose,
 }) => {
   const isBn = language === 'bn';
 
   // Navigation tab in Creator Studio
   const [studioTab, setStudioTab] = useState<
-    'editor' | 'ai' | 'settings' | 'attendance' | 'results' | 'notice'
+    'editor' | 'ai' | 'settings' | 'attendance' | 'results' | 'notice' | 'library'
   >(initialTab || 'editor');
 
   useEffect(() => {
@@ -980,6 +1000,28 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
   const [previewItems, setPreviewItems] = useState<CreatorQuestionItem[]>([]);
   const [statusMsg, setStatusMsg] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
   const [ocrBusy, setOcrBusy] = useState(false);
+
+  // Track last converted signature & manual preview edits so edited rawText always publishes fresh items
+  const lastParsedSigRef = useRef<string>('');
+  const manualPreviewEditedRef = useRef<boolean>(false);
+
+  // Library Book Upload & Manager States (Class 6-12)
+  const [libBookId, setLibBookId] = useState<string | null>(null);
+  const [libBookCreatedAt, setLibBookCreatedAt] = useState<number | null>(null);
+  const [libTitle, setLibTitle] = useState('');
+  const [libAuthor, setLibAuthor] = useState('NCTB / ZIHNORA');
+  const [libGrade, setLibGrade] = useState<LibraryClassGrade>('9');
+  const [libSubject, setLibSubject] = useState('Physics');
+  const [libCategory, setLibCategory] = useState('Textbook');
+  const [libAccent, setLibAccent] = useState('#5d83f5');
+  const [libPages, setLibPages] = useState('160');
+  const [libFileUrl, setLibFileUrl] = useState('');
+  const [libFileDataUrl, setLibFileDataUrl] = useState<string | undefined>(undefined);
+  const [libFileName, setLibFileName] = useState('');
+  const [libSummary, setLibSummary] = useState('');
+  const [libNotes, setLibNotes] = useState('');
+  const [libSearch, setLibSearch] = useState('');
+  const [libGradeFilter, setLibGradeFilter] = useState<'ALL' | LibraryClassGrade>('ALL');
 
   // Exam Settings & Auto Schedule Window
   const [examDuration, setExamDuration] = useState<number>(30);
@@ -1297,9 +1339,35 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
     void deleteAudioNoteFromFirestore(noteId, creatorUser);
   };
 
+  // Auto-sync rawText + bulkExplanationsText into preview when creator pastes without manual preview edits
+  useEffect(() => {
+    const sig = `${contentType}\0${rawText}\0${bulkExplanationsText}`;
+    if (!rawText.trim()) {
+      if (!manualPreviewEditedRef.current && previewItems.length > 0) {
+        setPreviewItems([]);
+        lastParsedSigRef.current = sig;
+      }
+      return;
+    }
+    if (manualPreviewEditedRef.current || sig === lastParsedSigRef.current) return;
+    const timer = window.setTimeout(() => {
+      const parsed = parseRawContentToItems(rawText, contentType, bulkExplanationsText);
+      if (parsed.length > 0) {
+        setPreviewItems(parsed);
+        lastParsedSigRef.current = sig;
+        if (!packId && contentType === 'mcq' && parsed.length > 40) {
+          setPackMode('study');
+        }
+      }
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [rawText, bulkExplanationsText, contentType, packId]);
+
   // Handle parsing text into preview items
   const handleAutoConvert = () => {
     const parsed = parseRawContentToItems(rawText, contentType, bulkExplanationsText);
+    manualPreviewEditedRef.current = false;
+    lastParsedSigRef.current = `${contentType}\0${rawText}\0${bulkExplanationsText}`;
     setPreviewItems(parsed);
     if (parsed.length > 0) {
       if (!packId && contentType === 'mcq' && parsed.length > 40) {
@@ -1694,6 +1762,7 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
 
   // Inline Preview Item Updates
   const handleUpdateItemQuestion = (index: number, newQuestion: string) => {
+    manualPreviewEditedRef.current = true;
     setPreviewItems((prev) => {
       const next = [...prev];
       next[index] = { ...next[index], question: newQuestion };
@@ -1702,6 +1771,7 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
   };
 
   const handleUpdateItemOption = (itemIndex: number, optionIndex: number, newText: string) => {
+    manualPreviewEditedRef.current = true;
     setPreviewItems((prev) => {
       const next = [...prev];
       const curOptions = [...(next[itemIndex].options || ['', '', '', ''])];
@@ -1716,6 +1786,7 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
   };
 
   const handleSetCorrectIndex = (itemIndex: number, correctIdx: number) => {
+    manualPreviewEditedRef.current = true;
     setPreviewItems((prev) => {
       const next = [...prev];
       const curOptions = next[itemIndex].options || [];
@@ -1729,6 +1800,7 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
   };
 
   const handleUpdateItemAnswer = (itemIndex: number, newAnswer: string) => {
+    manualPreviewEditedRef.current = true;
     setPreviewItems((prev) => {
       const next = [...prev];
       next[itemIndex] = { ...next[itemIndex], answer: newAnswer };
@@ -1737,6 +1809,7 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
   };
 
   const handleUpdateItemSubQuestions = (itemIndex: number, rawLines: string) => {
+    manualPreviewEditedRef.current = true;
     setPreviewItems((prev) => {
       const next = [...prev];
       const lines = rawLines.split('\n').map((l) => l.trim()).filter(Boolean);
@@ -1749,6 +1822,7 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
   };
 
   const handleUpdateItemExplanation = (itemIndex: number, newExp: string) => {
+    manualPreviewEditedRef.current = true;
     setPreviewItems((prev) => {
       const next = [...prev];
       next[itemIndex] = { ...next[itemIndex], explanation: newExp };
@@ -1757,10 +1831,12 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
   };
 
   const handleDeleteItem = (index: number) => {
+    manualPreviewEditedRef.current = true;
     setPreviewItems((prev) => prev.filter((_, i) => i !== index));
   };
 
   const handleAddNewEmptyItem = () => {
+    manualPreviewEditedRef.current = true;
     const labels = getCqPartLabels(subject);
     const defaultSubs = labels.map((l) => `${l}) ...`);
     const defaultCqAnswer = labels.map((l) => `${l}. সমাধান:\n...`).join('\n\n');
@@ -1788,6 +1864,8 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
   };
 
   const handleResetEditor = () => {
+    manualPreviewEditedRef.current = false;
+    lastParsedSigRef.current = '';
     setPackId(null);
     setEditingCreatedAt(null);
     setTitle('');
@@ -1806,10 +1884,13 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
   // Publish / Save Pack
   const handlePublishPack = (forcedStatus?: 'published' | 'draft') => {
     const finalStatus = forcedStatus || packStatus;
-    const rawItems =
-      previewItems.length > 0
-        ? previewItems
-        : parseRawContentToItems(rawText, contentType, bulkExplanationsText);
+    const currentSig = `${contentType}\0${rawText}\0${bulkExplanationsText}`;
+    const shouldReparse =
+      previewItems.length === 0 ||
+      (!manualPreviewEditedRef.current && rawText.trim().length > 0 && currentSig !== lastParsedSigRef.current);
+    const rawItems = shouldReparse
+      ? parseRawContentToItems(rawText, contentType, bulkExplanationsText)
+      : previewItems;
 
     const items = rawItems.map((it) => {
       if (contentType !== 'cq' && it.type !== 'cq') return it;
@@ -2141,7 +2222,107 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
   };
 
   const isDataSheetTab =
-    studioTab === 'attendance' || studioTab === 'results' || studioTab === 'notice';
+    studioTab === 'attendance' || studioTab === 'results' || studioTab === 'notice' || studioTab === 'library';
+
+  const handleLibraryFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setLibFileName(file.name);
+    if (!libTitle.trim()) {
+      setLibTitle(file.name.replace(/\.[^.]+$/, ''));
+    }
+
+    if (file.name.toLowerCase().endsWith('.txt') || file.name.toLowerCase().endsWith('.md')) {
+      try {
+        const text = await file.text();
+        setLibNotes(text.slice(0, 145_000));
+        setLibFileDataUrl(undefined);
+        setStatusMsg({
+          text: isBn ? `${file.name} বইয়ের পাঠ্যবস্তু হিসেবে লোড হয়েছে!` : `Loaded text content from ${file.name}!`,
+          type: 'success',
+        });
+      } catch {
+        setStatusMsg({ text: isBn ? 'ফাইল পড়া যায়নি।' : 'Could not read text file.', type: 'error' });
+      }
+      return;
+    }
+
+    if (file.size > 480 * 1024) {
+      setStatusMsg({
+        text: isBn
+          ? '৪৮০ KB-এর বড় PDF সরাসরি ক্লাউডে রাখা যাবে না — অনুগ্রহ করে Google Drive / PDF লিংক দিন অথবা .txt/.md ফাইল দিন।'
+          : 'PDFs over 480KB cannot be stored directly in Firestore. Paste a Google Drive / PDF URL or upload a .txt/.md chapter file.',
+        type: 'error',
+      });
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || '');
+      if (result.length <= 680_000) {
+        setLibFileDataUrl(result);
+        setStatusMsg({
+          text: isBn ? `${file.name} সরাসরি ক্লাউড আপলোডের জন্য প্রস্তুত!` : `${file.name} ready for direct cloud publish!`,
+          type: 'success',
+        });
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handlePublishLibraryBook = () => {
+    if (!onSaveLibraryBook) return;
+    if (!libTitle.trim() || !libSubject.trim()) {
+      setStatusMsg({
+        text: isBn ? 'বইয়ের নাম ও বিষয় দিন।' : 'Please enter book title and subject.',
+        type: 'error',
+      });
+      return;
+    }
+    if (!libFileUrl.trim() && !libFileDataUrl && !libNotes.trim()) {
+      setStatusMsg({
+        text: isBn
+          ? 'PDF/Drive লিংক, ফাইল আপলোড অথবা পড়ার টেক্সট দিন।'
+          : 'Provide a PDF/Drive link, upload a small PDF, or add readable text.',
+        type: 'error',
+      });
+      return;
+    }
+    const nowMs = Date.now();
+    const book: LibraryBook = {
+      id: libBookId || `lib-${nowMs}`,
+      title: libTitle.trim(),
+      author: libAuthor.trim() || 'NCTB / ZIHNORA',
+      classGrade: libGrade,
+      subject: libSubject.trim(),
+      category: libCategory.trim() || 'Textbook',
+      coverAccent: libAccent,
+      fileUrl: libFileUrl.trim(),
+      ...(libFileDataUrl ? { fileDataUrl: libFileDataUrl } : {}),
+      ...(libNotes.trim() ? { chapterNotes: libNotes.trim() } : {}),
+      summary: libSummary.trim() || (isBn ? `শ্রেণি ${libGrade} — ${libSubject} পাঠ্যবই ও সহায়ক গ্রন্থ।` : `Class ${libGrade} ${libSubject} academic book.`),
+      pagesCount: Math.max(1, parseInt(libPages, 10) || 120),
+      createdAt: libBookCreatedAt || nowMs,
+      updatedAt: nowMs,
+    };
+    onSaveLibraryBook(book);
+    setLibBookId(null);
+    setLibBookCreatedAt(null);
+    setLibTitle('');
+    setLibFileUrl('');
+    setLibFileDataUrl(undefined);
+    setLibFileName('');
+    setLibSummary('');
+    setLibNotes('');
+    setStatusMsg({
+      text: isBn
+        ? `📚 ক্লাস ${libGrade}-এর বই "${book.title}" সফলভাবে লাইব্রেরিতে যুক্ত হয়েছে!`
+        : `📚 Published "${book.title}" to Class ${libGrade} Library!`,
+      type: 'success',
+    });
+  };
 
   const sortedMeritRows = useMemo(
     () =>
@@ -2276,6 +2457,18 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
             >
               <Megaphone className="w-3.5 h-3.5" />
               <span>{isBn ? 'লাইভ নোটিশ' : 'Live Notice'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setStudioTab('library')}
+              className="px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              style={{
+                background: studioTab === 'library' ? 'var(--fm-accent)' : 'transparent',
+                color: studioTab === 'library' ? 'var(--fm-accent-text)' : 'var(--fm-muted)',
+              }}
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              <span>{isBn ? `লাইব্রেরি বই (${libraryBooks.length})` : `Library Books (${libraryBooks.length})`}</span>
             </button>
           </div>
 
@@ -3493,6 +3686,301 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                     {isBn ? '✨ সবার কাছে আপডেট মেসেজ পাঠান' : '✨ Broadcast Changelog Live'}
                   </span>
                 </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 7: Class 6-12 Animated Library Book Uploader */}
+        {studioTab === 'library' && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <div className="lg:col-span-7 p-4 sm:p-5 rounded-2xl border space-y-3.5" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-display font-extrabold text-sm" style={{ color: 'var(--fm-gold)' }}>
+                  <BookOpen className="w-4 h-4" />
+                  <span>{isBn ? 'ক্লাস ৬–১২ লাইব্রেরি বই আপলোড' : 'Upload Class 6–12 Library Book'}</span>
+                </div>
+                {libBookId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLibBookId(null);
+                      setLibBookCreatedAt(null);
+                      setLibTitle('');
+                      setLibFileUrl('');
+                      setLibFileDataUrl(undefined);
+                      setLibFileName('');
+                      setLibSummary('');
+                      setLibNotes('');
+                    }}
+                    className="fm-btn-secondary px-2.5 py-1 text-[11px] cursor-pointer"
+                  >
+                    {isBn ? '+ নতুন বই' : '+ New Book'}
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--fm-muted)' }}>
+                    {isBn ? 'বইয়ের শিরোনাম' : 'Book Title'}
+                  </label>
+                  <input
+                    type="text"
+                    value={libTitle}
+                    onChange={(e) => setLibTitle(e.target.value)}
+                    placeholder={isBn ? 'যেমন: পদার্থবিজ্ঞান ১ম পত্র (HSC)' : 'e.g. Physics 1st Paper (HSC)'}
+                    className="fm-input w-full px-3 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--fm-muted)' }}>
+                    {isBn ? 'লেখক / প্রকাশনী' : 'Author / Publisher'}
+                  </label>
+                  <input
+                    type="text"
+                    value={libAuthor}
+                    onChange={(e) => setLibAuthor(e.target.value)}
+                    placeholder="NCTB / Shahjahan Tapan"
+                    className="fm-input w-full px-3 py-2 text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--fm-muted)' }}>
+                    {isBn ? 'শ্রেণি (Class)' : 'Class'}
+                  </label>
+                  <select
+                    value={libGrade}
+                    onChange={(e) => setLibGrade(e.target.value as LibraryClassGrade)}
+                    className="fm-input w-full px-2.5 py-2 text-xs font-bold"
+                  >
+                    <option value="6">{isBn ? '৬ষ্ঠ শ্রেণি' : 'Class 6'}</option>
+                    <option value="7">{isBn ? '৭ম শ্রেণি' : 'Class 7'}</option>
+                    <option value="8">{isBn ? '৮ম শ্রেণি' : 'Class 8'}</option>
+                    <option value="9">{isBn ? '৯ম শ্রেণি' : 'Class 9'}</option>
+                    <option value="10">{isBn ? '১০ম (SSC)' : 'Class 10 (SSC)'}</option>
+                    <option value="11">{isBn ? 'একাদশ (HSC)' : 'Class 11 (HSC)'}</option>
+                    <option value="12">{isBn ? 'দ্বাদশ (HSC)' : 'Class 12 (HSC)'}</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--fm-muted)' }}>
+                    {isBn ? 'বিষয়' : 'Subject'}
+                  </label>
+                  <input
+                    type="text"
+                    value={libSubject}
+                    onChange={(e) => setLibSubject(e.target.value)}
+                    placeholder="Physics / Math / Bangla"
+                    className="fm-input w-full px-2.5 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--fm-muted)' }}>
+                    {isBn ? 'ধরন' : 'Category'}
+                  </label>
+                  <select
+                    value={libCategory}
+                    onChange={(e) => setLibCategory(e.target.value)}
+                    className="fm-input w-full px-2.5 py-2 text-xs font-bold"
+                  >
+                    <option value="Textbook">{isBn ? 'পাঠ্যবই (NCTB)' : 'Textbook'}</option>
+                    <option value="Board Guide">{isBn ? 'গাইড ও টেস্ট পেপার' : 'Guide & Model Test'}</option>
+                    <option value="Formula Book">{isBn ? 'সূত্র ও শর্ট নোট' : 'Formula & Notes'}</option>
+                    <option value="Reference">{isBn ? 'রেফারেন্স বই' : 'Reference Book'}</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--fm-muted)' }}>
+                    {isBn ? 'পৃষ্ঠা' : 'Pages'}
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={5000}
+                    value={libPages}
+                    onChange={(e) => setLibPages(e.target.value)}
+                    className="fm-input w-full px-2.5 py-2 text-xs font-mono-num"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-bold" style={{ color: 'var(--fm-muted)' }}>
+                    {isBn ? 'কভার রঙ:' : 'Cover Color:'}
+                  </span>
+                  {['#5d83f5', '#0ea5e9', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6'].map((hex) => (
+                    <button
+                      key={hex}
+                      type="button"
+                      onClick={() => setLibAccent(hex)}
+                      className="w-5 h-5 rounded-full cursor-pointer border-2 transition-transform"
+                      style={{
+                        background: hex,
+                        borderColor: libAccent === hex ? '#ffffff' : 'transparent',
+                        transform: libAccent === hex ? 'scale(1.15)' : 'scale(1)',
+                      }}
+                      aria-label={`Select cover color ${hex}`}
+                    />
+                  ))}
+                </div>
+                <label className="fm-btn-secondary px-3 py-1.5 text-[11px] font-bold flex items-center gap-1.5 cursor-pointer">
+                  <Upload className="w-3.5 h-3.5" style={{ color: 'var(--fm-cyan)' }} />
+                  <span>{isBn ? 'PDF (<=480KB) / .txt/.md আপলোড' : 'Upload PDF / .txt / .md'}</span>
+                  <input
+                    type="file"
+                    accept=".pdf,.txt,.md"
+                    onChange={handleLibraryFileSelect}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+
+              {libFileName && (
+                <div className="text-[11px] font-semibold" style={{ color: 'var(--fm-green)' }}>
+                  ✓ {libFileName}
+                </div>
+              )}
+
+              <div>
+                <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--fm-muted)' }}>
+                  {isBn ? 'PDF / Google Drive ডিরেক্ট লিংক (বড় বইয়ের জন্য)' : 'PDF / Google Drive Link (for large books)'}
+                </label>
+                <input
+                  type="url"
+                  value={libFileUrl}
+                  onChange={(e) => setLibFileUrl(e.target.value)}
+                  placeholder="https://drive.google.com/file/d/... বা NCTB PDF URL"
+                  className="fm-input w-full px-3 py-2 text-xs"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--fm-muted)' }}>
+                  {isBn ? 'বইয়ের সংক্ষিপ্ত বিবরণ' : 'Book Summary'}
+                </label>
+                <textarea
+                  rows={2}
+                  value={libSummary}
+                  onChange={(e) => setLibSummary(e.target.value)}
+                  placeholder={isBn ? 'অধ্যায়সমূহ বা পরীক্ষার গুরুত্ব লিখুন...' : 'Key chapters and exam focus...'}
+                  className="fm-input w-full px-3 py-2 text-xs"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--fm-muted)' }}>
+                  {isBn ? 'অ্যাপের ভেতরে সরাসরি পড়ার অধ্যায়/নোট টেক্সট (ঐচ্ছিক)' : 'In-App Readable Chapter Text (Optional)'}
+                </label>
+                <textarea
+                  rows={4}
+                  value={libNotes}
+                  onChange={(e) => setLibNotes(e.target.value)}
+                  placeholder={isBn ? 'এখানে বইয়ের অধ্যায় বা সূত্র পেস্ট করলে ছাত্ররা অ্যাপের ভেতরেই সুন্দরভাবে পড়তে পারবে...' : 'Paste readable chapters or study highlights for built-in reader...'}
+                  className="fm-input w-full px-3 py-2 text-xs"
+                />
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={handlePublishLibraryBook}
+                  className="fm-btn-primary px-5 py-2 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>{libBookId ? (isBn ? 'বই আপডেট করুন' : 'Update Book') : (isBn ? 'লাইব্রেরিতে পাবলিশ করুন' : 'Publish to Library')}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="lg:col-span-5 p-4 rounded-2xl border space-y-3" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-extrabold" style={{ color: 'var(--fm-text)' }}>
+                  {isBn ? `প্রকাশিত বই (${libraryBooks.length})` : `Published Books (${libraryBooks.length})`}
+                </h3>
+                <select
+                  value={libGradeFilter}
+                  onChange={(e) => setLibGradeFilter(e.target.value as 'ALL' | LibraryClassGrade)}
+                  className="fm-input px-2 py-1 text-[11px] font-bold"
+                >
+                  <option value="ALL">{isBn ? 'সব শ্রেণি' : 'All Classes'}</option>
+                  {(['6', '7', '8', '9', '10', '11', '12'] as LibraryClassGrade[]).map((g) => (
+                    <option key={g} value={g}>{isBn ? `শ্রেণি ${g}` : `Class ${g}`}</option>
+                  ))}
+                </select>
+              </div>
+              <input
+                type="text"
+                value={libSearch}
+                onChange={(e) => setLibSearch(e.target.value)}
+                placeholder={isBn ? 'বই খুঁজুন...' : 'Search books...'}
+                className="fm-input w-full px-3 py-1.5 text-xs"
+              />
+              <div className="space-y-2 max-h-[420px] overflow-y-auto pr-1">
+                {libraryBooks
+                  .filter((b) => libGradeFilter === 'ALL' || b.classGrade === libGradeFilter)
+                  .filter((b) => !libSearch.trim() || b.title.toLowerCase().includes(libSearch.toLowerCase()) || b.subject.toLowerCase().includes(libSearch.toLowerCase()))
+                  .map((b) => (
+                    <div
+                      key={b.id}
+                      className="p-3 rounded-xl border flex items-center justify-between gap-2"
+                      style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
+                    >
+                      <div className="min-w-0 flex items-center gap-2.5">
+                        <span className="w-2.5 h-8 rounded-full shrink-0" style={{ background: b.coverAccent }} />
+                        <div className="min-w-0">
+                          <div className="text-xs font-extrabold truncate">{b.title}</div>
+                          <div className="text-[10px] truncate" style={{ color: 'var(--fm-muted)' }}>
+                            Class {b.classGrade} · {b.subject} · {b.category}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLibBookId(b.id);
+                            setLibBookCreatedAt(b.createdAt);
+                            setLibTitle(b.title);
+                            setLibAuthor(b.author);
+                            setLibGrade(b.classGrade);
+                            setLibSubject(b.subject);
+                            setLibCategory(b.category);
+                            setLibAccent(b.coverAccent);
+                            setLibPages(String(b.pagesCount || 120));
+                            setLibFileUrl(b.fileUrl || '');
+                            setLibFileDataUrl(b.fileDataUrl);
+                            setLibSummary(b.summary || '');
+                            setLibNotes(b.chapterNotes || '');
+                          }}
+                          className="p-1.5 rounded-lg cursor-pointer hover:opacity-80"
+                          style={{ color: 'var(--fm-cyan)' }}
+                          title={isBn ? 'এডিট' : 'Edit'}
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </button>
+                        {onDeleteLibraryBook && (
+                          <button
+                            type="button"
+                            onClick={() => onDeleteLibraryBook(b.id)}
+                            className="p-1.5 rounded-lg text-rose-400 hover:text-rose-300 cursor-pointer"
+                            title={isBn ? 'ডিলিট' : 'Delete'}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                {libraryBooks.length === 0 && (
+                  <div className="p-4 text-center text-xs" style={{ color: 'var(--fm-muted)' }}>
+                    {isBn ? 'এখনো কোনো বই আপলোড করা হয়নি। বাম পাশ থেকে প্রথম বই আপলোড করুন!' : 'No custom cloud books uploaded yet.'}
+                  </div>
+                )}
               </div>
             </div>
           </div>

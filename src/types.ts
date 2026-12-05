@@ -3,6 +3,8 @@ export type NavSection =
   | 'focus'
   | 'salah'
   | 'planner'
+  | 'exam'
+  | 'library'
   | 'life'
   | 'ai'
   | 'insights'
@@ -367,6 +369,26 @@ export interface BookItem {
   totalPages: number;
   currentPage: number;
   status: 'reading' | 'completed' | 'wishlist';
+  updatedAt: number;
+}
+
+export type LibraryClassGrade = '6' | '7' | '8' | '9' | '10' | '11' | '12';
+
+export interface LibraryBook {
+  id: string;
+  title: string;
+  author: string;
+  classGrade: LibraryClassGrade;
+  subject: string;
+  category: string;
+  coverAccent: string;
+  fileUrl: string;
+  fileDataUrl?: string;
+  chapterNotes?: string;
+  summary: string;
+  pagesCount?: number;
+  authorUid?: string;
+  createdAt: number;
   updatedAt: number;
 }
 

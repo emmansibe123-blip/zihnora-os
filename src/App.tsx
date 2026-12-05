@@ -6,6 +6,7 @@ import {
   Bell,
   BookOpen,
   CheckCheck,
+  ClipboardCheck,
   Command,
   FileCheck2,
   Home,
@@ -41,6 +42,7 @@ import type {
   FocusmateState,
   HabitDefinition,
   JournalEntry,
+  LibraryBook,
   LocalAccount,
   MistakeEntry,
   MockTestResult,
@@ -127,23 +129,28 @@ import { ZIHNORA_VERSION, ZIHNORA_VERSION_HIGHLIGHTS } from './data/version';
 import { AppUpdatePopup, type AppUpdateNotificationPayload } from './components/AppUpdatePopup';
 import { CreatorContentPopup, markCreatorPackSeen } from './components/CreatorContentPopup';
 import { CreatorStudioModal } from './components/CreatorStudioModal';
+import { LibraryHub } from './components/LibraryHub';
 import { FloatingScroller } from './components/FloatingScroller';
 import { ScientificCalculator } from './components/ScientificCalculator';
 import { DigitalScholarIdCard } from './components/DigitalScholarIdCard';
+import { triggerCelebrateConfetti } from './utils/confetti';
 import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
 import {
   auth,
   consumeGoogleRedirectResult,
   deleteCreatorPackFromFirestore,
+  deleteLibraryBookFromFirestore,
   isVerifiedCreatorUser,
   loadFullWorkspaceFromFirestore,
   publishCreatorPackToFirestore,
+  publishLibraryBookToFirestore,
   recordStudentAttendanceLogin,
   recordStudentAttendanceLogout,
   signOutFirebase,
   subscribeCreatorPacks,
   subscribeCustomBatches,
   subscribeExamResults,
+  subscribeLibraryBooks,
   subscribeLiveAnnouncement,
   subscribeMyExamResults,
   subscribeScholarLeaderboard,
@@ -215,8 +222,9 @@ export default function App() {
   const [scholarCardOpen, setScholarCardOpen] = useState(false);
   const [creatorStudioOpen, setCreatorStudioOpen] = useState(false);
   const [creatorStudioInitialTab, setCreatorStudioInitialTab] = useState<
-    'editor' | 'results' | 'notice' | undefined
+    'editor' | 'results' | 'notice' | 'library' | undefined
   >(undefined);
+  const [libraryBooks, setLibraryBooks] = useState<LibraryBook[]>([]);
   const [creatorExamResults, setCreatorExamResults] = useState<ExamResultRecord[]>([]);
   const [scholarRows, setScholarRows] = useState<ScholarLeaderboardEntry[]>([]);
   const [newExamToast, setNewExamToast] = useState<ExamResultRecord | null>(null);
@@ -309,6 +317,33 @@ export default function App() {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [toggleDesktopSidebar]);
+
+  // 2026 Liquid Glass Cursor Spotlight CSS Variables (zero React re-renders, desktop fine-pointer only)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (!window.matchMedia('(pointer: fine)').matches) return;
+    if (state.settings.reducedMotion) return;
+    let rafId = 0;
+    let lastX = 0;
+    let lastY = 0;
+    const updateVars = () => {
+      rafId = 0;
+      document.documentElement.style.setProperty('--spotlight-x', `${lastX}px`);
+      document.documentElement.style.setProperty('--spotlight-y', `${lastY}px`);
+    };
+    const onMove = (e: MouseEvent) => {
+      lastX = e.clientX;
+      lastY = e.clientY;
+      if (!rafId) {
+        rafId = window.requestAnimationFrame(updateVars);
+      }
+    };
+    window.addEventListener('mousemove', onMove, { passive: true });
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [state.settings.reducedMotion]);
 
   const triggeredAdhanRef = useRef<Set<string>>(new Set());
 
@@ -484,11 +519,20 @@ export default function App() {
         }
       }
     });
+    const unsubLibraryBooks = subscribeLibraryBooks(
+      (books) => {
+        setLibraryBooks(books);
+      },
+      (err) => {
+        console.error('Library books sync error:', err);
+      }
+    );
     return () => {
       unsubPacks();
       unsubBatches();
       unsubScholarRows();
       unsubLiveNotice();
+      unsubLibraryBooks();
     };
   }, [fbUser, pushNotification]);
 
@@ -538,7 +582,7 @@ export default function App() {
           actionLabel: langBn ? 'ফলাফল ও কার্ড দেখুন' : 'View Result Card',
           action: () => {
             setStudyTargetPackId(newlyPublished.packId);
-            setActiveNav('planner');
+            setActiveNav('exam');
             setNotifDrawerOpen(false);
           },
         });
@@ -1476,6 +1520,22 @@ export default function App() {
     return true;
   }, []);
 
+  const routeToPackSection = useCallback((packId: string) => {
+    setStudyTargetPackId(packId);
+    if (packId.startsWith('__live_exams__')) {
+      setActiveNav('exam');
+      return;
+    }
+    const matched = latestStateRef.current.creatorPacks.find((p) => p.id === packId);
+    const isStudySheet =
+      matched &&
+      (matched.packMode === 'study' ||
+        (!matched.packMode && (matched.contentType !== 'mcq' || matched.items.length > 40)) ||
+        matched.contentType === 'sq' ||
+        matched.contentType === 'note');
+    setActiveNav(isStudySheet ? 'planner' : 'exam');
+  }, []);
+
   const handleSaveCreatorPack = useCallback(
     (pack: CreatorContentPack) => {
       const stamp = pack.updatedAt || Date.now();
@@ -1501,8 +1561,7 @@ export default function App() {
           read: false,
           actionLabel: langBn ? 'এক্সাম সেন্টারে দেখুন' : 'Open in Exam Hub',
           action: () => {
-            setStudyTargetPackId(pack.id);
-            setActiveNav('planner');
+            routeToPackSection(pack.id);
             setNotifDrawerOpen(false);
           },
         });
@@ -1513,7 +1572,7 @@ export default function App() {
         });
       }
     },
-    [fbUser, pushNotification]
+    [fbUser, pushNotification, routeToPackSection]
   );
 
   const handleDeleteCreatorPack = useCallback(
@@ -1526,6 +1585,29 @@ export default function App() {
         void deleteCreatorPackFromFirestore(id, fbUser).catch((err) => {
           console.error(err);
         });
+      }
+    },
+    [fbUser]
+  );
+
+  const handleSaveLibraryBook = useCallback(
+    async (book: LibraryBook) => {
+      setLibraryBooks((prev) => {
+        const exists = prev.some((b) => b.id === book.id);
+        return exists ? prev.map((b) => (b.id === book.id ? book : b)) : [book, ...prev];
+      });
+      if (fbUser && isVerifiedCreatorUser(fbUser)) {
+        await publishLibraryBookToFirestore(book, fbUser);
+      }
+    },
+    [fbUser]
+  );
+
+  const handleDeleteLibraryBook = useCallback(
+    async (id: string) => {
+      setLibraryBooks((prev) => prev.filter((b) => b.id !== id));
+      if (fbUser && isVerifiedCreatorUser(fbUser)) {
+        await deleteLibraryBookFromFirestore(id, fbUser);
       }
     },
     [fbUser]
@@ -1608,6 +1690,10 @@ export default function App() {
   };
 
   const handleToggleTask = useCallback((taskId: string) => {
+    const targetBefore = latestStateRef.current.tasks.find((t) => t.id === taskId);
+    if (targetBefore && !targetBefore.done) {
+      triggerCelebrateConfetti();
+    }
     setState((prev) => {
       const target = prev.tasks.find((t) => t.id === taskId);
       if (!target) return prev;
@@ -2341,7 +2427,7 @@ export default function App() {
               }}
               onOpenLiveExamHall={() => {
                 setStudyTargetPackId(`__live_exams__:${Date.now()}`);
-                setActiveNav('planner');
+                setActiveNav('exam');
               }}
             />
           )}
@@ -2448,9 +2534,14 @@ export default function App() {
             />
           )}
 
-          {activeNav === 'planner' && (
+          {(activeNav === 'planner' || activeNav === 'exam') && (
             <StudyPlanner
               state={state}
+              sectionMode={activeNav === 'exam' ? 'exam' : 'planner'}
+              onNavigateToExam={() => {
+                setStudyTargetPackId(`__live_exams__:${Date.now()}`);
+                setActiveNav('exam');
+              }}
               onAddTask={(title, subject, priority: PriorityLevel, date, recurring = 'none') =>
                 setState((prev) => ({
                   ...prev,
@@ -2720,6 +2811,18 @@ export default function App() {
             />
           )}
 
+          {activeNav === 'library' && (
+            <LibraryHub
+              language={state.settings.language}
+              books={libraryBooks}
+              isAdmin={isAdmin}
+              onOpenCreatorLibraryUpload={() => {
+                setCreatorStudioInitialTab('library');
+                setCreatorStudioOpen(true);
+              }}
+            />
+          )}
+
           {activeNav === 'ai' && (
             <AIAssistant
               state={state}
@@ -2804,9 +2907,11 @@ export default function App() {
           {activeNav === 'life' && (
             <LifeManager
               state={state}
-              onToggleHabitToday={(habitId) =>
+              onToggleHabitToday={(habitId) => {
+                const key = getDateKey();
+                const existsBefore = (latestStateRef.current.habitLogs[key] ?? []).includes(habitId);
+                if (!existsBefore) triggerCelebrateConfetti();
                 setState((prev) => {
-                  const key = getDateKey();
                   const cur = prev.habitLogs[key] ?? [];
                   const exists = cur.includes(habitId);
                   return {
@@ -2817,8 +2922,8 @@ export default function App() {
                       [key]: exists ? cur.filter((id) => id !== habitId) : [...cur, habitId],
                     },
                   };
-                })
-              }
+                });
+              }}
               onAddHabit={(habit: Omit<HabitDefinition, 'id' | 'createdAt'>) =>
                 setState((prev) => ({
                   ...prev,
@@ -3006,16 +3111,12 @@ export default function App() {
         </footer>
         <FloatingScroller language={state.settings.language} />
 
-        {/* Fixed Mobile Bottom Navigation Bar */}
+        {/* Floating 2026 Liquid Glass Dynamic Pill Mobile Navigation Bar */}
         <nav
           aria-label="Mobile quick navigation"
-          className="no-print fm-blur-panel md:hidden fixed bottom-0 left-0 right-0 z-40 border-t pb-safe"
-          style={{
-            background: 'var(--fm-sidebar)',
-            borderColor: 'var(--fm-line)',
-          }}
+          className="no-print md:hidden fixed bottom-2.5 left-3 right-3 z-40 rounded-2xl fm-dynamic-pill pb-safe"
         >
-          <div className="grid grid-cols-5 items-stretch max-w-lg mx-auto">
+          <div className="grid grid-cols-5 items-stretch max-w-lg mx-auto p-1 gap-1">
             {[
               {
                 id: 'dashboard' as NavSection,
@@ -3030,25 +3131,25 @@ export default function App() {
                 onTap: () => setActiveNav('focus'),
               },
               {
-                id: 'planner' as NavSection,
+                id: 'exam' as NavSection,
                 label: isBn ? 'এক্সাম' : 'Exams',
-                icon: <Award className="w-[18px] h-[18px]" />,
+                icon: <ClipboardCheck className="w-[18px] h-[18px]" />,
                 onTap: () => {
                   setStudyTargetPackId(`__live_exams__:${Date.now()}`);
-                  setActiveNav('planner');
+                  setActiveNav('exam');
                 },
+              },
+              {
+                id: 'library' as NavSection,
+                label: isBn ? 'লাইব্রেরি' : 'Library',
+                icon: <BookOpen className="w-[18px] h-[18px]" />,
+                onTap: () => setActiveNav('library'),
               },
               {
                 id: 'salah' as NavSection,
                 label: isBn ? 'সালাত' : 'Salah',
                 icon: <MoonStar className="w-[18px] h-[18px]" />,
                 onTap: () => setActiveNav('salah'),
-              },
-              {
-                id: 'ai' as NavSection,
-                label: 'AI',
-                icon: <Sparkles className="w-[18px] h-[18px]" />,
-                onTap: () => setActiveNav('ai'),
               },
             ].map((item) => {
               const active = activeNav === item.id;
@@ -3057,18 +3158,13 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={item.onTap}
-                  className="min-h-[50px] py-1.5 px-1 flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-colors relative"
+                  className="min-h-[48px] py-1.5 px-1 rounded-xl flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-all relative"
                   style={{
                     color: active ? 'var(--fm-accent)' : 'var(--fm-muted)',
                     background: active ? 'var(--fm-accent-soft)' : 'transparent',
+                    boxShadow: active ? 'inset 0 1px 0 rgba(255,255,255,0.16)' : 'none',
                   }}
                 >
-                  {active && (
-                    <span
-                      className="absolute top-0 left-4 right-4 h-[2px] rounded-full"
-                      style={{ background: 'var(--fm-accent)' }}
-                    />
-                  )}
                   {item.icon}
                   <span className="text-[10px] font-bold whitespace-nowrap">{item.label}</span>
                 </button>
@@ -3108,10 +3204,7 @@ export default function App() {
         language={state.settings.language}
         isAdmin={isAdmin}
         authReady={fbAuthReady}
-        onOpenPack={(targetId) => {
-          setActiveNav('planner');
-          setStudyTargetPackId(targetId);
-        }}
+        onOpenPack={(targetId) => routeToPackSection(targetId)}
         onContentAlert={(alert: CreatorContentAlert, isFromCreatorSelf) => {
           const langBn = latestStateRef.current.settings.language === 'bn';
           pushNotification({
@@ -3130,8 +3223,7 @@ export default function App() {
             actionLabel: langBn ? 'এখনই খুলুন' : 'Open Now',
             action: () => {
               markCreatorPackSeen(alert.packId, alert.timestamp);
-              setActiveNav('planner');
-              setStudyTargetPackId(alert.packId);
+              routeToPackSection(alert.packId);
               setNotifDrawerOpen(false);
             },
           });
@@ -3142,11 +3234,14 @@ export default function App() {
         <CreatorStudioModal
           language={state.settings.language}
           packs={state.creatorPacks}
+          libraryBooks={libraryBooks}
           creatorUser={fbUser}
           cloudSyncReady={Boolean(fbUser && isVerifiedCreatorUser(fbUser))}
           initialTab={creatorStudioInitialTab}
           onSavePack={handleSaveCreatorPack}
           onDeletePack={handleDeleteCreatorPack}
+          onSaveLibraryBook={handleSaveLibraryBook}
+          onDeleteLibraryBook={handleDeleteLibraryBook}
           onClose={() => {
             setCreatorStudioOpen(false);
             setCreatorStudioInitialTab(undefined);
@@ -3199,8 +3294,7 @@ export default function App() {
               onClick={() => {
                 const targetId = publishedResultToast.packId;
                 setPublishedResultToast(null);
-                setStudyTargetPackId(targetId);
-                setActiveNav('planner');
+                routeToPackSection(targetId);
               }}
               className="fm-btn-primary flex-1 py-2 px-3 text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
             >

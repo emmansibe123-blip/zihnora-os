@@ -660,12 +660,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
   const smartScore = useMemo(() => computeSmartProductivityScore(state), [state]);
 
-  const needsBackupReminder = useMemo(() => {
-    if (state.history.length < 3) return false;
-    if (!state.lastBackupAt) return true;
-    return Date.now() - state.lastBackupAt > 7 * 24 * 60 * 60 * 1000;
-  }, [state.history.length, state.lastBackupAt]);
-
   const getDailyArabicUrls = (ayah = dailyAyah): string[] => {
     if (ayah.id === 'ayah-103-1') {
       return [
@@ -1240,6 +1234,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onNavigate('library')}
+                className="fm-btn-secondary flex-1 py-2 px-3 text-xs flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <BookOpen className="w-3.5 h-3.5" style={{ color: 'var(--fm-cyan)' }} />
+                <span>{isBn ? 'লাইব্রেরি' : 'Library'}</span>
+              </button>
               <button
                 type="button"
                 onClick={() => onNavigate('ai')}

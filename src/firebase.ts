@@ -34,6 +34,8 @@ import type {
   CreatorQuestionItem,
   ExamLeaderboardEntry,
   FocusmateState,
+  LibraryBook,
+  LibraryClassGrade,
   ScholarLeaderboardEntry,
 } from './types';
 import { ZIHNORA_VERSION } from './data/version';
@@ -1613,4 +1615,125 @@ export function subscribeScholarLeaderboard(
     () => {}
   );
 }
+
+// =========================================================================
+// Class 6-12 Academic Library Books (/libraryBooks/{bookId})
+// =========================================================================
+const VALID_LIBRARY_GRADES = new Set<LibraryClassGrade>(['6', '7', '8', '9', '10', '11', '12']);
+
+export async function publishLibraryBookToFirestore(
+  book: LibraryBook,
+  user: User
+): Promise<void> {
+  if (!isVerifiedCreatorUser(user)) return;
+  const safeId = book.id.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 128);
+  const path = `libraryBooks/${safeId}`;
+  const bookRef = doc(db, 'libraryBooks', safeId);
+
+  const safeGrade: LibraryClassGrade = VALID_LIBRARY_GRADES.has(book.classGrade)
+    ? book.classGrade
+    : '9';
+
+  const safeDataUrl =
+    typeof book.fileDataUrl === 'string' && book.fileDataUrl.length > 0 && book.fileDataUrl.length <= 680_000
+      ? book.fileDataUrl
+      : undefined;
+
+  const safeNotes =
+    typeof book.chapterNotes === 'string' && book.chapterNotes.trim()
+      ? book.chapterNotes.trim().slice(0, 145_000)
+      : undefined;
+
+  const safePages =
+    typeof book.pagesCount === 'number' && Number.isFinite(book.pagesCount) && book.pagesCount >= 1
+      ? Math.min(5000, Math.round(book.pagesCount))
+      : undefined;
+
+  try {
+    const snap = await getDoc(bookRef);
+    const commonFields: Record<string, unknown> = {
+      title: String(book.title || 'Untitled Book').trim().slice(0, 180) || 'Untitled Book',
+      author: String(book.author || 'NCTB / ZIHNORA').trim().slice(0, 120) || 'NCTB / ZIHNORA',
+      classGrade: safeGrade,
+      subject: String(book.subject || 'General').trim().slice(0, 80) || 'General',
+      category: String(book.category || 'Textbook').trim().slice(0, 80) || 'Textbook',
+      coverAccent: String(book.coverAccent || '#5d83f5').trim().slice(0, 32) || '#5d83f5',
+      fileUrl: String(book.fileUrl || '').trim().slice(0, 1200),
+      summary: String(book.summary || '').trim().slice(0, 4000),
+      ...(safeDataUrl ? { fileDataUrl: safeDataUrl } : {}),
+      ...(safeNotes ? { chapterNotes: safeNotes } : {}),
+      ...(safePages ? { pagesCount: safePages } : {}),
+      updatedAt: serverTimestamp(),
+    };
+
+    if (!snap.exists()) {
+      await setDoc(bookRef, {
+        id: safeId,
+        ...commonFields,
+        authorUid: user.uid,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(bookRef, commonFields);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteLibraryBookFromFirestore(
+  bookId: string,
+  user: User
+): Promise<void> {
+  if (!isVerifiedCreatorUser(user)) return;
+  const safeId = bookId.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 128);
+  const path = `libraryBooks/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'libraryBooks', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeLibraryBooks(
+  onBooks: (books: LibraryBook[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  if (typeof window === 'undefined' || window.location.protocol === 'file:') {
+    return () => {};
+  }
+  return onSnapshot(
+    collection(db, 'libraryBooks'),
+    (snapshot) => {
+      const books: LibraryBook[] = snapshot.docs.map((docSnap) => {
+        const d = docSnap.data();
+        const gradeRaw = String(d.classGrade || '9') as LibraryClassGrade;
+        return {
+          id: String(d.id || docSnap.id),
+          title: String(d.title || 'Book'),
+          author: String(d.author || 'NCTB / Scholar'),
+          classGrade: VALID_LIBRARY_GRADES.has(gradeRaw) ? gradeRaw : '9',
+          subject: String(d.subject || 'General'),
+          category: String(d.category || 'Textbook'),
+          coverAccent: String(d.coverAccent || '#5d83f5'),
+          fileUrl: String(d.fileUrl || ''),
+          fileDataUrl: typeof d.fileDataUrl === 'string' ? d.fileDataUrl : undefined,
+          chapterNotes: typeof d.chapterNotes === 'string' ? d.chapterNotes : undefined,
+          summary: String(d.summary || ''),
+          pagesCount: typeof d.pagesCount === 'number' ? d.pagesCount : undefined,
+          authorUid: typeof d.authorUid === 'string' ? d.authorUid : undefined,
+          createdAt: tsToMillis(d.createdAt),
+          updatedAt: tsToMillis(d.updatedAt),
+        };
+      });
+      books.sort((a, b) => b.updatedAt - a.updatedAt);
+      onBooks(books);
+    },
+    (error) => {
+      if (onError) onError(error);
+      else console.warn('Library books subscription error:', error);
+    }
+  );
+}
+
 

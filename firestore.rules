@@ -63,6 +63,10 @@ service cloud.firestore {
       return pr in ['urgent', 'exam', 'info'];
     }
 
+    function isValidLibraryClassGrade(grade) {
+      return grade in ['6', '7', '8', '9', '10', '11', '12'];
+    }
+
     // 3. Entity Validators (called on every create & update)
     function isValidUserPublicProfile(data, userId) {
       return data.keys().hasAll(['uid', 'displayName', 'academicLevel', 'updatedAt'])
@@ -431,6 +435,50 @@ service cloud.firestore {
         && data.updatedAt == request.time;
     }
 
+    function isValidLibraryBook(data, bookId) {
+      return data.keys().hasAll([
+          'id', 'title', 'author', 'classGrade', 'subject', 'category',
+          'coverAccent', 'fileUrl', 'summary', 'authorUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'author', 'classGrade', 'subject', 'category',
+          'coverAccent', 'fileUrl', 'fileDataUrl', 'chapterNotes', 'summary',
+          'pagesCount', 'authorUid', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string
+        && data.id == bookId
+        && isValidId(data.id)
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 180
+        && data.author is string
+        && data.author.size() >= 1
+        && data.author.size() <= 120
+        && data.classGrade is string
+        && isValidLibraryClassGrade(data.classGrade)
+        && data.subject is string
+        && data.subject.size() >= 1
+        && data.subject.size() <= 80
+        && data.category is string
+        && data.category.size() >= 1
+        && data.category.size() <= 80
+        && data.coverAccent is string
+        && data.coverAccent.size() >= 3
+        && data.coverAccent.size() <= 32
+        && data.fileUrl is string
+        && data.fileUrl.size() <= 1200
+        && (!('fileDataUrl' in data) || (data.fileDataUrl is string && data.fileDataUrl.size() <= 700000))
+        && (!('chapterNotes' in data) || (data.chapterNotes is string && data.chapterNotes.size() <= 150000))
+        && data.summary is string
+        && data.summary.size() <= 4000
+        && (!('pagesCount' in data) || (data.pagesCount is int && data.pagesCount >= 1 && data.pagesCount <= 5000))
+        && data.authorUid is string
+        && data.authorUid == request.auth.uid
+        && isValidId(data.authorUid)
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
     // 4. Collection Rules
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
@@ -667,6 +715,29 @@ service cloud.firestore {
       allow get: if isValidId(userId) && isAdmin();
       allow list: if false;
       allow write: if false;
+    }
+
+    match /libraryBooks/{bookId} {
+      allow get, list: if true;
+
+      allow create: if isAdmin()
+        && isValidId(bookId)
+        && isValidLibraryBook(incoming(), bookId)
+        && incoming().createdAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(bookId)
+        && isValidLibraryBook(incoming(), bookId)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'author', 'classGrade', 'subject', 'category',
+          'coverAccent', 'fileUrl', 'fileDataUrl', 'chapterNotes',
+          'summary', 'pagesCount', 'updatedAt'
+        ])
+        && incoming().id == existing().id
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt;
+
+      allow delete: if isAdmin() && isValidId(bookId);
     }
   }
 }

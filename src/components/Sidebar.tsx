@@ -1,8 +1,10 @@
 import React from 'react';
 import {
   Award,
+  BookOpen,
   Calculator,
   ChartLine,
+  ClipboardCheck,
   Clock,
   Cpu,
   Database,
@@ -99,6 +101,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'focus', label: isBn ? 'ফোকাস ও ক্লাস' : 'Focus & Class', icon: <Clock className="w-4 h-4" /> },
     { id: 'salah', label: isBn ? 'সালাত ও কুরআন' : 'Salah & Quran', icon: <MoonStar className="w-4 h-4" /> },
     { id: 'planner', label: isBn ? 'স্টাডি ও একাডেমিক' : 'Study & Academic', icon: <ListTodo className="w-4 h-4" /> },
+    { id: 'exam', label: isBn ? 'লাইভ এক্সাম হল' : 'Live Exam Hall', icon: <ClipboardCheck className="w-4 h-4" /> },
+    { id: 'library', label: isBn ? 'বুক লাইব্রেরি (৬–১২)' : 'Library (6–12)', icon: <BookOpen className="w-4 h-4" /> },
     { id: 'ai', label: isBn ? 'এআই স্টাডি টিউটর' : 'AI Study Tutor', icon: <Sparkles className="w-4 h-4" /> },
     { id: 'insights', label: isBn ? 'ইনসাইটস ও রিপোর্ট' : 'Insights', icon: <ChartLine className="w-4 h-4" /> },
   ];

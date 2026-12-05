@@ -626,6 +626,95 @@
         "xp",
         "updatedAt"
       ]
+    },
+    "LibraryBook": {
+      "title": "Animated Academic Library Book",
+      "description": "Class 6-12 curated textbook, guide, or readable academic book uploaded by Creator Admin.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "author": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "classGrade": {
+          "type": "string",
+          "enum": ["6", "7", "8", "9", "10", "11", "12"]
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "coverAccent": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32
+        },
+        "fileUrl": {
+          "type": "string",
+          "maxLength": 1200
+        },
+        "fileDataUrl": {
+          "type": "string",
+          "maxLength": 700000
+        },
+        "chapterNotes": {
+          "type": "string",
+          "maxLength": 150000
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "pagesCount": {
+          "type": "integer"
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "author",
+        "classGrade",
+        "subject",
+        "category",
+        "coverAccent",
+        "fileUrl",
+        "summary",
+        "authorUid",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -676,6 +765,10 @@
     "/admins/{userId}": {
       "schema": { "$ref": "#/entities/AdminMarker" },
       "description": "Admin lookup marker collection; client writes forbidden."
+    },
+    "/libraryBooks/{bookId}": {
+      "schema": { "$ref": "#/entities/LibraryBook" },
+      "description": "Class 6-12 library books uploaded by verified Creator admin."
     }
   }
 }

@@ -23,6 +23,10 @@ import {
   isVerifiedCreatorUser,
   signInWithGooglePopup,
 } from '../firebase';
+import { HeroSpatialMockup } from './landing/HeroSpatialMockup';
+import { LiveFocusStudioSandbox } from './landing/LiveFocusStudioSandbox';
+import { Bento2Grid } from './landing/Bento2Grid';
+import { HolographicIDGenerator } from './landing/HolographicIDGenerator';
 
 const RESERVED_CREATOR_HANDLES = new Set(['creator', 'emmansibe123@gmail.com']);
 
@@ -344,84 +348,144 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
     }
   };
 
+  const scrollToSection = (id: string) => {
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
   return (
-    <div className="relative min-h-screen w-full overflow-x-hidden flex flex-col items-center justify-center gap-5 p-4 sm:p-8 fm-holo-grid">
+    <div className="relative min-h-screen w-full overflow-x-hidden flex flex-col gap-12 sm:gap-16 px-4 sm:px-8 pt-24 pb-12 fm-holo-grid">
       {/* Orbital Holographic Background Layers (desktop only to prevent mobile GPU lag) */}
       <div className="pointer-events-none fixed inset-0 hidden md:flex items-center justify-center overflow-hidden">
         <motion.div
           animate={{ rotate: 360 }}
           transition={{ duration: 48, repeat: Infinity, ease: 'linear' }}
-          className="w-[620px] h-[620px] rounded-full border border-dashed opacity-15"
+          className="w-[640px] h-[640px] rounded-full border border-dashed opacity-15"
           style={{ borderColor: 'var(--fm-accent)' }}
         />
         <motion.div
           animate={{ rotate: -360 }}
           transition={{ duration: 32, repeat: Infinity, ease: 'linear' }}
-          className="absolute w-[420px] h-[420px] rounded-full border opacity-20"
+          className="absolute w-[440px] h-[440px] rounded-full border opacity-20"
           style={{ borderColor: 'var(--fm-cyan)' }}
         />
       </div>
 
-      {/* Top right language switcher */}
-      <button
-        type="button"
-        onClick={onToggleLanguage}
-        className="fixed top-4 right-4 z-20 fm-btn-secondary px-3 py-1.5 text-xs font-bold cursor-pointer"
-      >
-        {isBn ? 'English' : 'বাংলা'}
-      </button>
-
-      {/* Main Holographic Card */}
-      <motion.div
-        initial={{ opacity: 0, y: 20, scale: 0.97 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-        className="relative z-10 w-full max-w-[980px] grid grid-cols-1 lg:grid-cols-12 fm-card overflow-hidden"
-      >
-        {/* Left Identity Showcase */}
-        <div
-          className="lg:col-span-5 p-7 sm:p-9 flex flex-col justify-between relative overflow-hidden border-b lg:border-b-0 lg:border-r"
-          style={{
-            background: 'var(--fm-hero-bg)',
-            borderColor: 'var(--fm-line)',
-          }}
-        >
-          <div>
-            <div className="flex items-center gap-3">
-              <ZihnoraLogo size={46} />
-              <div>
-                <div className="font-display font-extrabold text-2xl tracking-tight">
-                  ZIHNORA
-                </div>
-                <div className="text-xs font-semibold" style={{ color: 'var(--fm-cyan)' }}>
-                  {isBn ? 'পার্সোনাল স্টাডি ও সালাত ওএস' : 'Personal Study & Salah OS'}
-                </div>
+      {/* Floating 2026 Liquid Glass Header Dock */}
+      <header className="fixed top-3 left-0 right-0 z-30 px-4">
+        <div className="max-w-[1160px] mx-auto fm-dynamic-pill rounded-2xl px-4 py-2.5 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <ZihnoraLogo size={32} className="shrink-0" />
+            <div className="min-w-0">
+              <div className="font-display font-extrabold text-base tracking-tight leading-none">
+                ZIHNORA
+              </div>
+              <div className="text-[10px] font-semibold truncate" style={{ color: 'var(--fm-cyan)' }}>
+                {isBn ? 'পার্সোনাল স্টাডি ও সালাত ওএস' : 'Study · Salah · Focus OS'}
               </div>
             </div>
+          </div>
 
-            <h1 className="font-display text-2xl sm:text-[26px] font-bold leading-snug mt-7">
+          <nav className="hidden md:flex items-center gap-1.5 text-xs font-bold">
+            {[
+              { id: 'sandbox', label: isBn ? 'লাইভ স্যান্ডবক্স' : 'Live Sandbox' },
+              { id: 'features', label: isBn ? 'বৈশিষ্ট্যসমূহ' : 'Features' },
+              { id: 'scholar-id', label: isBn ? 'স্কলার আইডি' : 'Scholar ID' },
+              { id: 'auth-card', label: isBn ? 'সাইন ইন' : 'Sign In' },
+            ].map((link) => (
+              <button
+                key={link.id}
+                type="button"
+                onClick={() => scrollToSection(link.id)}
+                className="px-3 py-1.5 rounded-xl hover:bg-white/5 transition-colors cursor-pointer whitespace-nowrap"
+                style={{ color: 'var(--fm-text)' }}
+              >
+                {link.label}
+              </button>
+            ))}
+          </nav>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onToggleLanguage}
+              className="fm-btn-secondary px-3 py-1.5 text-xs font-bold cursor-pointer whitespace-nowrap"
+            >
+              {isBn ? 'English' : 'বাংলা'}
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollToSection('auth-card')}
+              className="hidden sm:inline-flex fm-btn-primary px-3.5 py-1.5 text-xs font-extrabold cursor-pointer whitespace-nowrap"
+            >
+              {isBn ? 'শুরু করুন' : 'Get Started'}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* HERO SECTION: Left Spatial Showcase + Right Auth Gateway Card */}
+      <section className="relative z-10 w-full max-w-[1160px] mx-auto grid grid-cols-1 lg:grid-cols-12 gap-7 items-start">
+        {/* Left: Hero Headline + Spatial 3D App Showcase */}
+        <motion.div
+          initial={{ opacity: 0, y: 18 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+          className="lg:col-span-6 space-y-6"
+        >
+          <div className="space-y-3">
+            <h1 className="font-display text-3xl sm:text-4xl font-extrabold leading-tight tracking-tight">
               {isBn
                 ? 'মনোযোগ, সালাত ও দৈনিক পড়াশোনার একক কেন্দ্র।'
                 : 'Deep Focus, Salah & Academic Discipline in One Space.'}
             </h1>
-            <p className="text-xs mt-3 leading-relaxed" style={{ color: 'var(--fm-muted)' }}>
+            <p className="text-xs sm:text-sm leading-relaxed max-w-xl" style={{ color: 'var(--fm-muted)' }}>
               {isBn
-                ? 'সাইন ইন করে আপনার পড়াশোনার প্রগ্রেস, অনলাইন ক্লাস ও নোট নিরাপদ রাখুন।'
-                : 'Sign in or create a Scholar profile to keep your study streaks, notes & Salah logs safe.'}
+                ? 'লগইন করার আগেই নিচে লাইভ টাইমার, অ্যাম্বিয়েন্ট সাউন্ড, বাংলা AI OCR এবং ৩ডি স্কলার আইডি সরাসরি চালিয়ে দেখো — অথবা সাইন ইন করে নিজের পড়াশোনা শুরু করো।'
+                : 'Experience the live deep-focus timer, Web Audio ambient engine, Bangla AI OCR preview, and 3D Scholar ID right below—or sign in to launch your personal workspace.'}
             </p>
+            <div className="flex flex-wrap items-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => scrollToSection('sandbox')}
+                className="fm-btn-primary px-4 py-2.5 text-xs font-extrabold flex items-center gap-2 cursor-pointer whitespace-nowrap"
+              >
+                <span>{isBn ? 'লাইভ ডেমো চালিয়ে দেখো' : 'Try Interactive Sandbox'}</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={onContinueGuest}
+                className="fm-btn-secondary px-4 py-2.5 text-xs font-bold cursor-pointer whitespace-nowrap"
+              >
+                {isBn ? 'গেস্ট হিসেবে প্রবেশ →' : 'Quick Guest Entry →'}
+              </button>
+            </div>
           </div>
 
-          <div className="mt-8 space-y-1.5 text-[11px]" style={{ color: 'var(--fm-muted)' }}>
-            <p className="font-semibold" style={{ color: 'var(--fm-text)' }}>
-              Created &amp; Conceptualized by EM Mansibe
-            </p>
-            <p>AI-Assisted Development: Google AI Studio</p>
-            <p className="italic">Designed with purpose. Built for focus, Salah and learning.</p>
-          </div>
-        </div>
+          <HeroSpatialMockup language={language} />
+        </motion.div>
 
-        {/* Right Interactive Auth Form */}
-        <div className="lg:col-span-7 p-6 sm:p-9 flex flex-col justify-center">
+        {/* Right: Liquid Glass Interactive Auth Card */}
+        <motion.div
+          id="auth-card"
+          initial={{ opacity: 0, y: 20, scale: 0.98 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+          className="lg:col-span-6 fm-card p-6 sm:p-8 flex flex-col justify-center"
+        >
+          <div className="mb-4 pb-3 border-b flex items-center justify-between gap-2" style={{ borderColor: 'var(--fm-line)' }}>
+            <div>
+              <h2 className="font-display text-lg font-extrabold">
+                {isBn ? 'তোমার ZIHNORA ওয়ার্কস্পেসে প্রবেশ করো' : 'Access Your ZIHNORA Workspace'}
+              </h2>
+              <p className="text-[11px]" style={{ color: 'var(--fm-muted)' }}>
+                {isBn
+                  ? 'সব প্রগ্রেস, সালাত ও নোট স্বয়ংক্রিয়ভাবে সিঙ্ক থাকবে।'
+                  : 'Sync study progress, live exams, notes & Salah logs securely.'}
+              </p>
+            </div>
+          </div>
+
           {/* Quick Google (Firebase Auth) Sign In Button */}
           <div className="mb-4">
             <button
@@ -704,21 +768,39 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
             </motion.form>
           </AnimatePresence>
 
-          <div className="mt-5 pt-4 border-t flex justify-end" style={{ borderColor: 'var(--fm-line)' }}>
+          <div className="mt-5 pt-4 border-t flex items-center justify-between gap-3" style={{ borderColor: 'var(--fm-line)' }}>
+            <span className="text-[11px]" style={{ color: 'var(--fm-muted)' }}>
+              {isBn ? 'অ্যাকাউন্ট ছাড়াই টেস্ট করতে:' : 'Explore without signing up:'}
+            </span>
             <button
               type="button"
               onClick={onContinueGuest}
-              className="fm-btn-secondary px-4 py-2 text-xs font-bold cursor-pointer"
+              className="fm-btn-secondary px-4 py-2 text-xs font-bold cursor-pointer whitespace-nowrap"
             >
               {isBn ? 'গেস্ট / কুইক এন্ট্রি →' : 'Quick Guest Entry →'}
             </button>
           </div>
-        </div>
-      </motion.div>
+        </motion.div>
+      </section>
+
+      {/* Interactive 4-Tab Live Simulation Sandbox */}
+      <div id="sandbox" className="relative z-10 scroll-mt-24">
+        <LiveFocusStudioSandbox language={language} />
+      </div>
+
+      {/* Bento 2.0 Asymmetric Feature Showcase */}
+      <div id="features" className="relative z-10 scroll-mt-24">
+        <Bento2Grid language={language} />
+      </div>
+
+      {/* Interactive 3D Holographic Scholar ID Generator */}
+      <div id="scholar-id" className="relative z-10 scroll-mt-24">
+        <HolographicIDGenerator language={language} />
+      </div>
 
       <footer
-        className="relative z-10 text-center text-[11px] tracking-wide px-4 space-y-1"
-        style={{ color: 'var(--fm-muted)' }}
+        className="relative z-10 text-center text-[11px] tracking-wide px-4 pt-4 border-t max-w-[1160px] w-full mx-auto space-y-1"
+        style={{ borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}
       >
         <p className="font-semibold" style={{ color: 'var(--fm-text)' }}>
           © 2026 ZIHNORA | Created by Ertisham Mottaki Mansibe (EM Mansibe)

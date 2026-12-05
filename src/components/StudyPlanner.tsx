@@ -239,6 +239,8 @@ interface StudyPlannerProps {
   targetPackId?: string | null;
   authUser?: FirebaseUser | null;
   livePeers?: ScholarLeaderboardEntry[];
+  sectionMode?: 'planner' | 'exam';
+  onNavigateToExam?: () => void;
 }
 
 type PlannerTab = 'tasks' | 'syllabus' | 'flashcards' | 'notebook' | 'practice';
@@ -375,13 +377,25 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
   targetPackId,
   authUser = null,
   livePeers = [],
+  sectionMode = 'planner',
+  onNavigateToExam,
 }) => {
   const isBn = state.settings.language === 'bn';
   const todayKey = getDateKey();
-  const [activeTab, setActiveTab] = useState<PlannerTab>('tasks');
+  const isExamMode = sectionMode === 'exam';
+  const [activeTab, setActiveTab] = useState<PlannerTab>(isExamMode ? 'practice' : 'tasks');
 
   const creatorPacksRef = useRef(state.creatorPacks);
   creatorPacksRef.current = state.creatorPacks;
+
+  useEffect(() => {
+    if (isExamMode) {
+      setActiveTab('practice');
+      setPracticeSubTab((prev) => (prev === 'study-sheets' ? 'live-exams' : prev));
+    } else {
+      setPracticeSubTab((prev) => (prev === 'live-exams' || prev === 'leaderboard' ? 'study-sheets' : prev));
+    }
+  }, [isExamMode]);
 
   useEffect(() => {
     if (!targetPackId) return;
@@ -395,8 +409,10 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
     const matched = creatorPacksRef.current.find((p) => p.id === targetPackId);
     if (matched) {
       setPracticeSubTab(isPackStudyOnly(matched) ? 'study-sheets' : 'live-exams');
+    } else if (isExamMode) {
+      setPracticeSubTab('live-exams');
     }
-  }, [targetPackId]);
+  }, [targetPackId, isExamMode]);
 
   const allSubjects = useMemo(
     () =>
@@ -467,7 +483,7 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
   const [showBuiltInBank, setShowBuiltInBank] = useState(false);
   const [practiceSubTab, setPracticeSubTab] = useState<
     'live-exams' | 'study-sheets' | 'leaderboard' | 'weakness'
-  >('live-exams');
+  >(isExamMode ? 'live-exams' : 'study-sheets');
   const [studySearch, setStudySearch] = useState('');
   const [nowTick, setNowTick] = useState(() => Date.now());
   const [resTitle, setResTitle] = useState('');
@@ -1493,54 +1509,66 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
       <section className="fm-hero p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl font-extrabold flex items-center gap-2">
-            <ListTodo className="w-6 h-6" style={{ color: 'var(--fm-accent)' }} />
+            {isExamMode ? (
+              <ClipboardCheck className="w-6 h-6" style={{ color: 'var(--fm-cyan)' }} />
+            ) : (
+              <ListTodo className="w-6 h-6" style={{ color: 'var(--fm-accent)' }} />
+            )}
             <span>
-              {isBn ? 'একাডেমিক ও স্টাডি ম্যানেজমেন্ট' : 'Academic & Study Hub'}
+              {isExamMode
+                ? isBn ? 'লাইভ এক্সাম হল ও মেরিট সেন্টার' : 'Live Exam Hall & Merit Hub'
+                : isBn ? 'একাডেমিক ও স্টাডি ম্যানেজমেন্ট' : 'Academic & Study Hub'}
             </span>
           </h1>
           <p className="text-xs mt-1" style={{ color: 'var(--fm-muted)' }}>
-            {state.settings.academicMode === 'medical' || state.settings.academicLevel === 'admission'
+            {isExamMode
               ? isBn
-                ? 'মেডিকেল ও বিশ্ববিদ্যালয় এডমিশন · টাস্ক, সিলেবাস, ফ্ল্যাশকার্ড ও MCQ/CQ'
-                : 'Admission Mode · Tasks, syllabus, flashcards, notes & MCQ/CQ'
-              : state.settings.academicLevel === 'junior'
+                ? 'ক্রিয়েটরের শিডিউলড লাইভ পরীক্ষা, OMR নেভিগেটর, CQ খাতা আপলোড ও রিয়েল-টাইম মেরিট র‍্যাঙ্কিং'
+                : 'Creator live MCQ & CQ exams, OMR question navigator, written sheet upload & real-time leaderboard'
+              : state.settings.academicMode === 'medical' || state.settings.academicLevel === 'admission'
                 ? isBn
-                  ? '৬ষ্ঠ–৮ম শ্রেণি (জুনিয়র) · টাস্ক, সিলেবাস ও প্র্যাকটিস'
-                  : 'Junior (Class 6–8) · Tasks, syllabus & practice'
-                : state.settings.academicLevel === 'ssc'
+                  ? 'মেডিকেল ও বিশ্ববিদ্যালয় এডমিশন · টাস্ক, সিলেবাস, ফ্ল্যাশকার্ড ও স্টাডি শিট'
+                  : 'Admission Mode · Tasks, syllabus, flashcards, notes & study sheets'
+                : state.settings.academicLevel === 'junior'
                   ? isBn
-                    ? 'SSC (৯ম–১০ম শ্রেণি) · টাস্ক, সিলেবাস, ফ্ল্যাশকার্ড ও MCQ/CQ'
-                    : 'SSC (Class 9–10) · Tasks, syllabus, flashcards & MCQ/CQ'
-                  : isBn
-                    ? 'HSC একাডেমিক মোড · টাস্ক, সিলেবাস, ফ্ল্যাশকার্ড ও MCQ/CQ'
-                    : 'HSC Academic Mode · Tasks, syllabus, flashcards & MCQ/CQ'}
+                    ? '৬ষ্ঠ–৮ম শ্রেণি (জুনিয়র) · টাস্ক, সিলেবাস ও প্র্যাকটিস শিট'
+                    : 'Junior (Class 6–8) · Tasks, syllabus & practice sheets'
+                  : state.settings.academicLevel === 'ssc'
+                    ? isBn
+                      ? 'SSC (৯ম–১০ম শ্রেণি) · টাস্ক, সিলেবাস, ফ্ল্যাশকার্ড ও স্টাডি শিট'
+                      : 'SSC (Class 9–10) · Tasks, syllabus, flashcards & study sheets'
+                    : isBn
+                      ? 'HSC একাডেমিক মোড · টাস্ক, সিলেবাস, ফ্ল্যাশকার্ড ও স্টাডি শিট'
+                      : 'HSC Academic Mode · Tasks, syllabus, flashcards & study sheets'}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-xl border" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
-          {(
-            [
-              { id: 'tasks', label: isBn ? 'টাস্ক ও পরীক্ষা' : 'Tasks & Routine' },
-              { id: 'syllabus', label: isBn ? 'সিলেবাস ও ব্যাচ' : 'Syllabus & Batch' },
-              { id: 'flashcards', label: isBn ? `ফ্ল্যাশকার্ড (${state.flashcards.length})` : `Flashcards (${state.flashcards.length})` },
-              { id: 'notebook', label: isBn ? 'নোটস ও ভুল' : 'Notes & Mistakes' },
-              { id: 'practice', label: isBn ? 'MCQ/CQ ও ফাইল' : 'MCQ/CQ & Files' },
-            ] as const
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveTab(tab.id)}
-              className="px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer transition-colors"
-              style={{
-                background: activeTab === tab.id ? 'var(--fm-accent)' : 'transparent',
-                color: activeTab === tab.id ? 'var(--fm-accent-text)' : 'var(--fm-muted)',
-              }}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
+        {!isExamMode && (
+          <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-xl border" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
+            {(
+              [
+                { id: 'tasks', label: isBn ? 'টাস্ক ও রুটিন' : 'Tasks & Routine' },
+                { id: 'syllabus', label: isBn ? 'সিলেবাস ও ব্যাচ' : 'Syllabus & Batch' },
+                { id: 'flashcards', label: isBn ? `ফ্ল্যাশকার্ড (${state.flashcards.length})` : `Flashcards (${state.flashcards.length})` },
+                { id: 'notebook', label: isBn ? 'নোটস ও ভুল' : 'Notes & Mistakes' },
+                { id: 'practice', label: isBn ? 'স্টাডি শিট ও ফাইল' : 'Sheets & Files' },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className="px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer transition-colors"
+                style={{
+                  background: activeTab === tab.id ? 'var(--fm-accent)' : 'transparent',
+                  color: activeTab === tab.id ? 'var(--fm-accent-text)' : 'var(--fm-muted)',
+                }}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        )}
       </section>
 
       {planNotice && (
@@ -2809,29 +2837,36 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
             style={{ background: 'var(--fm-surface)' }}
           >
             <div className="flex flex-wrap items-center gap-1.5">
-              {(
-                [
-                  {
-                    id: 'live-exams',
-                    icon: ClipboardCheck,
-                    label: isBn ? `লাইভ এক্সাম হল (${liveExamPacks.length})` : `Live Exam Hall (${liveExamPacks.length})`,
-                  },
-                  {
-                    id: 'study-sheets',
-                    icon: BookOpen,
-                    label: isBn ? `স্টাডি ও ব্যাখ্যা শিট (${studySheetPacks.length})` : `Study Sheets (${studySheetPacks.length})`,
-                  },
-                  {
-                    id: 'leaderboard',
-                    icon: Trophy,
-                    label: isBn ? 'ফ্লাইং লিডারবোর্ড ও ব্যাচ' : 'Live Leaderboard & Batch',
-                  },
-                  {
-                    id: 'weakness',
-                    icon: BrainCircuit,
-                    label: isBn ? 'উইকনেস ও AI রিভিশন' : 'Weakness & AI Revision',
-                  },
-                ] as const
+              {(isExamMode
+                ? ([
+                    {
+                      id: 'live-exams',
+                      icon: ClipboardCheck,
+                      label: isBn ? `লাইভ এক্সাম হল (${liveExamPacks.length})` : `Live Exam Hall (${liveExamPacks.length})`,
+                    },
+                    {
+                      id: 'leaderboard',
+                      icon: Trophy,
+                      label: isBn ? 'ফ্লাইং লিডারবোর্ড ও ব্যাচ' : 'Live Leaderboard & Batch',
+                    },
+                    {
+                      id: 'weakness',
+                      icon: BrainCircuit,
+                      label: isBn ? 'উইকনেস ও AI রিভিশন' : 'Weakness & AI Revision',
+                    },
+                  ] as const)
+                : ([
+                    {
+                      id: 'study-sheets',
+                      icon: BookOpen,
+                      label: isBn ? `স্টাডি ও ব্যাখ্যা শিট (${studySheetPacks.length})` : `Study Sheets (${studySheetPacks.length})`,
+                    },
+                    {
+                      id: 'weakness',
+                      icon: BrainCircuit,
+                      label: isBn ? 'উইকনেস ও AI রিভিশন' : 'Weakness & AI Revision',
+                    },
+                  ] as const)
               ).map((sub) => {
                 const SubIcon = sub.icon;
                 const active = practiceSubTab === sub.id;
@@ -2853,6 +2888,22 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                   </button>
                 );
               })}
+
+              {!isExamMode && onNavigateToExam && (
+                <button
+                  type="button"
+                  onClick={onNavigateToExam}
+                  className="px-3 py-1.5 rounded-xl text-xs font-extrabold cursor-pointer transition-all border flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  style={{
+                    background: 'rgba(56, 189, 248, 0.1)',
+                    color: 'var(--fm-cyan)',
+                    borderColor: 'rgba(56, 189, 248, 0.35)',
+                  }}
+                >
+                  <ClipboardCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span>{isBn ? 'লাইভ এক্সাম হলে যান →' : 'Open Live Exam Hall →'}</span>
+                </button>
+              )}
             </div>
             <div className="flex items-center gap-2.5">
               {effectiveLivePeers.length > 0 && (
