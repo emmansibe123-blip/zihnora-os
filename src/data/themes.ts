@@ -63,8 +63,8 @@ function buildStudyDoodleSvgUri(strokeHex: string, strokeOpacity: number): strin
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
 }
 
-export const LIGHT_STUDY_DOODLE_URI = buildStudyDoodleSvgUri('#9C8C74', 0.115);
-export const DARK_STUDY_DOODLE_URI = buildStudyDoodleSvgUri('#FFFFFF', 0.06);
+export const LIGHT_STUDY_DOODLE_URI = buildStudyDoodleSvgUri('#7A664D', 0.26);
+export const DARK_STUDY_DOODLE_URI = buildStudyDoodleSvgUri('#FFFFFF', 0.20);
 
 export const THEMES: ThemeDefinition[] = [
   {

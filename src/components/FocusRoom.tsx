@@ -12,6 +12,8 @@ import {
   Save,
   ShieldAlert,
   Snowflake,
+  Sparkles,
+  Sun,
   Timer,
   Trash2,
   Users,
@@ -35,6 +37,7 @@ import {
 } from '../utils/storage';
 import { ALAFASY_SURAHS } from '../data/iqChallenges';
 import { getActivePrayerWindow } from '../utils/salah';
+import { CosmicFocusMode } from './CosmicFocusMode';
 
 interface FocusRoomProps {
   state: FocusmateState;
@@ -86,6 +89,7 @@ export const FocusRoom: React.FC<FocusRoomProps> = ({
   const [strictMode, setStrictMode] = useState(false);
   const [newSubject, setNewSubject] = useState('');
   const [now, setNow] = useState(() => new Date());
+  const [cosmicModeActive, setCosmicModeActive] = useState(false);
 
   // Stopwatch state
   const [swRunning, setSwRunning] = useState(false);
@@ -214,6 +218,56 @@ export const FocusRoom: React.FC<FocusRoomProps> = ({
 
   return (
     <div className="space-y-6">
+      {/* Top Banner with Cosmic / Classic Mode Toggle */}
+      <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-2xl border" style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}>
+        <div className="flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-xl flex items-center justify-center" style={{ background: 'var(--fm-accent-soft)', color: 'var(--fm-accent)' }}>
+            <Sun className="w-4 h-4" />
+          </div>
+          <div>
+            <div className="text-xs font-extrabold" style={{ color: 'var(--fm-text)' }}>
+              {isBn ? 'ফোকাস ও সৌরজগৎ স্টুডিও' : 'Focus & Solar System Studio'}
+            </div>
+            <div className="text-[11px]" style={{ color: 'var(--fm-muted)' }}>
+              {isBn ? 'কসমিক স্পেস মোড অথবা ক্লাসিক মোড বেছে নিন' : 'Switch between immersive cosmic space or classic workspace'}
+            </div>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setCosmicModeActive((v) => !v)}
+          className="px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-2 cursor-pointer transition-all shadow-md"
+          style={{
+            background: cosmicModeActive
+              ? 'linear-gradient(135deg, #38bdf8, #2563eb)'
+              : 'linear-gradient(135deg, #7c3aed, #4f46e5)',
+            color: '#ffffff',
+          }}
+        >
+          <Sparkles className="w-3.5 h-3.5" />
+          <span>
+            {cosmicModeActive
+              ? isBn ? 'ক্লাসিক মোড (Classic Mode)' : 'Switch to Classic Mode'
+              : isBn ? 'কসমিক মোড (Cosmic Mode ✨)' : 'Switch to Cosmic Mode ✨'}
+          </span>
+        </button>
+      </div>
+
+      {cosmicModeActive ? (
+        <CosmicFocusMode
+          state={state}
+          subject={subject}
+          task={task}
+          focusMinutes={parsedMinutes}
+          focusMode={focusMode}
+          strictMode={strictMode}
+          onStartSession={onStartSession}
+          onExitCosmic={() => setCosmicModeActive(false)}
+          isBn={isBn}
+        />
+      ) : (
+        <>
       {/* Live Study Presence + Monthly Streak Freeze Strip */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div
@@ -977,6 +1031,8 @@ export const FocusRoom: React.FC<FocusRoomProps> = ({
           </div>
         </section>
       </div>
+        </>
+      )}
     </div>
   );
 };
