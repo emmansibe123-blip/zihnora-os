@@ -315,7 +315,9 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
+  *:not(.fm-logo-orbit):not(.fm-logo-orbit-reverse):not(.fm-logo-breath):not(.fm-logo-sheen),
+  *:not(.fm-logo-orbit):not(.fm-logo-orbit-reverse):not(.fm-logo-breath):not(.fm-logo-sheen)::before,
+  *:not(.fm-logo-orbit):not(.fm-logo-orbit-reverse):not(.fm-logo-breath):not(.fm-logo-sheen)::after {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
@@ -368,47 +370,47 @@ body {
 
 @keyframes fmLogoBreath {
   0%, 100% {
-    transform: scale(0.96);
+    transform: scale(0.95);
     opacity: 0.45;
   }
   50% {
-    transform: scale(1.06);
-    opacity: 0.85;
+    transform: scale(1.07);
+    opacity: 0.88;
   }
 }
 
 @keyframes fmSheenSweep {
   0% {
-    transform: translateX(-140%) skewX(-18deg);
+    transform: translateX(-160%) rotate(24deg);
     opacity: 0;
   }
-  20% {
-    opacity: 0.45;
+  18% {
+    opacity: 0.75;
   }
-  45% {
-    transform: translateX(180%) skewX(-18deg);
+  42% {
+    transform: translateX(260%) rotate(24deg);
     opacity: 0;
   }
   100% {
-    transform: translateX(180%) skewX(-18deg);
+    transform: translateX(260%) rotate(24deg);
     opacity: 0;
   }
 }
 
 .fm-logo-orbit {
-  animation: fmLogoOrbit 16s linear infinite;
+  animation: fmLogoOrbit 9s linear infinite;
 }
 
 .fm-logo-orbit-reverse {
-  animation: fmLogoOrbit 24s linear infinite reverse;
+  animation: fmLogoOrbit 6.5s linear infinite reverse;
 }
 
 .fm-logo-breath {
-  animation: fmLogoBreath 4.2s ease-in-out infinite;
+  animation: fmLogoBreath 3.6s ease-in-out infinite;
 }
 
 .fm-logo-sheen {
-  animation: fmSheenSweep 5.5s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  animation: fmSheenSweep 3.1s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
 @keyframes fmScanBeam {

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import { MotionConfig, motion, AnimatePresence } from 'motion/react';
 import {
   ArrowRight,
   Camera,
@@ -337,7 +337,8 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
   };
 
   return (
-    <div className="relative min-h-screen w-full overflow-x-hidden flex flex-col justify-between px-4 sm:px-8 py-5 sm:py-7 fm-holo-grid">
+    <MotionConfig reducedMotion="never">
+      <div className="relative min-h-screen w-full overflow-x-hidden flex flex-col justify-between px-4 sm:px-8 py-5 sm:py-7 fm-holo-grid">
       {/* Subtle Orbital Atmospheric Background Rings */}
       <div className="pointer-events-none fixed inset-0 hidden md:flex items-center justify-center overflow-hidden">
         <motion.div
@@ -731,6 +732,7 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
           © 2026 ZIHNORA | Created by Ertisham Mottaki Mansibe (EM Mansibe)
         </p>
       </footer>
-    </div>
+      </div>
+    </MotionConfig>
   );
 };

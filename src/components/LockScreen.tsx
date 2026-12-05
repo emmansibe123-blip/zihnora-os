@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { motion } from 'motion/react';
+import { MotionConfig, motion } from 'motion/react';
 import { Eye, EyeOff, Lock, ShieldCheck } from 'lucide-react';
 import type { Language } from '../types';
 import { ZihnoraLogo } from './ZihnoraLogo';
@@ -39,7 +39,8 @@ export const LockScreen: React.FC<LockScreenProps> = ({
   };
 
   return (
-    <motion.div
+    <MotionConfig reducedMotion={reducedMotion ? 'always' : 'never'}>
+      <motion.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: reducedMotion ? 0.15 : 0.35 }}
@@ -136,6 +137,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
           </button>
         </form>
       </motion.div>
-    </motion.div>
+      </motion.div>
+    </MotionConfig>
   );
 };
