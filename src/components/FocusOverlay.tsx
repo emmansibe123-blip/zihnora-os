@@ -60,6 +60,59 @@ interface FocusOverlayProps {
 
 const LOCKOUT_COOLDOWN_MS = 120 * 1000;
 
+interface CosmicStar {
+  top?: string;
+  bottom?: string;
+  left?: string;
+  right?: string;
+  size: number;
+  color: string;
+  anim: string;
+  delay: string;
+  sparkle?: boolean;
+}
+
+const COSMIC_STARS: CosmicStar[] = [
+  { top: '8%', left: '12%', size: 2.5, color: '#ffffff', anim: 'fm-star-twinkle-1', delay: '0.2s' },
+  { top: '14%', left: '26%', size: 1.5, color: '#82e4ed', anim: 'fm-star-twinkle-2', delay: '0.9s' },
+  { top: '22%', left: '7%', size: 3, color: '#ffffff', anim: 'fm-star-twinkle-sparkle', delay: '1.4s', sparkle: true },
+  { top: '32%', left: '19%', size: 2, color: '#fde047', anim: 'fm-star-twinkle-1', delay: '0.4s' },
+  { top: '44%', left: '10%', size: 2, color: '#ffffff', anim: 'fm-star-twinkle-2', delay: '1.8s' },
+  { top: '56%', left: '5%', size: 1.5, color: '#82e4ed', anim: 'fm-star-twinkle-3', delay: '0.7s' },
+  { top: '68%', left: '16%', size: 2.5, color: '#ffffff', anim: 'fm-star-twinkle-1', delay: '2.2s' },
+  { top: '82%', left: '9%', size: 3.5, color: '#e8c98a', anim: 'fm-star-twinkle-sparkle', delay: '1.1s', sparkle: true },
+  { top: '90%', left: '22%', size: 1.5, color: '#ffffff', anim: 'fm-star-twinkle-2', delay: '0.5s' },
+
+  // Center-left mid field
+  { top: '38%', left: '30%', size: 2, color: '#82e4ed', anim: 'fm-star-twinkle-3', delay: '1.6s' },
+  { top: '64%', left: '28%', size: 1.5, color: '#ffffff', anim: 'fm-star-twinkle-1', delay: '0.8s' },
+  { top: '18%', left: '38%', size: 2, color: '#ffffff', anim: 'fm-star-twinkle-2', delay: '2.0s' },
+  { top: '78%', left: '36%', size: 1.5, color: '#e8c98a', anim: 'fm-star-twinkle-3', delay: '0.6s' },
+
+  // Center-right mid field
+  { top: '22%', right: '34%', size: 2, color: '#ffffff', anim: 'fm-star-twinkle-2', delay: '1.3s' },
+  { top: '72%', right: '28%', size: 1.5, color: '#fde047', anim: 'fm-star-twinkle-3', delay: '2.1s' },
+  { top: '16%', right: '38%', size: 2, color: '#82e4ed', anim: 'fm-star-twinkle-1', delay: '1.1s' },
+  { top: '80%', right: '35%', size: 2, color: '#ffffff', anim: 'fm-star-twinkle-2', delay: '0.9s' },
+
+  // Right field
+  { top: '7%', right: '14%', size: 3.5, color: '#82e4ed', anim: 'fm-star-twinkle-sparkle', delay: '0.3s', sparkle: true },
+  { top: '15%', right: '6%', size: 1.5, color: '#ffffff', anim: 'fm-star-twinkle-1', delay: '1.5s' },
+  { top: '25%', right: '18%', size: 2.5, color: '#ffffff', anim: 'fm-star-twinkle-2', delay: '0.6s' },
+  { top: '39%', right: '9%', size: 2, color: '#e8c98a', anim: 'fm-star-twinkle-3', delay: '2.4s' },
+  { top: '48%', right: '16%', size: 1.5, color: '#ffffff', anim: 'fm-star-twinkle-1', delay: '1.0s' },
+  { top: '60%', right: '6%', size: 3, color: '#ffffff', anim: 'fm-star-twinkle-sparkle', delay: '1.7s', sparkle: true },
+  { top: '74%', right: '12%', size: 2, color: '#82e4ed', anim: 'fm-star-twinkle-2', delay: '0.4s' },
+  { top: '86%', right: '7%', size: 1.5, color: '#ffffff', anim: 'fm-star-twinkle-3', delay: '2.1s' },
+  { top: '93%', right: '20%', size: 2.5, color: '#ffffff', anim: 'fm-star-twinkle-1', delay: '1.2s' },
+
+  // Top & bottom horizons
+  { top: '5%', left: '46%', size: 1.5, color: '#ffffff', anim: 'fm-star-twinkle-2', delay: '1.9s' },
+  { top: '9%', right: '44%', size: 2, color: '#fde047', anim: 'fm-star-twinkle-3', delay: '0.8s' },
+  { bottom: '10%', left: '44%', size: 2, color: '#82e4ed', anim: 'fm-star-twinkle-1', delay: '1.4s' },
+  { bottom: '5%', right: '48%', size: 1.5, color: '#ffffff', anim: 'fm-star-twinkle-2', delay: '0.3s' },
+];
+
 export const FocusOverlay: React.FC<FocusOverlayProps> = ({
   session,
   remainingSeconds,
@@ -326,8 +379,62 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
         color: '#f4f7fc',
       }}
     >
+      {/* Full-Screen Cosmic Starfield & Shooting Star (Active on Windows, macOS, Android & iOS) */}
+      <div className="fixed inset-0 pointer-events-none overflow-hidden z-0" aria-hidden="true">
+        {/* Soft Cosmic Nebula Glows */}
+        <div className="absolute -top-32 -left-32 w-[500px] h-[500px] rounded-full bg-indigo-900/25 blur-[100px]" />
+        <div className="absolute top-1/2 -right-40 w-[550px] h-[550px] rounded-full bg-cyan-900/20 blur-[110px]" />
+        <div className="absolute -bottom-24 left-1/4 w-[420px] h-[420px] rounded-full bg-amber-900/15 blur-[90px]" />
+
+        {/* Shooting Star */}
+        <div
+          className="absolute top-[14%] right-[18%] w-32 h-0.5 rounded-full bg-gradient-to-r from-transparent via-cyan-200 to-white fm-shooting-star"
+          style={{ filter: 'drop-shadow(0 0 8px #ffffff)' }}
+        />
+
+        {/* Multi-Layered Twinkling Stars (মিটমিটে তারকারাজি) */}
+        {COSMIC_STARS.map((star, idx) => (
+          <div
+            key={idx}
+            className={`absolute pointer-events-none ${star.anim}`}
+            style={{
+              top: star.top,
+              bottom: star.bottom,
+              left: star.left,
+              right: star.right,
+              animationDelay: star.delay,
+            }}
+          >
+            {star.sparkle ? (
+              <svg
+                width={star.size * 5}
+                height={star.size * 5}
+                viewBox="0 0 24 24"
+                fill="none"
+                style={{ filter: `drop-shadow(0 0 8px ${star.color})` }}
+              >
+                <path
+                  d="M12 2L13.8 9.5L21 12L13.8 14.5L12 22L10.2 14.5L3 12L10.2 9.5L12 2Z"
+                  fill={star.color}
+                />
+              </svg>
+            ) : (
+              <div
+                style={{
+                  width: `${star.size}px`,
+                  height: `${star.size}px`,
+                  backgroundColor: star.color,
+                  borderRadius: '9999px',
+                  boxShadow: `0 0 8px ${star.color}`,
+                }}
+              />
+            )}
+          </div>
+        ))}
+      </div>
+
       {/* Top Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="relative z-10 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
           <span
             className={`px-3 py-1 rounded-lg border text-xs font-extrabold uppercase flex items-center gap-1.5 ${isBn ? 'tracking-normal' : 'tracking-wider'}`}
@@ -394,18 +501,8 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
       </div>
 
       {/* Main Animated Solar System Timer Centerpiece */}
-      <div className="my-auto py-6 flex flex-col items-center justify-center text-center">
+      <div className="relative z-10 my-auto py-6 flex flex-col items-center justify-center text-center">
         <div className="relative w-[320px] h-[320px] sm:w-[420px] sm:h-[420px] flex items-center justify-center">
-          {/* Background Twinkling Stars (তারকারাজি) */}
-          <div className="absolute inset-0 pointer-events-none overflow-hidden">
-            <div className="absolute top-12 left-16 w-1.5 h-1.5 rounded-full bg-white animate-ping opacity-75" />
-            <div className="absolute top-20 right-24 w-1 h-1 rounded-full bg-cyan-200 animate-pulse" />
-            <div className="absolute bottom-16 left-28 w-1.5 h-1.5 rounded-full bg-amber-100 animate-pulse" />
-            <div className="absolute bottom-24 right-32 w-1 h-1 rounded-full bg-white animate-ping opacity-60" />
-            <div className="absolute top-1/3 left-10 w-1 h-1 rounded-full bg-cyan-300 animate-pulse" />
-            <div className="absolute top-2/3 right-12 w-1.5 h-1.5 rounded-full bg-amber-200 animate-ping opacity-80" />
-          </div>
-
           {/* Orbit Track 1 */}
           <div className="absolute w-[270px] h-[270px] rounded-full border border-dashed border-cyan-400/40 pointer-events-none" />
           {/* Orbit Track 2 */}
@@ -559,7 +656,7 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
       </div>
 
       {/* Bottom Controls */}
-      <div className="flex flex-wrap items-center justify-center gap-3">
+      <div className="relative z-10 flex flex-wrap items-center justify-center gap-3">
         {!session.strictScheduleMode && (
           <button
             type="button"

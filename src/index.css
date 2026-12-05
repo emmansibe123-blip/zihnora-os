@@ -347,18 +347,18 @@ html.fm-doodle-bg .fm-input {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *:not(.fm-logo-orbit):not(.fm-logo-orbit-reverse):not(.fm-logo-breath):not(.fm-logo-sheen):not(.fm-solar-orbit):not(.fm-solar-orbit-reverse):not(.fm-solar-orbit-slow),
-  *:not(.fm-logo-orbit):not(.fm-logo-orbit-reverse):not(.fm-logo-breath):not(.fm-logo-sheen):not(.fm-solar-orbit):not(.fm-solar-orbit-reverse):not(.fm-solar-orbit-slow)::before,
-  *:not(.fm-logo-orbit):not(.fm-logo-orbit-reverse):not(.fm-logo-breath):not(.fm-logo-sheen):not(.fm-solar-orbit):not(.fm-solar-orbit-reverse):not(.fm-solar-orbit-slow)::after {
+  *:not(.fm-logo-orbit):not(.fm-logo-orbit-reverse):not(.fm-logo-breath):not(.fm-logo-sheen):not(.fm-solar-orbit):not(.fm-solar-orbit-reverse):not(.fm-solar-orbit-slow):not(.fm-star-twinkle-1):not(.fm-star-twinkle-2):not(.fm-star-twinkle-3):not(.fm-star-twinkle-sparkle):not(.fm-shooting-star),
+  *:not(.fm-logo-orbit):not(.fm-logo-orbit-reverse):not(.fm-logo-breath):not(.fm-logo-sheen):not(.fm-solar-orbit):not(.fm-solar-orbit-reverse):not(.fm-solar-orbit-slow):not(.fm-star-twinkle-1):not(.fm-star-twinkle-2):not(.fm-star-twinkle-3):not(.fm-star-twinkle-sparkle):not(.fm-shooting-star)::before,
+  *:not(.fm-logo-orbit):not(.fm-logo-orbit-reverse):not(.fm-logo-breath):not(.fm-logo-sheen):not(.fm-solar-orbit):not(.fm-solar-orbit-reverse):not(.fm-solar-orbit-slow):not(.fm-star-twinkle-1):not(.fm-star-twinkle-2):not(.fm-star-twinkle-3):not(.fm-star-twinkle-sparkle):not(.fm-shooting-star)::after {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
   }
 }
 
-.fm-reduced-motion *:not(.fm-logo-orbit):not(.fm-logo-orbit-reverse):not(.fm-logo-breath):not(.fm-logo-sheen):not(.fm-solar-orbit):not(.fm-solar-orbit-reverse):not(.fm-solar-orbit-slow),
-.fm-reduced-motion *:not(.fm-logo-orbit):not(.fm-logo-orbit-reverse):not(.fm-logo-breath):not(.fm-logo-sheen):not(.fm-solar-orbit):not(.fm-solar-orbit-reverse):not(.fm-solar-orbit-slow)::before,
-.fm-reduced-motion *:not(.fm-logo-orbit):not(.fm-logo-orbit-reverse):not(.fm-logo-breath):not(.fm-logo-sheen):not(.fm-solar-orbit):not(.fm-solar-orbit-reverse):not(.fm-solar-orbit-slow)::after {
+.fm-reduced-motion *:not(.fm-logo-orbit):not(.fm-logo-orbit-reverse):not(.fm-logo-breath):not(.fm-logo-sheen):not(.fm-solar-orbit):not(.fm-solar-orbit-reverse):not(.fm-solar-orbit-slow):not(.fm-star-twinkle-1):not(.fm-star-twinkle-2):not(.fm-star-twinkle-3):not(.fm-star-twinkle-sparkle):not(.fm-shooting-star),
+.fm-reduced-motion *:not(.fm-logo-orbit):not(.fm-logo-orbit-reverse):not(.fm-logo-breath):not(.fm-logo-sheen):not(.fm-solar-orbit):not(.fm-solar-orbit-reverse):not(.fm-solar-orbit-slow):not(.fm-star-twinkle-1):not(.fm-star-twinkle-2):not(.fm-star-twinkle-3):not(.fm-star-twinkle-sparkle):not(.fm-shooting-star)::before,
+.fm-reduced-motion *:not(.fm-logo-orbit):not(.fm-logo-orbit-reverse):not(.fm-logo-breath):not(.fm-logo-sheen):not(.fm-solar-orbit):not(.fm-solar-orbit-reverse):not(.fm-solar-orbit-slow):not(.fm-star-twinkle-1):not(.fm-star-twinkle-2):not(.fm-star-twinkle-3):not(.fm-star-twinkle-sparkle):not(.fm-shooting-star)::after {
   transition-duration: 0.01ms !important;
   animation-duration: 0.01ms !important;
   animation-iteration-count: 1 !important;
@@ -410,18 +410,115 @@ html.fm-doodle-bg .fm-input {
 }
 
 .fm-solar-orbit {
-  animation: fmSolarOrbit 16s linear infinite;
+  animation: fmSolarOrbit 16s linear infinite !important;
   transform-origin: center center;
 }
 
 .fm-solar-orbit-reverse {
-  animation: fmSolarOrbit 22s linear infinite reverse;
+  animation: fmSolarOrbit 22s linear infinite reverse !important;
   transform-origin: center center;
 }
 
 .fm-solar-orbit-slow {
-  animation: fmSolarOrbit 35s linear infinite;
+  animation: fmSolarOrbit 35s linear infinite !important;
   transform-origin: center center;
+}
+
+/* Cosmic Twinkling Stars (তারকারাজি মিটমিট অ্যানিমেশন) */
+@keyframes fmTwinkleFast {
+  0%, 100% {
+    opacity: 0.2;
+    transform: scale(0.7);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.35);
+    box-shadow: 0 0 10px #ffffff, 0 0 16px rgba(130, 228, 237, 0.9);
+  }
+}
+
+@keyframes fmTwinkleMedium {
+  0%, 100% {
+    opacity: 0.9;
+    transform: scale(1.25);
+    box-shadow: 0 0 12px #fde047, 0 0 20px rgba(245, 158, 11, 0.8);
+  }
+  50% {
+    opacity: 0.15;
+    transform: scale(0.65);
+  }
+}
+
+@keyframes fmTwinkleSlow {
+  0%, 100% {
+    opacity: 0.25;
+    transform: scale(0.75);
+  }
+  40% {
+    opacity: 1;
+    transform: scale(1.4);
+    box-shadow: 0 0 10px #67e8f9, 0 0 18px rgba(103, 232, 249, 0.9);
+  }
+  80% {
+    opacity: 0.1;
+    transform: scale(0.6);
+  }
+}
+
+@keyframes fmTwinkleSparkle {
+  0%, 100% {
+    opacity: 0.3;
+    transform: rotate(0deg) scale(0.8);
+  }
+  50% {
+    opacity: 1;
+    transform: rotate(90deg) scale(1.3);
+    filter: drop-shadow(0 0 8px #ffffff);
+  }
+}
+
+@keyframes fmShootingStar {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(-35deg) scaleX(0);
+    opacity: 0;
+  }
+  8% {
+    opacity: 1;
+    transform: translate3d(-80px, 60px, 0) rotate(-35deg) scaleX(1);
+  }
+  20% {
+    opacity: 0;
+    transform: translate3d(-320px, 240px, 0) rotate(-35deg) scaleX(1.3);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-320px, 240px, 0) rotate(-35deg) scaleX(0);
+  }
+}
+
+.fm-star-twinkle-1 {
+  animation: fmTwinkleFast 2.2s ease-in-out infinite !important;
+  will-change: transform, opacity;
+}
+
+.fm-star-twinkle-2 {
+  animation: fmTwinkleMedium 3.2s ease-in-out infinite !important;
+  will-change: transform, opacity;
+}
+
+.fm-star-twinkle-3 {
+  animation: fmTwinkleSlow 4.2s ease-in-out infinite !important;
+  will-change: transform, opacity;
+}
+
+.fm-star-twinkle-sparkle {
+  animation: fmTwinkleSparkle 3.6s ease-in-out infinite !important;
+  will-change: transform, opacity;
+}
+
+.fm-shooting-star {
+  animation: fmShootingStar 14s cubic-bezier(0.16, 1, 0.3, 1) infinite !important;
+  will-change: transform, opacity;
 }
 
 @keyframes fmLogoBreath {
