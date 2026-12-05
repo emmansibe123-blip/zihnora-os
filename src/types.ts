@@ -546,6 +546,7 @@ export interface Settings {
   autoSalahSky: boolean;
   skyPhaseOverride: SkyPhase;
   doodlePattern?: boolean;
+  doodleOpacity?: number;
   dashboardWidgets: DashboardWidgetPrefs;
 }
 

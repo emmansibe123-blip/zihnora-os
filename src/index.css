@@ -391,13 +391,28 @@ html.fm-doodle-bg .fm-input {
   animation: fmFadeUp 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
-@keyframes fmLogoOrbit {
+@keyframes fmSolarOrbit {
   from {
     transform: rotate(0deg);
   }
   to {
     transform: rotate(360deg);
   }
+}
+
+.fm-solar-orbit {
+  animation: fmSolarOrbit 16s linear infinite;
+  transform-origin: center center;
+}
+
+.fm-solar-orbit-reverse {
+  animation: fmSolarOrbit 22s linear infinite reverse;
+  transform-origin: center center;
+}
+
+.fm-solar-orbit-slow {
+  animation: fmSolarOrbit 35s linear infinite;
+  transform-origin: center center;
 }
 
 @keyframes fmLogoBreath {

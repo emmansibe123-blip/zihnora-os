@@ -387,35 +387,68 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
         </div>
       </div>
 
-      {/* Main Countdown Ring */}
+      {/* Main Animated Solar System Timer Centerpiece */}
       <div className="my-auto py-6 flex flex-col items-center justify-center text-center">
-        <div
-          className="fm-focus-ring w-56 h-56 sm:w-80 sm:h-80 rounded-full p-3 flex items-center justify-center transition-all"
-          style={
-            {
-              '--pct': `${progressPct}%`,
-              '--fm-ring-color': session.phase === 'break' ? 'var(--fm-green)' : isPaused ? 'var(--fm-gold)' : 'var(--fm-accent)',
-            } as React.CSSProperties
-          }
-        >
-          <div className="fm-focus-inner w-full h-full rounded-full flex flex-col items-center justify-center px-4">
+        <div className="relative w-[320px] h-[320px] sm:w-[420px] sm:h-[420px] flex items-center justify-center">
+          {/* Orbit Track 1 */}
+          <div className="absolute w-[210px] h-[210px] sm:w-[270px] sm:h-[270px] rounded-full border border-dashed border-cyan-400/30 pointer-events-none" />
+          {/* Orbit Track 2 */}
+          <div className="absolute w-[290px] h-[290px] sm:w-[370px] sm:h-[370px] rounded-full border border-cyan-300/20 pointer-events-none" />
+
+          {/* Orbiting Planet 1 */}
+          <div
+            className="absolute inset-0 flex items-center justify-center pointer-events-none fm-solar-orbit"
+            style={{ animationPlayState: isPaused ? 'paused' : 'running' }}
+          >
+            <div className="absolute -top-3 w-5 h-5 rounded-full bg-cyan-300 shadow-[0_0_14px_#38bdf8]" />
+          </div>
+
+          {/* Orbiting Planet 2 (Saturn-like Ringed Sphere) */}
+          <div
+            className="absolute inset-0 flex items-center justify-center pointer-events-none fm-solar-orbit-reverse"
+            style={{ animationPlayState: isPaused ? 'paused' : 'running' }}
+          >
+            <div className="absolute -bottom-4 w-7 h-7 rounded-full bg-amber-200 shadow-[0_0_18px_#f59e0b] flex items-center justify-center">
+              <div className="absolute w-10 h-2.5 rounded-full border border-amber-300/60 rotate-45" />
+            </div>
+          </div>
+
+          {/* Central Glowing Sun & Timer */}
+          <div
+            className="relative z-20 w-48 h-48 sm:w-56 sm:h-56 rounded-full flex flex-col items-center justify-center p-4 text-center select-none"
+            style={{
+              background: 'radial-gradient(circle, #fde047 0%, #f59e0b 50%, #b45309 85%, rgba(180,83,9,0.4) 100%)',
+              boxShadow: '0 0 70px rgba(245, 158, 11, 0.65), inset 0 0 35px rgba(255, 255, 255, 0.6)',
+              animation: isPaused ? 'none' : 'fmLogoBreath 4s ease-in-out infinite',
+            }}
+          >
             <div
-              className={`text-[11px] font-extrabold uppercase ${isBn ? 'tracking-normal' : 'tracking-[0.2em]'}`}
-              style={{ color: 'var(--fm-muted)' }}
+              className="w-full h-full rounded-full flex flex-col items-center justify-center p-3"
+              style={{
+                background: 'rgba(10, 15, 30, 0.76)',
+                backdropFilter: 'blur(20px)',
+                border: '1px solid rgba(255, 255, 255, 0.3)',
+                boxShadow: 'inset 0 2px 6px rgba(255, 255, 255, 0.2)',
+              }}
             >
-              {isPaused
-                ? isManualPause
-                  ? isBn ? 'টাইমার পজ করা আছে' : 'TIMER PAUSED'
-                  : isBn ? 'সালাত বিরতি চলছে' : 'PAUSED FOR SALAH'
-                : session.phase === 'break'
-                  ? isBn ? 'বিশ্রামের সময়' : 'RECHARGE PHASE'
-                  : isBn ? 'অবিচল মনোযোগ' : 'STAY LOCKED IN'}
-            </div>
-            <div className="font-mono-num text-5xl sm:text-6xl font-extrabold mt-2 tracking-tight">
-              {formatSecondsClock(remainingSeconds)}
-            </div>
-            <div className="text-xs font-semibold mt-2 max-w-[200px] truncate" style={{ color: 'var(--fm-cyan)' }}>
-              {session.subject}
+              <div
+                className={`text-[11px] font-extrabold uppercase ${isBn ? 'tracking-normal' : 'tracking-[0.2em]'}`}
+                style={{ color: 'var(--fm-muted)' }}
+              >
+                {isPaused
+                  ? isManualPause
+                    ? isBn ? 'টাইমার পজ' : 'PAUSED'
+                    : isBn ? 'সালাত বিরতি' : 'SALAH PAUSE'
+                  : session.phase === 'break'
+                    ? isBn ? 'বিশ্রাম' : 'BREAK'
+                    : isBn ? 'সৌর ফোকাস' : 'SOLAR TIMER'}
+              </div>
+              <div className="font-mono-num text-4xl sm:text-5xl font-extrabold mt-1 tracking-tight text-white drop-shadow-[0_0_12px_rgba(255,255,255,0.7)]">
+                {formatSecondsClock(remainingSeconds)}
+              </div>
+              <div className="text-[10px] font-semibold mt-1 truncate max-w-[160px]" style={{ color: 'var(--fm-cyan)' }}>
+                {session.subject}
+              </div>
             </div>
           </div>
         </div>

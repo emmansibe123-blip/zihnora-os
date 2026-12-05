@@ -801,6 +801,7 @@ export default function App() {
         skyPhaseOverride: state.settings.skyPhaseOverride,
         salahSettings: state.salahSettings,
         doodlePattern: state.settings.doodlePattern,
+        doodleOpacity: state.settings.doodleOpacity,
       });
     };
     syncTheme();
@@ -815,6 +816,7 @@ export default function App() {
     state.settings.autoSalahSky,
     state.settings.skyPhaseOverride,
     state.settings.doodlePattern,
+    state.settings.doodleOpacity,
     state.salahSettings,
   ]);
 

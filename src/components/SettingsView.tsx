@@ -333,6 +333,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
 
+        {isAdmin && (
+          <div className="p-4 rounded-xl border space-y-2.5" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
+            <div className="flex items-center justify-between text-xs font-extrabold" style={{ color: 'var(--fm-gold)' }}>
+              <span>{isBn ? 'ক্রিয়েটর কন্ট্রোল: ডুডল অপাসিটি (স্পষ্টতা)' : 'Creator Control: Study Doodle Opacity'}</span>
+              <span className="font-mono-num">{Math.round((s.doodleOpacity ?? 0.22) * 100)}%</span>
+            </div>
+            <input
+              type="range"
+              min={5}
+              max={60}
+              step={1}
+              value={Math.round((s.doodleOpacity ?? 0.22) * 100)}
+              onChange={(e) => onUpdateSettings({ doodleOpacity: Number(e.target.value) / 100 })}
+              className="w-full accent-[var(--fm-accent)] cursor-pointer"
+            />
+            <div className="text-[10px]" style={{ color: 'var(--fm-muted)' }}>
+              {isBn ? 'এই কন্ট্রোল শুধুমাত্র ক্রিয়েটর/অ্যাডমিন দেখতে পাবেন এবং ব্যাকগ্রাউন্ড ডুডলের স্পষ্টতা (স্পষ্ট বা হালকা) নিখুঁতভাবে সেট করতে পারবেন।' : 'Creator-only setting to fine-tune study doodle pattern opacity across the app.'}
+            </div>
+          </div>
+        )}
+
         {/* Live Animated Logo Showcase + Interactive Mini-Workspace Preview */}
         <div
           className="rounded-2xl border p-4 sm:p-5 grid grid-cols-1 lg:grid-cols-12 gap-5 items-center"

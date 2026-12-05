@@ -815,6 +815,7 @@ export function applyTheme(
     skyPhaseOverride?: SkyPhase;
     salahSettings?: SalahSettings;
     doodlePattern?: boolean;
+    doodleOpacity?: number;
   }
 ): void {
   const theme = THEMES.find((t) => t.id === themeId) ?? THEMES.find((t) => t.id === 'midnight-blue') ?? THEMES[0];
@@ -835,9 +836,12 @@ export function applyTheme(
   }
 
   const showDoodle = Boolean(opts?.doodlePattern ?? theme.hasDoodle);
+  const opacity = typeof opts?.doodleOpacity === 'number' ? opts.doodleOpacity : 0.22;
   root.style.setProperty(
     '--fm-doodle-pattern',
-    theme.isLight ? LIGHT_STUDY_DOODLE_URI : DARK_STUDY_DOODLE_URI
+    theme.isLight
+      ? buildStudyDoodleSvgUri('#7A664D', opacity)
+      : buildStudyDoodleSvgUri('#FFFFFF', Math.min(0.35, opacity * 0.9))
   );
   root.classList.toggle('fm-doodle-bg', showDoodle);
   root.classList.toggle('fm-light-theme', theme.isLight);
