@@ -381,18 +381,18 @@ body {
 
 @keyframes fmSheenSweep {
   0% {
-    transform: translateX(-160%) rotate(24deg);
+    transform: translate3d(-190%, 0, 0) rotate(24deg);
     opacity: 0;
   }
-  18% {
-    opacity: 0.75;
+  16% {
+    opacity: 0.95;
   }
-  42% {
-    transform: translateX(260%) rotate(24deg);
+  48% {
+    transform: translate3d(320%, 0, 0) rotate(24deg);
     opacity: 0;
   }
   100% {
-    transform: translateX(260%) rotate(24deg);
+    transform: translate3d(320%, 0, 0) rotate(24deg);
     opacity: 0;
   }
 }
@@ -410,7 +410,7 @@ body {
 }
 
 .fm-logo-sheen {
-  animation: fmSheenSweep 3.1s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  animation: fmSheenSweep 2.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
 @keyframes fmScanBeam {

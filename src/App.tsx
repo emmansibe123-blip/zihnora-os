@@ -1907,6 +1907,7 @@ export default function App() {
           ownerName={state.studentProfile.fullName || state.settings.ownerName}
           language={state.settings.language}
           reducedMotion={state.settings.reducedMotion}
+          avatarDataUrl={state.studentProfile.avatarDataUrl}
           onVerify={handleVerifyLock}
         />
       )}

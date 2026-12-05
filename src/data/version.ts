@@ -1,7 +1,7 @@
-export const ZIHNORA_VERSION = '5.1.0';
-export const ZIHNORA_RELEASE_DATE = '2026-12-04';
+export const ZIHNORA_VERSION = '5.1.1';
+export const ZIHNORA_RELEASE_DATE = '2026-12-05';
 export const ZIHNORA_BUILD_CHANNEL = 'production';
 export const ZIHNORA_VERSION_HIGHLIGHTS = {
-  bn: 'ZIHNORA v5.1.0 — রিয়েল-টাইম নোটিফিকেশন বেল ও ইনবক্স, রিলোড ছাড়াই লাইভ আপডেট/ফলাফল অ্যালার্ট, ওয়ার্ম পেপার রিডিং মোড, OMR প্যালেট, লাইভ স্টাডি প্রেজেন্স ও মাসিক স্ট্রিক ফ্রিজ।',
-  en: 'ZIHNORA v5.1.0 — Real-time Notification Center, instant reload-free live updates & result alerts, Warm Paper reading mode, OMR palette, Live Study Presence & Monthly Streak Freeze.',
+  bn: 'ZIHNORA v5.1.1 — উইন্ডোজ ও মোবাইলে ডুয়াল আর্ক ও ডায়াগোনাল গ্লাস শাইন অ্যানিমেশন, অটো-এন্ট্রি ড্যাশবোর্ড, এবং কাস্টমাইজযোগ্য লক স্ক্রিন থিম।',
+  en: 'ZIHNORA v5.1.1 — Cross-platform dual-arc & diagonal glass sheen logo, automatic dashboard entry, and customizable Celestial Liquid Glass Lock Screen.',
 };
