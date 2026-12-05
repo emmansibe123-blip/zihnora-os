@@ -332,8 +332,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             >
               <ZihnoraLogo
                 size={68}
-                animated={!s.reducedMotion && s.animationsEnabled !== false}
-                showHalo={!s.reducedMotion && s.animationsEnabled !== false}
+                animated={s.animationsEnabled !== false}
+                showHalo={s.animationsEnabled !== false}
               />
             </motion.div>
 
@@ -376,7 +376,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 }}
               >
                 <div className="flex items-center gap-2 min-w-0">
-                  <ZihnoraLogo size={20} animated={!s.reducedMotion && s.animationsEnabled !== false} />
+                  <ZihnoraLogo size={20} animated={s.animationsEnabled !== false} />
                   <span className="font-display text-[11px] font-bold truncate" style={{ color: 'var(--fm-text)' }}>
                     {brandTitle}
                   </span>
@@ -755,7 +755,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   borderColor: s.reducedMotion ? 'var(--fm-accent)' : 'var(--fm-line)',
                 }}
               >
-                {isBn ? 'রিডিউসড মোশন:' : 'Reduced Motion:'} {s.reducedMotion ? 'ON' : 'OFF'}
+                {isBn ? 'পেজ মোশন কমানো (Reduced Motion):' : 'Reduce Page Motion:'} {s.reducedMotion ? 'ON' : 'OFF'}
               </button>
               <button
                 type="button"

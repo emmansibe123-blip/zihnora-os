@@ -80,7 +80,7 @@ export const EntryTransition: React.FC<EntryTransitionProps> = ({
           className="relative z-10 fm-card w-full max-w-md px-7 py-9 text-center space-y-5"
         >
           <div className="flex justify-center">
-            <ZihnoraLogo size={78} animated={!reducedMotion} showHalo={!reducedMotion} />
+            <ZihnoraLogo size={78} animated showHalo />
           </div>
 
           <div className="space-y-2">

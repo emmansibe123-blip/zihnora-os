@@ -1878,7 +1878,7 @@ export default function App() {
             className="no-print fixed top-6 left-1/2 -translate-x-1/2 z-[250] fm-card p-4 sm:p-5 flex items-center gap-3.5 shadow-2xl max-w-md w-full mx-4 border-2"
             style={{ borderColor: 'var(--fm-accent)', background: 'var(--fm-surface)' }}
           >
-            <ZihnoraLogo size={42} animated={!state.settings.reducedMotion && state.settings.animationsEnabled !== false} />
+            <ZihnoraLogo size={42} animated={state.settings.animationsEnabled !== false} />
             <div className="flex-1 min-w-0">
               <h4 className="font-display text-sm font-extrabold" style={{ color: 'var(--fm-accent)' }}>
                 {isBn ? 'স্বাগতম!' : 'Welcome Back!'}
@@ -1907,6 +1907,7 @@ export default function App() {
           ownerName={state.studentProfile.fullName || state.settings.ownerName}
           language={state.settings.language}
           reducedMotion={state.settings.reducedMotion}
+          animationsEnabled={state.settings.animationsEnabled !== false}
           avatarDataUrl={state.studentProfile.avatarDataUrl}
           onVerify={handleVerifyLock}
         />
@@ -2155,7 +2156,7 @@ export default function App() {
             >
               <Menu className="w-4 h-4" />
             </button>
-            <ZihnoraLogo size={26} animated={!state.settings.reducedMotion && state.settings.animationsEnabled !== false} />
+            <ZihnoraLogo size={26} animated={state.settings.animationsEnabled !== false} />
             <span className="font-display font-extrabold text-sm tracking-tight truncate">{brandTitle}</span>
           </div>
 

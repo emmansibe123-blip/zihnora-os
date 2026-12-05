@@ -1,7 +1,7 @@
 {
-  "version": "5.1.2",
+  "version": "5.1.3",
   "releaseDate": "2026-12-05",
   "channel": "production",
-  "notesBn": "v5.1.2 — উইন্ডোজ ১০ ও মোবাইল দুই জায়গাতেই মসৃণ ডুয়াল আর্ক ও ডায়াগোনাল গ্লাস শাইন, অটো-এন্ট্রি এবং কাস্টমাইজযোগ্য লক থিম।",
-  "notesEn": "v5.1.2 — Bulletproof Windows 10 & mobile dual-arc and diagonal glass sheen logo, automatic dashboard entry, and customizable Lock Screen."
+  "notesBn": "v5.1.3 — লক স্ক্রিন ও এন্ট্রি পোর্টালে অরবিটাল রিং ও গ্লাস শাইন সবসময় সক্রিয়, প্লাস কাস্টম লক থিম।",
+  "notesEn": "v5.1.3 — Lock Screen & Entry Portal orbital rings and glass sheen active regardless of Reduced Motion, plus custom Lock Themes."
 }

@@ -71,6 +71,7 @@ interface LockScreenProps {
   ownerName: string;
   language: Language;
   reducedMotion?: boolean;
+  animationsEnabled?: boolean;
   avatarDataUrl?: string | null;
   onVerify: (passcode: string) => Promise<boolean>;
 }
@@ -79,6 +80,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
   ownerName,
   language,
   reducedMotion = false,
+  animationsEnabled = true,
   avatarDataUrl,
   onVerify,
 }) => {
@@ -159,17 +161,17 @@ export const LockScreen: React.FC<LockScreenProps> = ({
         {/* Atmospheric Celestial Orbital Rings */}
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden">
           <div
-            className="w-[540px] h-[540px] rounded-full border border-dashed opacity-30"
+            className={`w-[540px] h-[540px] rounded-full border border-dashed opacity-30 ${animationsEnabled ? 'fm-logo-orbit' : ''}`}
             style={{
               borderColor: theme.ringPrimary,
-              animation: reducedMotion ? 'none' : 'fmLogoOrbit 30s linear infinite',
+              animationDuration: '30s',
             }}
           />
           <div
-            className="absolute w-[370px] h-[370px] rounded-full border opacity-35"
+            className={`absolute w-[370px] h-[370px] rounded-full border opacity-35 ${animationsEnabled ? 'fm-logo-orbit-reverse' : ''}`}
             style={{
               borderColor: theme.ringSecondary,
-              animation: reducedMotion ? 'none' : 'fmLogoOrbit 20s linear infinite reverse',
+              animationDuration: '20s',
             }}
           />
         </div>
@@ -230,7 +232,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
 
           {/* Animated Emblem with Always-On Halo Frame */}
           <div className="relative flex justify-center mb-3">
-            <ZihnoraLogo size={76} animated={!reducedMotion} showHalo />
+            <ZihnoraLogo size={76} animated={animationsEnabled} showHalo />
           </div>
 
           {/* Owner Identity */}
