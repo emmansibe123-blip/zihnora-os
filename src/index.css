@@ -347,18 +347,18 @@ html.fm-doodle-bg .fm-input {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *:not(.fm-logo-orbit):not(.fm-logo-orbit-reverse):not(.fm-logo-breath):not(.fm-logo-sheen),
-  *:not(.fm-logo-orbit):not(.fm-logo-orbit-reverse):not(.fm-logo-breath):not(.fm-logo-sheen)::before,
-  *:not(.fm-logo-orbit):not(.fm-logo-orbit-reverse):not(.fm-logo-breath):not(.fm-logo-sheen)::after {
+  *:not(.fm-logo-orbit):not(.fm-logo-orbit-reverse):not(.fm-logo-breath):not(.fm-logo-sheen):not(.fm-solar-orbit):not(.fm-solar-orbit-reverse):not(.fm-solar-orbit-slow),
+  *:not(.fm-logo-orbit):not(.fm-logo-orbit-reverse):not(.fm-logo-breath):not(.fm-logo-sheen):not(.fm-solar-orbit):not(.fm-solar-orbit-reverse):not(.fm-solar-orbit-slow)::before,
+  *:not(.fm-logo-orbit):not(.fm-logo-orbit-reverse):not(.fm-logo-breath):not(.fm-logo-sheen):not(.fm-solar-orbit):not(.fm-solar-orbit-reverse):not(.fm-solar-orbit-slow)::after {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
   }
 }
 
-.fm-reduced-motion *:not(.fm-logo-orbit):not(.fm-logo-orbit-reverse):not(.fm-logo-breath):not(.fm-logo-sheen),
-.fm-reduced-motion *:not(.fm-logo-orbit):not(.fm-logo-orbit-reverse):not(.fm-logo-breath):not(.fm-logo-sheen)::before,
-.fm-reduced-motion *:not(.fm-logo-orbit):not(.fm-logo-orbit-reverse):not(.fm-logo-breath):not(.fm-logo-sheen)::after {
+.fm-reduced-motion *:not(.fm-logo-orbit):not(.fm-logo-orbit-reverse):not(.fm-logo-breath):not(.fm-logo-sheen):not(.fm-solar-orbit):not(.fm-solar-orbit-reverse):not(.fm-solar-orbit-slow),
+.fm-reduced-motion *:not(.fm-logo-orbit):not(.fm-logo-orbit-reverse):not(.fm-logo-breath):not(.fm-logo-sheen):not(.fm-solar-orbit):not(.fm-solar-orbit-reverse):not(.fm-solar-orbit-slow)::before,
+.fm-reduced-motion *:not(.fm-logo-orbit):not(.fm-logo-orbit-reverse):not(.fm-logo-breath):not(.fm-logo-sheen):not(.fm-solar-orbit):not(.fm-solar-orbit-reverse):not(.fm-solar-orbit-slow)::after {
   transition-duration: 0.01ms !important;
   animation-duration: 0.01ms !important;
   animation-iteration-count: 1 !important;
