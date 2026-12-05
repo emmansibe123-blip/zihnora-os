@@ -81,6 +81,11 @@ import {
   isMathSubject,
   normalizeCqItemForDisplay,
 } from '../utils/cqHelpers';
+import {
+  detectClassGradeFromText,
+  detectSubjectFromText,
+  getNctbSubjectsForGrade,
+} from '../data/nctbSubjects';
 
 function downloadUtf8Csv(filename: string, headers: string[], rows: Array<Array<string | number>>) {
   const escapeCell = (val: string | number) => {
@@ -1012,6 +1017,9 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
   const [libAuthor, setLibAuthor] = useState('NCTB / ZIHNORA');
   const [libGrade, setLibGrade] = useState<LibraryClassGrade>('9');
   const [libSubject, setLibSubject] = useState('Physics');
+  const [libGradeManual, setLibGradeManual] = useState(false);
+  const [libSubjectManual, setLibSubjectManual] = useState(false);
+  const [libAutoDetectedNote, setLibAutoDetectedNote] = useState(false);
   const [libCategory, setLibCategory] = useState('Textbook');
   const [libAccent, setLibAccent] = useState('#5d83f5');
   const [libPages, setLibPages] = useState('160');
@@ -1022,6 +1030,7 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
   const [libNotes, setLibNotes] = useState('');
   const [libSearch, setLibSearch] = useState('');
   const [libGradeFilter, setLibGradeFilter] = useState<'ALL' | LibraryClassGrade>('ALL');
+  const [customPackBatchInput, setCustomPackBatchInput] = useState(false);
 
   // Exam Settings & Auto Schedule Window
   const [examDuration, setExamDuration] = useState<number>(30);
@@ -2224,14 +2233,30 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
   const isDataSheetTab =
     studioTab === 'attendance' || studioTab === 'results' || studioTab === 'notice' || studioTab === 'library';
 
+  const runLibraryAutoClassify = (sampleText: string, forceGrade = false, forceSub = false) => {
+    const detectedGrade = detectClassGradeFromText(sampleText);
+    const activeGrade = detectedGrade || libGrade;
+    if (detectedGrade && (forceGrade || !libGradeManual)) {
+      setLibGrade(detectedGrade);
+      setLibAutoDetectedNote(true);
+    }
+    const detectedSubject = detectSubjectFromText(sampleText, activeGrade);
+    if (detectedSubject && (forceSub || !libSubjectManual)) {
+      setLibSubject(detectedSubject);
+      setLibAutoDetectedNote(true);
+    }
+  };
+
   const handleLibraryFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
     setLibFileName(file.name);
+    const baseName = file.name.replace(/\.[^.]+$/, '');
     if (!libTitle.trim()) {
-      setLibTitle(file.name.replace(/\.[^.]+$/, ''));
+      setLibTitle(baseName);
     }
+    runLibraryAutoClassify(`${baseName} ${libTitle} ${libFileUrl}`);
 
     if (file.name.toLowerCase().endsWith('.txt') || file.name.toLowerCase().endsWith('.md')) {
       try {
@@ -2290,19 +2315,28 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
       });
       return;
     }
+    const combinedMeta = `${libTitle} ${libFileName} ${libFileUrl}`;
+    const resolvedGrade = libGradeManual
+      ? libGrade
+      : detectClassGradeFromText(combinedMeta) || libGrade;
+    const resolvedSubject = libSubject.trim() || detectSubjectFromText(combinedMeta, resolvedGrade) || 'General';
     const nowMs = Date.now();
     const book: LibraryBook = {
       id: libBookId || `lib-${nowMs}`,
       title: libTitle.trim(),
       author: libAuthor.trim() || 'NCTB / ZIHNORA',
-      classGrade: libGrade,
-      subject: libSubject.trim(),
+      classGrade: resolvedGrade,
+      subject: resolvedSubject,
       category: libCategory.trim() || 'Textbook',
       coverAccent: libAccent,
       fileUrl: libFileUrl.trim(),
       ...(libFileDataUrl ? { fileDataUrl: libFileDataUrl } : {}),
       ...(libNotes.trim() ? { chapterNotes: libNotes.trim() } : {}),
-      summary: libSummary.trim() || (isBn ? `শ্রেণি ${libGrade} — ${libSubject} পাঠ্যবই ও সহায়ক গ্রন্থ।` : `Class ${libGrade} ${libSubject} academic book.`),
+      summary:
+        libSummary.trim() ||
+        (isBn
+          ? `শ্রেণি ${resolvedGrade} — ${resolvedSubject} পাঠ্যবই ও সহায়ক গ্রন্থ।`
+          : `Class ${resolvedGrade} ${resolvedSubject} academic book.`),
       pagesCount: Math.max(1, parseInt(libPages, 10) || 120),
       createdAt: libBookCreatedAt || nowMs,
       updatedAt: nowMs,
@@ -2316,10 +2350,13 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
     setLibFileName('');
     setLibSummary('');
     setLibNotes('');
+    setLibGradeManual(false);
+    setLibSubjectManual(false);
+    setLibAutoDetectedNote(false);
     setStatusMsg({
       text: isBn
-        ? `📚 ক্লাস ${libGrade}-এর বই "${book.title}" সফলভাবে লাইব্রেরিতে যুক্ত হয়েছে!`
-        : `📚 Published "${book.title}" to Class ${libGrade} Library!`,
+        ? `📚 "${book.title}" স্বয়ংক্রিয়ভাবে শ্রেণি ${resolvedGrade} (${resolvedSubject}) শেলফে সেট হয়েছে!`
+        : `📚 Published "${book.title}" into Class ${resolvedGrade} (${resolvedSubject}) shelf!`,
       type: 'success',
     });
   };
@@ -3712,6 +3749,9 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                       setLibFileName('');
                       setLibSummary('');
                       setLibNotes('');
+                      setLibGradeManual(false);
+                      setLibSubjectManual(false);
+                      setLibAutoDetectedNote(false);
                     }}
                     className="fm-btn-secondary px-2.5 py-1 text-[11px] cursor-pointer"
                   >
@@ -3719,6 +3759,24 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                   </button>
                 )}
               </div>
+
+              {libAutoDetectedNote && (
+                <div
+                  className="px-3 py-1.5 rounded-lg border text-[11px] font-bold flex items-center gap-1.5"
+                  style={{
+                    background: 'var(--fm-accent-soft)',
+                    borderColor: 'var(--fm-cyan)',
+                    color: 'var(--fm-cyan)',
+                  }}
+                >
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {isBn
+                      ? `স্বয়ংক্রিয়ভাবে শ্রেণি ${libGrade} ও বিষয় "${libSubject}" শনাক্ত হয়েছে (চাইলে পরিবর্তন করতে পারেন)`
+                      : `Auto-detected Class ${libGrade} · ${libSubject} (editable below)`}
+                  </span>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
@@ -3728,8 +3786,12 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                   <input
                     type="text"
                     value={libTitle}
-                    onChange={(e) => setLibTitle(e.target.value)}
-                    placeholder={isBn ? 'যেমন: পদার্থবিজ্ঞান ১ম পত্র (HSC)' : 'e.g. Physics 1st Paper (HSC)'}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setLibTitle(val);
+                      runLibraryAutoClassify(`${val} ${libFileUrl}`);
+                    }}
+                    placeholder={isBn ? 'যেমন: পদার্থবিজ্ঞান ১ম পত্র (HSC / Class 11)' : 'e.g. Physics 1st Paper (HSC)'}
                     className="fm-input w-full px-3 py-2 text-xs"
                   />
                 </div>
@@ -3754,7 +3816,11 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                   </label>
                   <select
                     value={libGrade}
-                    onChange={(e) => setLibGrade(e.target.value as LibraryClassGrade)}
+                    onChange={(e) => {
+                      const nextGrade = e.target.value as LibraryClassGrade;
+                      setLibGrade(nextGrade);
+                      setLibGradeManual(true);
+                    }}
                     className="fm-input w-full px-2.5 py-2 text-xs font-bold"
                   >
                     <option value="6">{isBn ? '৬ষ্ঠ শ্রেণি' : 'Class 6'}</option>
@@ -3768,15 +3834,45 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                 </div>
                 <div>
                   <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--fm-muted)' }}>
-                    {isBn ? 'বিষয়' : 'Subject'}
+                    {isBn ? 'এনসিটিবি বিষয়' : 'NCTB Subject'}
                   </label>
-                  <input
-                    type="text"
-                    value={libSubject}
-                    onChange={(e) => setLibSubject(e.target.value)}
-                    placeholder="Physics / Math / Bangla"
-                    className="fm-input w-full px-2.5 py-2 text-xs"
-                  />
+                  <select
+                    value={
+                      getNctbSubjectsForGrade(libGrade).some((s) => s.nameEn === libSubject)
+                        ? libSubject
+                        : '__custom__'
+                    }
+                    onChange={(e) => {
+                      if (e.target.value === '__custom__') {
+                        setLibSubject('');
+                      } else {
+                        setLibSubject(e.target.value);
+                      }
+                      setLibSubjectManual(true);
+                    }}
+                    className="fm-input w-full px-2.5 py-2 text-xs font-bold"
+                  >
+                    {getNctbSubjectsForGrade(libGrade).map((sub) => (
+                      <option key={sub.id} value={sub.nameEn}>
+                        {isBn ? sub.nameBn : sub.nameEn}
+                      </option>
+                    ))}
+                    <option value="__custom__">
+                      {isBn ? '+ কাস্টম বিষয় লিখুন...' : '+ Custom Subject...'}
+                    </option>
+                  </select>
+                  {!getNctbSubjectsForGrade(libGrade).some((s) => s.nameEn === libSubject) && (
+                    <input
+                      type="text"
+                      value={libSubject}
+                      onChange={(e) => {
+                        setLibSubject(e.target.value);
+                        setLibSubjectManual(true);
+                      }}
+                      placeholder={isBn ? 'বিষয়ের নাম লিখুন...' : 'Type subject name...'}
+                      className="fm-input w-full px-2.5 py-1.5 text-xs mt-1.5"
+                    />
+                  )}
                 </div>
                 <div>
                   <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--fm-muted)' }}>
@@ -3853,7 +3949,11 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                 <input
                   type="url"
                   value={libFileUrl}
-                  onChange={(e) => setLibFileUrl(e.target.value)}
+                  onChange={(e) => {
+                    const urlVal = e.target.value;
+                    setLibFileUrl(urlVal);
+                    runLibraryAutoClassify(`${libTitle} ${urlVal}`);
+                  }}
                   placeholder="https://drive.google.com/file/d/... বা NCTB PDF URL"
                   className="fm-input w-full px-3 py-2 text-xs"
                 />
@@ -4068,11 +4168,26 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
 
               <div>
                 <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--fm-muted)' }}>
-                  {isBn ? 'ব্যাচ এক্সেস' : 'Batch Access'}
+                  {isBn ? 'ব্যাচ এক্সেস (যেকোনো ব্যাচ)' : 'Batch Access (Any Year)'}
                 </label>
                 <select
-                  value={batchTag}
-                  onChange={(e) => setBatchTag(e.target.value)}
+                  value={
+                    customPackBatchInput ||
+                    (batchTag !== 'Public / All' && !allBatchesList.some((b) => b.code === batchTag))
+                      ? '__custom_batch__'
+                      : batchTag
+                  }
+                  onChange={(e) => {
+                    if (e.target.value === '__custom_batch__') {
+                      setCustomPackBatchInput(true);
+                      if (batchTag === 'Public / All' || allBatchesList.some((b) => b.code === batchTag)) {
+                        setBatchTag('ZHN-HSC28');
+                      }
+                    } else {
+                      setCustomPackBatchInput(false);
+                      setBatchTag(e.target.value);
+                    }
+                  }}
                   className="fm-input w-full px-2.5 py-2 text-xs font-semibold"
                 >
                   <option value="Public / All">{isBn ? 'সকলের জন্য (Public)' : 'Public / All'}</option>
@@ -4081,7 +4196,20 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                       {b.code} — {isBn ? b.titleBn : b.titleEn}
                     </option>
                   ))}
+                  <option value="__custom_batch__">
+                    {isBn ? '+ কাস্টম ব্যাচ লিখুন (HSC28 / SSC27...)' : '+ Custom Batch Code (HSC28 / SSC27...)'}
+                  </option>
                 </select>
+                {(customPackBatchInput ||
+                  (batchTag !== 'Public / All' && !allBatchesList.some((b) => b.code === batchTag))) && (
+                  <input
+                    type="text"
+                    value={batchTag}
+                    onChange={(e) => setBatchTag(e.target.value.toUpperCase())}
+                    placeholder="ZHN-HSC28 / ZHN-SSC27"
+                    className="fm-input w-full px-2.5 py-1.5 text-xs font-mono-num uppercase mt-1.5"
+                  />
+                )}
               </div>
             </div>
 

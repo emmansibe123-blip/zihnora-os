@@ -68,12 +68,12 @@ import type {
   StudyTask,
 } from '../types';
 import {
-  BATCH_CATALOG,
   DEFAULT_SUBJECTS,
   addDaysToDateKey,
   daysUntilDate,
   getAllBatches,
   getDateKey,
+  isBatchUnlockedForStudent,
   matchBatchCode,
 } from '../utils/storage';
 import {
@@ -2036,7 +2036,11 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                   e.preventDefault();
                   const matched = matchBatchCode(batchCode);
                   if (!matched) {
-                    setBatchNotice(isBn ? 'ভুল ব্যাচ কোড! (উদাহরণ: ZHN-HSC26)' : 'Invalid batch code (e.g. ZHN-HSC26).');
+                    setBatchNotice(
+                      isBn
+                        ? 'সঠিক ব্যাচ কোড দিন (যেমন: HSC27, HSC28, SSC27, ZHN-...)'
+                        : 'Enter a valid batch code (e.g. HSC27, HSC28, SSC28, ZHN-...)'
+                    );
                     return;
                   }
                   onRedeemBatchCode?.(matched.code, matched.level);
@@ -2050,8 +2054,8 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                   type="text"
                   value={batchCode}
                   onChange={(e) => setBatchCode(e.target.value)}
-                  placeholder={BATCH_CATALOG[2].code}
-                  className="fm-input px-2.5 py-1.5 text-xs font-mono-num w-32"
+                  placeholder="HSC28 / SSC27"
+                  className="fm-input px-2.5 py-1.5 text-xs font-mono-num uppercase w-36"
                 />
                 <button type="submit" className="fm-btn-secondary px-3 py-1.5 text-xs font-bold cursor-pointer">
                   {isBn ? 'আনলক' : 'Unlock'}
@@ -3536,20 +3540,11 @@ export const StudyPlanner: React.FC<StudyPlannerProps> = ({
                 <div className="space-y-3">
                   {(practiceSubTab === 'live-exams' ? liveExamPacks : studySheetPacks)
                     .map((pack: CreatorContentPack) => {
-                      const matchedBatchMeta = getAllBatches().find(
-                        (b) => b.code === pack.batchTag || b.tag === pack.batchTag
+                      const batchLocked = !isBatchUnlockedForStudent(
+                        pack.batchTag,
+                        state.settings.unlockedBatches,
+                        state.settings.userRole === 'admin'
                       );
-                      const batchLocked =
-                        Boolean(pack.batchTag) &&
-                        pack.batchTag !== 'Public' &&
-                        pack.batchTag !== 'Public / All' &&
-                        state.settings.userRole !== 'admin' &&
-                        !state.settings.unlockedBatches.includes(pack.batchTag) &&
-                        !(
-                          matchedBatchMeta &&
-                          (state.settings.unlockedBatches.includes(matchedBatchMeta.code) ||
-                            state.settings.unlockedBatches.includes(matchedBatchMeta.tag))
-                        );
 
                       const isStudyOnlyPack = isPackStudyOnly(pack);
                       const isCqPack = pack.contentType === 'cq';

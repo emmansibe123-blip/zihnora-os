@@ -911,7 +911,7 @@ export const Insights: React.FC<InsightsProps> = ({ state, onSaveReview }) => {
         <div className="flex items-center justify-between border-b pb-4">
           <div>
             <div className="text-xs font-extrabold uppercase tracking-widest">
-              {(state.settings.customAppName?.trim() || 'ZIHNORA').toUpperCase()} ANALYTICS REPORT
+              ZIHNORA ANALYTICS REPORT
             </div>
             <h2 className="text-2xl font-extrabold mt-1">
               {state.studentProfile.fullName || state.settings.ownerName}

@@ -108,6 +108,7 @@ import { ACHIEVEMENT_BADGES, getPresetChaptersForMode } from './data/academicDat
 import { Sidebar } from './components/Sidebar';
 import { LockScreen } from './components/LockScreen';
 import { AuthGateway } from './components/AuthGateway';
+import { EntryTransition } from './components/EntryTransition';
 import { CustomCursor } from './components/CustomCursor';
 import { CommandPalette } from './components/CommandPalette';
 import { Dashboard } from './components/Dashboard';
@@ -217,6 +218,7 @@ export default function App() {
     surahNum: number;
   } | null>(null);
   const [welcomeBanner, setWelcomeBanner] = useState<string | null>(null);
+  const [entryTransitionName, setEntryTransitionName] = useState<string | null>(null);
   const [calcOpen, setCalcOpen] = useState(false);
   const [timerMinimized, setTimerMinimized] = useState(false);
   const [scholarCardOpen, setScholarCardOpen] = useState(false);
@@ -1408,12 +1410,8 @@ export default function App() {
     }));
     setActiveNav('dashboard');
     setAuthVisible(false);
-    setWelcomeBanner(
-      state.settings.language === 'bn'
-        ? `স্বাগতম, ${account.fullName}! 🌟 ZIHNORA ওয়ার্কস্পেসে প্রবেশ সফল হয়েছে।`
-        : `Welcome back, ${account.fullName}! 🌟 ZIHNORA workspace unlocked.`
-    );
-    window.setTimeout(() => setWelcomeBanner(null), 4000);
+    setEntryTransitionName(account.fullName || 'Scholar');
+    setWelcomeBanner(null);
   };
 
   const handleSignOut = useCallback(() => {
@@ -1635,12 +1633,8 @@ export default function App() {
     }));
     setActiveNav('dashboard');
     setAuthVisible(false);
-    setWelcomeBanner(
-      state.settings.language === 'bn'
-        ? 'স্বাগতম! 🌟 গেস্ট মোডে ZIHNORA ওয়ার্কস্পেস ওপেন হয়েছে।'
-        : 'Welcome! 🌟 ZIHNORA guest workspace opened.'
-    );
-    window.setTimeout(() => setWelcomeBanner(null), 4000);
+    setEntryTransitionName(state.settings.language === 'bn' ? 'গেস্ট স্কলার' : 'Guest Scholar');
+    setWelcomeBanner(null);
   };
 
   const handleVerifyLock = async (passcode: string): Promise<boolean> => {
@@ -1757,7 +1751,7 @@ export default function App() {
     : activeAuthId === 'creator-admin' &&
       hasLocalCreatorHash &&
       state.settings.userRole === 'admin';
-  const brandTitle = state.settings.customAppName?.trim() || 'ZIHNORA';
+  const brandTitle = 'ZIHNORA';
 
   const pendingExamSubmissions = useMemo(
     () => creatorExamResults.filter((r) => !r.resultPublished),
@@ -1897,10 +1891,22 @@ export default function App() {
         )}
       </AnimatePresence>
 
+      <AnimatePresence>
+        {entryTransitionName && (
+          <EntryTransition
+            ownerName={entryTransitionName}
+            language={state.settings.language}
+            reducedMotion={state.settings.reducedMotion}
+            onComplete={() => setEntryTransitionName(null)}
+          />
+        )}
+      </AnimatePresence>
+
       {locked && (
         <LockScreen
           ownerName={state.studentProfile.fullName || state.settings.ownerName}
           language={state.settings.language}
+          reducedMotion={state.settings.reducedMotion}
           onVerify={handleVerifyLock}
         />
       )}
@@ -2132,31 +2138,31 @@ export default function App() {
 
         {/* Mobile Header (compact for thumb-zone bottom bar budget) */}
         <header
-          className="no-print fm-blur-panel md:hidden sticky top-0 z-30 flex items-center justify-between gap-2 px-3.5 py-2 border-b"
+          className="no-print fm-blur-panel md:hidden sticky top-0 z-30 flex items-center justify-between gap-2 px-3 py-2 border-b"
           style={{
             background: 'var(--fm-sidebar)',
             borderColor: 'var(--fm-line)',
           }}
         >
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="p-2.5 rounded-lg border cursor-pointer"
+              className="p-2 rounded-lg border cursor-pointer shrink-0"
               style={{ borderColor: 'var(--fm-line)' }}
               aria-label="Open menu"
             >
               <Menu className="w-4 h-4" />
             </button>
-            <ZihnoraLogo size={28} animated={!state.settings.reducedMotion && state.settings.animationsEnabled !== false} />
-            <span className="font-display font-extrabold text-sm">{brandTitle}</span>
+            <ZihnoraLogo size={26} animated={!state.settings.reducedMotion && state.settings.animationsEnabled !== false} />
+            <span className="font-display font-extrabold text-sm tracking-tight truncate">{brandTitle}</span>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => setNotifDrawerOpen(true)}
-              className="relative fm-btn-secondary p-2.5 cursor-pointer"
+              className="relative fm-btn-secondary p-2 cursor-pointer"
               style={{
                 borderColor: unreadNotifCount > 0 ? 'var(--fm-accent)' : undefined,
                 color: unreadNotifCount > 0 ? 'var(--fm-accent)' : undefined,
@@ -2176,7 +2182,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setCommandOpen(true)}
-              className="fm-btn-secondary p-2.5 cursor-pointer"
+              className="fm-btn-secondary p-2 cursor-pointer"
               aria-label="Command palette"
             >
               <Command className="w-4 h-4" />
@@ -2184,7 +2190,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => handleQuickStartFocus()}
-              className="fm-btn-primary px-3 py-2 text-xs flex items-center gap-1 cursor-pointer"
+              className="fm-btn-primary px-3 py-2 text-xs flex items-center gap-1 cursor-pointer whitespace-nowrap"
             >
               <Play className="w-3.5 h-3.5" />
               <span>{state.settings.defaultFocusMinutes}m</span>
@@ -2354,7 +2360,7 @@ export default function App() {
           </div>
         )}
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-24 md:pb-8 max-w-[1360px] w-full mx-auto">
+        <main className="flex-1 px-3.5 py-4 sm:p-6 lg:p-8 pb-24 md:pb-8 max-w-[1360px] w-full mx-auto">
           <div key={activeNav} className="fm-fade-up">
           {activeNav !== 'dashboard' && (
             <div

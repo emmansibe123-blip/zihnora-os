@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Language, LibraryBook, LibraryClassGrade } from '../types';
+import { getNctbSubjectsForGrade, NCTB_SUBJECTS } from '../data/nctbSubjects';
 
 interface LibraryHubProps {
   language: Language;
@@ -31,138 +32,9 @@ const CLASS_GRADES: { id: LibraryClassGrade | 'all'; labelBn: string; labelEn: s
   { id: '7', labelBn: '৭ম শ্রেণি', labelEn: 'Class 7' },
   { id: '8', labelBn: '৮ম শ্রেণি', labelEn: 'Class 8' },
   { id: '9', labelBn: '৯ম শ্রেণি', labelEn: 'Class 9' },
-  { id: '10', labelBn: '১০ম শ্রেণি', labelEn: 'Class 10' },
-  { id: '11', labelBn: 'একাদশ (HSC)', labelEn: 'Class 11' },
-  { id: '12', labelBn: 'দ্বাদশ (HSC)', labelEn: 'Class 12' },
-];
-
-const CURATED_STARTER_BOOKS: (LibraryBook & { isStarter?: boolean })[] = [
-  {
-    id: 'starter-6-math',
-    title: 'গণিত — ৬ষ্ঠ শ্রেণি (পূর্ণাঙ্গ গাইড ও সূত্র)',
-    subject: 'Mathematics',
-    classGrade: '6',
-    author: 'NCTB Core Reference',
-    category: 'textbook',
-    coverAccent: '#38bdf8',
-    fileUrl: '',
-    summary: 'সংখ্যার গল্প, পূর্ণসংখ্যা, ভগ্নাংশ, বীজগাণিতিক রাশি ও জ্যামিতির মৌলিক ধারণা।',
-    pagesCount: 164,
-    chapterNotes:
-      'অধ্যায় ১: সংখ্যার গল্প\n• স্বাভাবিক সংখ্যা, মৌলিক ও যৌগিক সংখ্যা এবং বিভাজ্যতার সহজ নিয়ম।\n\nঅধ্যায় ২: ভগ্নাংশ ও শতকরা\n• প্রকৃত, অপ্রকৃত ও মিশ্র ভগ্নাংশের ল.সা.গু ও গ.সা.গু অনুশীলন।\n\nঅধ্যায় ৩: বীজগাণিতিক রাশি\n• চলক, সহগ এবং সরল সমীকরণের সমাধান কৌশল।',
-    isStarter: true,
-    createdAt: 1700000001000,
-    updatedAt: 1700000001000,
-    authorUid: 'system',
-  },
-  {
-    id: 'starter-7-sci',
-    title: 'বিজ্ঞান অনুসন্ধানী পাঠ — ৭ম শ্রেণি',
-    subject: 'Science',
-    classGrade: '7',
-    author: 'NCTB Core Reference',
-    category: 'textbook',
-    coverAccent: '#34d399',
-    fileUrl: '',
-    summary: 'কোষ ও জীববৈচিত্র্য, পদার্থের গঠন, তাপ, শক্তি এবং পৃথিবী ও মহাবিশ্ব।',
-    pagesCount: 182,
-    chapterNotes:
-      'অধ্যায় ১: জীববৈচিত্র্য ও শ্রেণিবিন্যাস\n• পাঁচ রাজ্য শ্রেণিবিন্যাস ও উদ্ভিদ-প্রাণীর মূল পার্থক্য।\n\nঅধ্যায় ৪: অণু ও পরমাণু\n• প্রোটন, নিউট্রন ও ইলেকট্রনের অবস্থান এবং মৌলিক ও যৌগিক পদার্থ।',
-    isStarter: true,
-    createdAt: 1700000002000,
-    updatedAt: 1700000002000,
-    authorUid: 'system',
-  },
-  {
-    id: 'starter-8-ict',
-    title: 'তথ্য ও যোগাযোগ প্রযুক্তি — ৮ম শ্রেণি',
-    subject: 'ICT',
-    classGrade: '8',
-    author: 'NCTB Core Reference',
-    category: 'textbook',
-    coverAccent: '#818cf8',
-    fileUrl: '',
-    summary: 'কম্পিউটার নেটওয়ার্ক, টপোলজি, স্প্রেডশিট বিশ্লেষণ ও সাইবার নিরাপত্তা।',
-    pagesCount: 118,
-    chapterNotes:
-      'অধ্যায় ২: কম্পিউটার নেটওয়ার্ক\n• LAN, MAN, WAN এবং স্টার, রিং, বাস ও মেশ টপোলজির সুবিধা-অসুবিধা।\n\nঅধ্যায় ৪: স্প্রেডশিট\n• =SUM(), =AVERAGE(), =IF() ফাংশনের ব্যবহার।',
-    isStarter: true,
-    createdAt: 1700000003000,
-    updatedAt: 1700000003000,
-    authorUid: 'system',
-  },
-  {
-    id: 'starter-9-phy',
-    title: 'পদার্থবিজ্ঞান — ৯ম–১০ম শ্রেণি (SSC)',
-    subject: 'Physics',
-    classGrade: '9',
-    author: 'NCTB / SSC Core',
-    category: 'guide',
-    coverAccent: '#f59e0b',
-    fileUrl: '',
-    summary: 'ভৌত রাশি, গতি সমীকরণ, বল, কাজ-ক্ষমতা-শক্তি, আলোর প্রতিফলন ও চলতড়িৎ।',
-    pagesCount: 288,
-    chapterNotes:
-      'অধ্যায় ২: গতির সমীকরণসমূহ\n• v = u + at\n• s = ut + ½at²\n• v² = u² + 2as\n\nঅধ্যায় ৪: কাজ, ক্ষমতা ও শক্তি\n• বিভব শক্তি Ep = mgh এবং গতিশক্তি Ek = ½mv²।',
-    isStarter: true,
-    createdAt: 1700000004000,
-    updatedAt: 1700000004000,
-    authorUid: 'system',
-  },
-  {
-    id: 'starter-10-chem',
-    title: 'রসায়ন — ১০ম শ্রেণি (মোল ও বিক্রিয়া নোটস)',
-    subject: 'Chemistry',
-    classGrade: '10',
-    author: 'SSC Scholar Notes',
-    category: 'notes',
-    coverAccent: '#ec4899',
-    fileUrl: '',
-    summary: 'পর্যায় সারণি, রাসায়নিক বন্ধন, মোলের ধারণা, রাসায়নিক বিক্রিয়া ও জৈব যৌগ।',
-    pagesCount: 240,
-    chapterNotes:
-      'অধ্যায় ৬: মোলের ধারণা ও রাসায়নিক গণনা\n• ১ মোল = 6.023 × 10²³ টি অণু/পরমাণু\n• মোলার ঘনমাত্রা S = (1000 × w) / (M × V)\n\nঅধ্যায় ১১: হাইড্রোকার্বন\n• অ্যালকেন (CnH2n+2), অ্যালকিন (CnH2n), অ্যালকাইন (CnH2n-2)।',
-    isStarter: true,
-    createdAt: 1700000005000,
-    updatedAt: 1700000005000,
-    authorUid: 'system',
-  },
-  {
-    id: 'starter-11-hmath',
-    title: 'উচ্চতর গণিত ১ম পত্র — একাদশ শ্রেণি (HSC)',
-    subject: 'Higher Math',
-    classGrade: '11',
-    author: 'HSC Master Archive',
-    category: 'formula',
-    coverAccent: '#06b6d4',
-    fileUrl: '',
-    summary: 'ম্যাট্রিক্স ও নির্ণায়ক, ভেক্টর, সরলরেখা, বৃত্ত, ত্রিকোণমিতি ও অন্তরীকরণ।',
-    pagesCount: 320,
-    chapterNotes:
-      'ম্যাট্রিক্স ও নির্ণায়ক:\n• কোনো বর্গ ম্যাট্রিক্সের বিপরীতযোগ্যতার শর্ত: |A| ≠ 0\n\nঅন্তরীকরণ (Calculus):\n• d/dx (xⁿ) = n·xⁿ⁻¹\n• d/dx (sin x) = cos x, d/dx (eˣ) = eˣ।',
-    isStarter: true,
-    createdAt: 1700000006000,
-    updatedAt: 1700000006000,
-    authorUid: 'system',
-  },
-  {
-    id: 'starter-12-bio',
-    title: 'জীববিজ্ঞান ২য় পত্র — দ্বাদশ শ্রেণি (HSC & Medical)',
-    subject: 'Biology',
-    classGrade: '12',
-    author: 'HSC & Medical Capsule',
-    category: 'guide',
-    coverAccent: '#10b981',
-    fileUrl: '',
-    summary: 'প্রাণীর বিভিন্নতা, পরিপাক ও শোষণ, রক্ত সঞ্চালন, শ্বসন, স্নায়ুতন্ত্র ও জীনতত্ত্ব।',
-    pagesCount: 310,
-    chapterNotes:
-      'অধ্যায় ৩: মানব শারীরতত্ত্ব — পরিপাক ও শোষণ\n• লালারসের টায়ালিন শ্বেতসারকে মল্টোজে পরিণত করে।\n• পাকস্থলীর অক্সিনটিক কোষ HCl নিঃসরণ করে এবং পেপসিনোজেনকে সক্রিয় পেপসিনে রূপান্তর করে।\n\nঅধ্যায় ৪: রক্ত ও সঞ্চালন\n• RBC গড় আয়ু ১২০ দিন; প্লেটলেট রক্ত জমাট বাঁধতে সাহায্য করে।',
-    isStarter: true,
-    createdAt: 1700000007000,
-    updatedAt: 1700000007000,
-    authorUid: 'system',
-  },
+  { id: '10', labelBn: '১০ম (SSC)', labelEn: 'Class 10 (SSC)' },
+  { id: '11', labelBn: 'একাদশ (HSC)', labelEn: 'Class 11 (HSC)' },
+  { id: '12', labelBn: 'দ্বাদশ (HSC)', labelEn: 'Class 12 (HSC)' },
 ];
 
 function toEmbeddableUrl(url: string): string {
@@ -171,6 +43,18 @@ function toEmbeddableUrl(url: string): string {
     return `https://drive.google.com/file/d/${driveMatch[1]}/preview`;
   }
   return url;
+}
+
+function bookMatchesSubject(bookSubject: string, filterSubjectEn: string): boolean {
+  const a = bookSubject.trim().toLowerCase();
+  const b = filterSubjectEn.trim().toLowerCase();
+  if (a === b) return true;
+  const meta = NCTB_SUBJECTS.find(
+    (s) => s.nameEn.toLowerCase() === b || s.nameBn.toLowerCase() === b
+  );
+  if (!meta) return a.includes(b) || b.includes(a);
+  if (a === meta.nameBn.toLowerCase()) return true;
+  return meta.keywords.some((kw) => a.includes(kw.toLowerCase()));
 }
 
 export const LibraryHub: React.FC<LibraryHubProps> = ({
@@ -192,7 +76,7 @@ export const LibraryHub: React.FC<LibraryHubProps> = ({
       return [];
     }
   });
-  const [activeBook, setActiveBook] = useState<(LibraryBook & { isStarter?: boolean }) | null>(null);
+  const [activeBook, setActiveBook] = useState<LibraryBook | null>(null);
   const [readerWarmPaper, setReaderWarmPaper] = useState(true);
 
   useEffect(() => {
@@ -203,30 +87,51 @@ export const LibraryHub: React.FC<LibraryHubProps> = ({
     }
   }, [bookmarks]);
 
-  const allBooks = useMemo(() => {
-    const merged: (LibraryBook & { isStarter?: boolean })[] = [...books];
-    const existingIds = new Set(books.map((b) => b.id));
-    CURATED_STARTER_BOOKS.forEach((b) => {
-      if (!existingIds.has(b.id)) merged.push(b);
-    });
-    return merged;
-  }, [books]);
+  const gradeBooks = useMemo(
+    () =>
+      selectedGrade === 'all'
+        ? books
+        : books.filter((b) => b.classGrade === selectedGrade),
+    [books, selectedGrade]
+  );
 
-  const subjectOptions = useMemo(() => {
-    const subs = new Set<string>();
-    allBooks.forEach((b) => {
-      if (selectedGrade === 'all' || b.classGrade === selectedGrade) {
-        subs.add(b.subject);
+  // Build complete NCTB subject filter list for the selected grade + any extra custom subject uploaded
+  const subjectChips = useMemo(() => {
+    const nctbList = getNctbSubjectsForGrade(selectedGrade);
+    const list = nctbList.map((sub) => {
+      const count = gradeBooks.filter((b) => bookMatchesSubject(b.subject, sub.nameEn)).length;
+      return {
+        value: sub.nameEn,
+        label: isBn ? sub.nameBn : sub.nameEn,
+        count,
+      };
+    });
+
+    // Include any custom book subject not covered by NCTB_SUBJECTS
+    gradeBooks.forEach((b) => {
+      const rawSub = b.subject.trim();
+      if (!rawSub) return;
+      const covered = nctbList.some((sub) => bookMatchesSubject(rawSub, sub.nameEn));
+      const alreadyCustom = list.some((c) => c.value.toLowerCase() === rawSub.toLowerCase());
+      if (!covered && !alreadyCustom) {
+        const count = gradeBooks.filter(
+          (item) => item.subject.trim().toLowerCase() === rawSub.toLowerCase()
+        ).length;
+        list.push({ value: rawSub, label: rawSub, count });
       }
     });
-    return ['ALL', ...Array.from(subs)];
-  }, [allBooks, selectedGrade]);
+
+    // Sort so subjects that actually have books appear first cleanly, followed by full NCTB catalog
+    return list.sort((a, b) => (b.count > 0 ? 1 : 0) - (a.count > 0 ? 1 : 0));
+  }, [gradeBooks, selectedGrade, isBn]);
 
   const filteredBooks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return allBooks.filter((book) => {
+    return books.filter((book) => {
       if (selectedGrade !== 'all' && book.classGrade !== selectedGrade) return false;
-      if (selectedSubject !== 'ALL' && book.subject !== selectedSubject) return false;
+      if (selectedSubject !== 'ALL' && !bookMatchesSubject(book.subject, selectedSubject)) {
+        return false;
+      }
       if (onlyBookmarked && !bookmarks.includes(book.id)) return false;
       if (!q) return true;
       return (
@@ -236,17 +141,18 @@ export const LibraryHub: React.FC<LibraryHubProps> = ({
         (book.summary || '').toLowerCase().includes(q)
       );
     });
-  }, [allBooks, selectedGrade, selectedSubject, onlyBookmarked, bookmarks, searchQuery]);
+  }, [books, selectedGrade, selectedSubject, onlyBookmarked, bookmarks, searchQuery]);
 
   const toggleBookmark = (id: string) => {
     setBookmarks((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [id, ...prev]));
   };
 
   const categoryLabel = (cat: LibraryBook['category']) => {
-    if (cat === 'textbook') return isBn ? 'পাঠ্যবই' : 'Textbook';
-    if (cat === 'guide') return isBn ? 'গাইড' : 'Guide';
-    if (cat === 'notes') return isBn ? 'নোটস' : 'Notes';
-    return isBn ? 'সূত্র শিট' : 'Formula';
+    const low = String(cat || '').toLowerCase();
+    if (low === 'textbook') return isBn ? 'পাঠ্যবই' : 'Textbook';
+    if (low === 'guide' || low === 'board guide') return isBn ? 'গাইড' : 'Guide';
+    if (low === 'notes' || low === 'formula book') return isBn ? 'নোটস / সূত্র' : 'Notes / Formula';
+    return cat || (isBn ? 'বই' : 'Book');
   };
 
   const gradeBadge = (g: LibraryClassGrade) => {
@@ -257,16 +163,16 @@ export const LibraryHub: React.FC<LibraryHubProps> = ({
   return (
     <div className="space-y-6">
       {/* Header Banner */}
-      <section className="fm-hero p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <section className="fm-hero p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1.5">
-          <h1 className="font-display text-2xl font-extrabold flex items-center gap-2.5">
-            <BookOpen className="w-6 h-6" style={{ color: 'var(--fm-cyan)' }} />
-            <span>{isBn ? 'স্মার্ট বুক লাইব্রেরি (৬ষ্ঠ–দ্বাদশ শ্রেণি)' : 'Smart Study Library (Class 6–12)'}</span>
+          <h1 className="font-display text-xl sm:text-2xl font-extrabold flex items-center gap-2.5">
+            <BookOpen className="w-6 h-6 shrink-0" style={{ color: 'var(--fm-cyan)' }} />
+            <span>{isBn ? 'স্মার্ট এনসিটিবি লাইব্রেরি (৬ষ্ঠ–দ্বাদশ শ্রেণি)' : 'Smart NCTB Library (Class 6–12)'}</span>
           </h1>
           <p className="text-xs leading-relaxed max-w-2xl" style={{ color: 'var(--fm-muted)' }}>
             {isBn
-              ? '৬ষ্ঠ থেকে দ্বাদশ শ্রেণির পাঠ্যবই, সূত্র ও ক্রিয়েটরের আপলোড করা PDF ও অধ্যায় নোট — সব একই শেলফে অ্যানিমেটেড ৩ডি প্রিভিউ ও ইন-বিল্ট রিডারসহ।'
-              : 'Browse Class 6–12 books, formulas, and Creator-uploaded PDFs & chapter notes on an interactive 3D bookshelf with built-in reader.'}
+              ? 'সকল এনসিটিবি বিষয়ভিত্তিক শেলফ। নতুন বই আপলোড বা লিংক যুক্ত করলে শ্রেণি ও বিষয় অনুযায়ী স্বয়ংক্রিয়ভাবে নির্ধারিত শেলফে সেট হয়ে যায়।'
+              : 'Full Class 6–12 NCTB subject shelves. Books or PDF links you add are automatically organized into their matching class and subject shelf.'}
           </p>
         </div>
 
@@ -278,7 +184,7 @@ export const LibraryHub: React.FC<LibraryHubProps> = ({
               className="fm-btn-primary px-4 py-2 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
               <Plus className="w-4 h-4" />
-              <span>{isBn ? 'নতুন বই আপলোড করুন' : 'Upload Book'}</span>
+              <span>{isBn ? 'বই / লিংক যুক্ত করুন' : 'Upload Book / Link'}</span>
             </button>
           )}
           <button
@@ -298,11 +204,13 @@ export const LibraryHub: React.FC<LibraryHubProps> = ({
         </div>
       </section>
 
-      {/* Class 6–12 Selector & Search Toolbar */}
-      <section className="fm-card p-4 space-y-3">
+      {/* Class 6–12 Selector, Full NCTB Subjects & Search Toolbar */}
+      <section className="fm-card p-4 space-y-3.5">
         <div className="flex flex-wrap items-center gap-1.5">
           {CLASS_GRADES.map((g) => {
             const active = selectedGrade === g.id;
+            const count =
+              g.id === 'all' ? books.length : books.filter((b) => b.classGrade === g.id).length;
             return (
               <button
                 key={g.id}
@@ -311,42 +219,78 @@ export const LibraryHub: React.FC<LibraryHubProps> = ({
                   setSelectedGrade(g.id);
                   setSelectedSubject('ALL');
                 }}
-                className="px-3 py-1.5 rounded-xl border text-xs font-extrabold cursor-pointer transition-all whitespace-nowrap"
+                className="px-3 py-1.5 rounded-xl border text-xs font-extrabold cursor-pointer transition-all whitespace-nowrap flex items-center gap-1.5"
                 style={{
                   background: active ? 'var(--fm-accent)' : 'var(--fm-input)',
                   color: active ? 'var(--fm-accent-text)' : 'var(--fm-text)',
                   borderColor: active ? 'var(--fm-accent)' : 'var(--fm-line)',
                 }}
               >
-                {isBn ? g.labelBn : g.labelEn}
+                <span>{isBn ? g.labelBn : g.labelEn}</span>
+                {count > 0 && (
+                  <span
+                    className="font-mono-num text-[10px] px-1.5 py-0.2 rounded-md"
+                    style={{
+                      background: active ? 'rgba(0,0,0,0.2)' : 'var(--fm-surface)',
+                      color: active ? 'var(--fm-accent-text)' : 'var(--fm-cyan)',
+                    }}
+                  >
+                    {count}
+                  </span>
+                )}
               </button>
             );
           })}
         </div>
 
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-1 border-t" style={{ borderColor: 'var(--fm-line)' }}>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {subjectOptions.map((sub) => {
-              const active = selectedSubject === sub;
+        <div
+          className="flex flex-col md:flex-row md:items-center justify-between gap-3 pt-2.5 border-t"
+          style={{ borderColor: 'var(--fm-line)' }}
+        >
+          <div className="flex flex-wrap items-center gap-1.5 max-h-28 overflow-y-auto pr-1">
+            <button
+              type="button"
+              onClick={() => setSelectedSubject('ALL')}
+              className="px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer whitespace-nowrap"
+              style={{
+                background: selectedSubject === 'ALL' ? 'var(--fm-accent-soft)' : 'transparent',
+                color: selectedSubject === 'ALL' ? 'var(--fm-cyan)' : 'var(--fm-muted)',
+                borderColor: selectedSubject === 'ALL' ? 'var(--fm-cyan)' : 'var(--fm-line)',
+              }}
+            >
+              {isBn ? `সব এনসিটিবি বিষয় (${gradeBooks.length})` : `All NCTB Subjects (${gradeBooks.length})`}
+            </button>
+            {subjectChips.map((sub) => {
+              const active = selectedSubject === sub.value;
               return (
                 <button
-                  key={sub}
+                  key={sub.value}
                   type="button"
-                  onClick={() => setSelectedSubject(sub)}
-                  className="px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer whitespace-nowrap"
+                  onClick={() => setSelectedSubject(sub.value)}
+                  className="px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer whitespace-nowrap flex items-center gap-1"
                   style={{
                     background: active ? 'var(--fm-accent-soft)' : 'transparent',
-                    color: active ? 'var(--fm-cyan)' : 'var(--fm-muted)',
+                    color: active
+                      ? 'var(--fm-cyan)'
+                      : sub.count > 0
+                        ? 'var(--fm-text)'
+                        : 'var(--fm-muted)',
                     borderColor: active ? 'var(--fm-cyan)' : 'var(--fm-line)',
+                    opacity: sub.count > 0 || active ? 1 : 0.78,
                   }}
                 >
-                  {sub === 'ALL' ? (isBn ? 'সব বিষয়' : 'All Subjects') : sub}
+                  <span>{sub.label}</span>
+                  {sub.count > 0 && (
+                    <span className="font-mono-num text-[10px]" style={{ color: 'var(--fm-cyan)' }}>
+                      ({sub.count})
+                    </span>
+                  )}
                 </button>
               );
             })}
           </div>
 
-          <div className="relative w-full sm:w-64">
+          <div className="relative w-full md:w-64 shrink-0">
             <Search
               className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2"
               style={{ color: 'var(--fm-muted)' }}
@@ -355,8 +299,8 @@ export const LibraryHub: React.FC<LibraryHubProps> = ({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={isBn ? 'বই বা লেখকের নাম খুঁজুন...' : 'Search book, subject, author...'}
-              className="fm-input w-full pl-8 pr-3 py-1.5 text-xs"
+              placeholder={isBn ? 'বই বা বিষয়ের নাম খুঁজুন...' : 'Search book, subject, author...'}
+              className="fm-input w-full pl-8 pr-3 py-2 text-xs"
             />
           </div>
         </div>
@@ -364,16 +308,38 @@ export const LibraryHub: React.FC<LibraryHubProps> = ({
 
       {/* Animated 3D Bookshelf Grid */}
       {filteredBooks.length === 0 ? (
-        <div className="fm-card p-10 text-center space-y-2">
-          <BookOpen className="w-8 h-8 mx-auto opacity-50" style={{ color: 'var(--fm-muted)' }} />
-          <div className="text-sm font-bold">
-            {isBn ? 'এই ফিল্টারে কোনো বই পাওয়া যায়নি' : 'No books matched your filters'}
+        <div className="fm-card p-10 text-center space-y-3">
+          <BookOpen className="w-9 h-9 mx-auto opacity-55" style={{ color: 'var(--fm-cyan)' }} />
+          <div className="text-sm sm:text-base font-extrabold">
+            {books.length === 0
+              ? isBn
+                ? 'আপনার লাইব্রেরি শেলফ প্রস্তুত রয়েছে'
+                : 'Your NCTB Library Shelf is Ready'
+              : isBn
+                ? 'এই শ্রেণি বা বিষয়ে এখনো কোনো বই যুক্ত হয়নি'
+                : 'No books uploaded in this class/subject yet'}
           </div>
-          <p className="text-xs" style={{ color: 'var(--fm-muted)' }}>
-            {isBn
-              ? 'অন্য শ্রেণি বা বিষয় বেছে নিন, অথবা সার্চ পরিষ্কার করুন।'
-              : 'Try selecting another class or clearing your search query.'}
+          <p className="text-xs max-w-md mx-auto leading-relaxed" style={{ color: 'var(--fm-muted)' }}>
+            {books.length === 0
+              ? isBn
+                ? 'ক্রিয়েটর স্টুডিও থেকে PDF, Google Drive লিংক বা নোট আপলোড করলেই তা স্বয়ংক্রিয়ভাবে নির্ধারিত শ্রেণি ও এনসিটিবি বিষয়ের শেলফে চলে আসবে।'
+                : 'Upload a PDF, Google Drive link, or readable text from Creator Studio — it will automatically appear in its matching class and NCTB subject shelf.'
+              : isBn
+                ? 'অন্য শ্রেণি বা বিষয় বেছে নিন, অথবা নতুন বই আপলোড করুন।'
+                : 'Select another class or subject, or upload a new book.'}
           </p>
+          {isAdmin && onOpenCreatorLibraryUpload && (
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={onOpenCreatorLibraryUpload}
+                className="fm-btn-primary px-4 py-2 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>{isBn ? 'প্রথম বই আপলোড করুন' : 'Upload First Book'}</span>
+              </button>
+            </div>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
@@ -408,7 +374,7 @@ export const LibraryHub: React.FC<LibraryHubProps> = ({
 
                     <div className="relative z-10 flex items-center justify-between gap-2 pl-2">
                       <span
-                        className="px-2 py-0.5 rounded-md text-[10px] font-extrabold border"
+                        className="px-2 py-0.5 rounded-md text-[10px] font-extrabold border truncate"
                         style={{
                           background: 'rgba(15, 23, 42, 0.72)',
                           borderColor: `${accent}66`,
@@ -424,7 +390,7 @@ export const LibraryHub: React.FC<LibraryHubProps> = ({
                           e.stopPropagation();
                           toggleBookmark(book.id);
                         }}
-                        className="p-1.5 rounded-lg hover:bg-white/10 transition-colors cursor-pointer"
+                        className="p-1.5 rounded-lg hover:bg-white/10 transition-colors cursor-pointer shrink-0"
                         style={{ color: isSaved ? 'var(--fm-gold)' : 'var(--fm-muted)' }}
                         aria-label="Toggle Bookmark"
                       >
@@ -448,18 +414,16 @@ export const LibraryHub: React.FC<LibraryHubProps> = ({
                       {book.summary ||
                         (isBn
                           ? 'পড়াশোনা ও রিভিশনের জন্য সংরক্ষিত ডিজিটাল বই।'
-                          : 'Curated academic book & chapter notes ready to study.')}
+                          : 'Academic book & chapter notes ready to study.')}
                     </p>
 
                     <div className="flex items-center justify-between gap-2 pt-2 border-t text-[11px]" style={{ borderColor: 'var(--fm-line)' }}>
                       <div className="flex items-center gap-2 font-mono-num" style={{ color: 'var(--fm-muted)' }}>
                         <span>{categoryLabel(book.category)}</span>
                         {book.pagesCount ? <span>· {book.pagesCount}p</span> : null}
-                        {!book.isStarter && (
-                          <span className="inline-flex items-center gap-1 font-bold" style={{ color: 'var(--fm-cyan)' }}>
-                            <Cloud className="w-3 h-3" />
-                          </span>
-                        )}
+                        <span className="inline-flex items-center gap-1 font-bold" style={{ color: 'var(--fm-cyan)' }}>
+                          <Cloud className="w-3 h-3" />
+                        </span>
                       </div>
 
                       <span

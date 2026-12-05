@@ -916,13 +916,13 @@ export const Dashboard: React.FC<DashboardProps> = ({
       )}
 
 
-      {/* 3-Column Bento Hero: Focus Ring + XP · Next Salah & Weather · Live Exam Spotlight */}
-      <section className="fm-hero p-5 sm:p-6">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-          {/* Left Bento Card: Circular Progress Ring + Greeting & XP */}
-          <div className="lg:col-span-5 flex flex-col justify-between gap-4">
-            <div className="space-y-2">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium" style={{ color: 'var(--fm-cyan)' }}>
+      {/* Organized 2-Zone Bento Hero: Focus Cockpit (Left) · Salah, Weather, Live Exam & Quick Actions (Right) */}
+      <section className="fm-hero p-4 sm:p-6">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-stretch">
+          {/* Left Zone: Greeting, ZIHNORA Title & Primary Daily Focus Ring */}
+          <div className="lg:col-span-7 flex flex-col justify-between gap-4">
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] sm:text-xs font-medium" style={{ color: 'var(--fm-cyan)' }}>
                 <span className="font-semibold">{greetingInfo.text}</span>
                 <span aria-hidden="true" style={{ color: 'var(--fm-line)' }}>·</span>
                 <span className="font-mono-num font-semibold">{dateTimeBanner.timeStr}</span>
@@ -930,7 +930,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 <button
                   type="button"
                   onClick={() => onNavigate('profile')}
-                  className="font-semibold hover:underline cursor-pointer text-left truncate max-w-[180px]"
+                  className="font-semibold hover:underline cursor-pointer text-left truncate max-w-[170px] sm:max-w-[240px]"
                   style={{ color: 'var(--fm-gold)' }}
                   title={isBn ? 'প্রোফাইলে আপনার নাম পরিবর্তন করুন' : 'Edit your name in Profile'}
                 >
@@ -939,14 +939,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
               </div>
 
               <h1
-                className={`font-display text-2xl sm:text-[26px] font-extrabold leading-tight ${isBn ? 'tracking-normal' : 'tracking-tight'}`}
+                className={`font-display text-xl sm:text-2xl font-extrabold leading-snug ${isBn ? 'tracking-normal' : 'tracking-tight'}`}
                 style={{ color: 'var(--fm-text)' }}
               >
-                <span style={{ color: 'var(--fm-cyan)' }}>
-                  {state.settings.customAppName?.trim() || 'ZIHNORA'}
-                </span>
+                <span style={{ color: 'var(--fm-cyan)' }}>ZIHNORA</span>
                 <span className="font-medium mx-2" style={{ color: 'var(--fm-muted)' }}>—</span>
-                <span className="font-semibold text-lg sm:text-xl">
+                <span className="font-semibold text-base sm:text-xl">
                   {isBn ? 'পার্সোনাল গ্রোথ ইঞ্জিন' : 'Your Personal Growth Engine'}
                 </span>
               </h1>
@@ -975,50 +973,69 @@ export const Dashboard: React.FC<DashboardProps> = ({
               </div>
             </div>
 
-            {/* Circular Conic Progress Ring + Metrics */}
+            {/* Circular Conic Progress Ring + Focus Action */}
             <div
-              className="p-4 rounded-2xl border flex items-center gap-4"
+              className="p-4 sm:p-5 rounded-2xl border flex flex-col sm:flex-row items-center gap-4"
               style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}
             >
-              <div
-                className="fm-focus-ring w-20 h-20 rounded-full p-1.5 shrink-0 flex items-center justify-center"
-                style={{
-                  '--pct': `${targetMetrics.dailyPct}%`,
-                  '--fm-ring-color': targetMetrics.dailyPct >= 100 ? 'var(--fm-green)' : 'var(--fm-accent)',
-                } as React.CSSProperties}
-              >
-                <div className="fm-focus-inner w-full h-full rounded-full flex flex-col items-center justify-center">
-                  <span className="font-mono-num text-lg font-extrabold leading-none" style={{ color: 'var(--fm-text)' }}>
-                    {targetMetrics.dailyPct}%
-                  </span>
-                  <span className="text-[9px] font-bold uppercase mt-0.5" style={{ color: 'var(--fm-muted)' }}>
-                    {isBn ? 'আজকের লক্ষ্য' : 'Daily'}
-                  </span>
+              <div className="flex items-center gap-4 w-full sm:w-auto">
+                <div
+                  className="fm-focus-ring w-20 h-20 sm:w-22 sm:h-22 rounded-full p-1.5 shrink-0 flex items-center justify-center"
+                  style={{
+                    '--pct': `${targetMetrics.dailyPct}%`,
+                    '--fm-ring-color': targetMetrics.dailyPct >= 100 ? 'var(--fm-green)' : 'var(--fm-accent)',
+                  } as React.CSSProperties}
+                >
+                  <div className="fm-focus-inner w-full h-full rounded-full flex flex-col items-center justify-center">
+                    <span className="font-mono-num text-base sm:text-lg font-extrabold leading-none" style={{ color: 'var(--fm-text)' }}>
+                      {targetMetrics.dailyPct}%
+                    </span>
+                    <span className="text-[9px] font-bold uppercase mt-0.5" style={{ color: 'var(--fm-muted)' }}>
+                      {isBn ? 'আজকের লক্ষ্য' : 'Daily'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="min-w-0 flex-1 sm:hidden space-y-1">
+                  <div className="font-mono-num text-base font-extrabold" style={{ color: 'var(--fm-text)' }}>
+                    {formatFocusDuration(targetMetrics.dailyDone, isBn)}{' '}
+                    <span className="font-medium text-xs" style={{ color: 'var(--fm-muted)' }}>
+                      / {formatFocusDuration(targetMetrics.dailyTarget, isBn)}
+                    </span>
+                  </div>
+                  <div className="text-[11px] font-mono-num" style={{ color: 'var(--fm-muted)' }}>
+                    {isBn
+                      ? `স্কোর ${smartScore.score}/100 · ${state.xp} XP · ${streak} দিন`
+                      : `Score ${smartScore.score}/100 · ${state.xp} XP · ${streak}d`}
+                  </div>
                 </div>
               </div>
 
-              <div className="min-w-0 flex-1 space-y-1.5">
-                <div className="font-mono-num text-sm font-extrabold" style={{ color: 'var(--fm-text)' }}>
-                  {formatFocusDuration(targetMetrics.dailyDone, isBn)}{' '}
-                  <span className="font-medium text-xs" style={{ color: 'var(--fm-muted)' }}>
-                    / {formatFocusDuration(targetMetrics.dailyTarget, isBn)}
-                  </span>
+              <div className="min-w-0 flex-1 w-full space-y-2">
+                <div className="hidden sm:block space-y-1">
+                  <div className="font-mono-num text-base font-extrabold" style={{ color: 'var(--fm-text)' }}>
+                    {formatFocusDuration(targetMetrics.dailyDone, isBn)}{' '}
+                    <span className="font-medium text-xs" style={{ color: 'var(--fm-muted)' }}>
+                      / {formatFocusDuration(targetMetrics.dailyTarget, isBn)}
+                    </span>
+                  </div>
+                  <div className="text-xs font-mono-num" style={{ color: 'var(--fm-muted)' }}>
+                    {isBn
+                      ? `স্মার্ট স্কোর ${smartScore.score}/100 · ${state.xp} XP · ${streak} দিন স্ট্রিক`
+                      : `Smart Score ${smartScore.score}/100 · ${state.xp} XP · ${streak}d streak`}
+                  </div>
                 </div>
-                <div className="text-xs font-mono-num" style={{ color: 'var(--fm-muted)' }}>
-                  {isBn
-                    ? `স্মার্ট স্কোর ${smartScore.score}/100 · ${state.xp} XP · ${streak} দিন স্ট্রিক`
-                    : `Smart Score ${smartScore.score}/100 · ${state.xp} XP · ${streak}d streak`}
-                </div>
-                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => onQuickStartFocus(state.settings.defaultFocusMinutes)}
-                    className="fm-btn-primary px-3.5 py-2 text-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    className="fm-btn-primary flex-1 sm:flex-none px-4 py-2.5 text-xs flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
                   >
                     <Play className="w-3.5 h-3.5" />
                     <span>
                       {isBn
-                        ? `${state.settings.defaultFocusMinutes} মি. ফোকাস`
+                        ? `${state.settings.defaultFocusMinutes} মি. ফোকাস শুরু`
                         : `Start ${state.settings.defaultFocusMinutes}m Focus`}
                     </span>
                   </button>
@@ -1026,7 +1043,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     <button
                       type="button"
                       onClick={onUseStreakFreeze}
-                      className="fm-btn-secondary px-2.5 py-2 text-[11px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                      className="fm-btn-secondary px-3 py-2.5 text-[11px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap"
                       style={{ color: 'var(--fm-cyan)', borderColor: 'rgba(130, 228, 237, 0.4)' }}
                       title={
                         isBn
@@ -1047,8 +1064,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
             </div>
           </div>
 
-          {/* Center Bento Column: Next Salah Live Countdown + Live Weather */}
-          <div className="lg:col-span-4 flex flex-col justify-between gap-3">
+          {/* Right Zone: Next Salah + Weather/Exam Pair + Clean Action Strip */}
+          <div className="lg:col-span-5 flex flex-col justify-between gap-3">
             <HeroNextSalahCountdown
               salahSettings={state.salahSettings}
               isBn={isBn}
@@ -1062,202 +1079,188 @@ export const Dashboard: React.FC<DashboardProps> = ({
               onOpenSalah={() => onNavigate('salah')}
             />
 
-            <div
-              className="px-4 py-3 rounded-2xl border flex items-center justify-between gap-3"
-              style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <div
-                  className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
-                  style={{ background: 'var(--fm-accent-soft)', color: 'var(--fm-gold)' }}
-                >
-                  {weather?.kind === 'sun' ? (
-                    <Sun className="w-4 h-4" />
-                  ) : weather?.kind === 'cloud' ? (
-                    <Cloud className="w-4 h-4" />
-                  ) : weather?.kind === 'fog' ? (
-                    <CloudFog className="w-4 h-4" />
-                  ) : weather?.kind === 'drizzle' ? (
-                    <CloudDrizzle className="w-4 h-4" />
-                  ) : weather?.kind === 'rain' ? (
-                    <CloudRain className="w-4 h-4" />
-                  ) : weather?.kind === 'storm' ? (
-                    <CloudLightning className="w-4 h-4" />
-                  ) : (
-                    <CloudSun className="w-4 h-4" />
-                  )}
-                </div>
-                <div className="min-w-0">
-                  <div className="flex items-baseline gap-1.5">
-                    <span className="font-mono-num text-lg font-extrabold" style={{ color: 'var(--fm-text)' }}>
-                      {weather ? `${weather.temperatureC}°C` : '—°C'}
-                    </span>
-                    <span className="text-xs font-medium truncate" style={{ color: 'var(--fm-cyan)' }}>
-                      {weather
-                        ? isBn ? weather.labelBn : weather.labelEn
-                        : isBn ? 'আবহাওয়া লোড হচ্ছে...' : 'Loading weather...'}
-                    </span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {/* Weather Compact Card */}
+              <div
+                className="p-3.5 rounded-2xl border flex flex-col justify-between gap-2"
+                style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div
+                      className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
+                      style={{ background: 'var(--fm-accent-soft)', color: 'var(--fm-gold)' }}
+                    >
+                      {weather?.kind === 'sun' ? (
+                        <Sun className="w-4 h-4" />
+                      ) : weather?.kind === 'cloud' ? (
+                        <Cloud className="w-4 h-4" />
+                      ) : weather?.kind === 'fog' ? (
+                        <CloudFog className="w-4 h-4" />
+                      ) : weather?.kind === 'drizzle' ? (
+                        <CloudDrizzle className="w-4 h-4" />
+                      ) : weather?.kind === 'rain' ? (
+                        <CloudRain className="w-4 h-4" />
+                      ) : weather?.kind === 'storm' ? (
+                        <CloudLightning className="w-4 h-4" />
+                      ) : (
+                        <CloudSun className="w-4 h-4" />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="font-mono-num text-base font-extrabold leading-none" style={{ color: 'var(--fm-text)' }}>
+                        {weather ? `${weather.temperatureC}°C` : '—°C'}
+                      </div>
+                      <div className="text-[11px] font-medium truncate mt-0.5" style={{ color: 'var(--fm-cyan)' }}>
+                        {weather
+                          ? isBn ? weather.labelBn : weather.labelEn
+                          : isBn ? 'লোড হচ্ছে...' : 'Loading...'}
+                      </div>
+                    </div>
                   </div>
-                  <div className="text-[11px] flex flex-wrap items-center gap-1.5 font-mono-num" style={{ color: 'var(--fm-muted)' }}>
-                    {onUpdateSalahSettings ? (
-                      <select
-                        value={
-                          CITY_PRESETS.some((c) => c.id === state.salahSettings.cityId)
-                            ? state.salahSettings.cityId
-                            : '__custom'
-                        }
-                        onChange={(e) => {
-                          const preset = CITY_PRESETS.find((c) => c.id === e.target.value);
-                          if (!preset) return;
-                          try {
-                            localStorage.setItem('zihnora_loc_autodetected_v1', '1');
-                          } catch {}
-                          onUpdateSalahSettings({
-                            cityId: preset.id,
-                            cityName: isBn ? preset.nameBn : preset.name,
-                            latitude: preset.latitude,
-                            longitude: preset.longitude,
-                            timezoneOffset: preset.timezoneOffset,
-                          });
-                        }}
-                        aria-label={isBn ? 'শহর নির্বাচন করুন' : 'Select weather city'}
-                        className="bg-transparent border-b border-dashed text-[11px] font-semibold outline-none cursor-pointer max-w-[125px] truncate"
-                        style={{ color: 'var(--fm-text)', borderColor: 'var(--fm-line)' }}
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    {onUpdateSalahSettings && (
+                      <button
+                        type="button"
+                        onClick={handleDetectGPSWeather}
+                        className="p-1.5 rounded-lg hover:opacity-80 cursor-pointer"
+                        style={{ color: 'var(--fm-cyan)' }}
+                        title={isBn ? 'বর্তমান লোকেশন (GPS)' : 'Detect GPS'}
                       >
-                        {!CITY_PRESETS.some((c) => c.id === state.salahSettings.cityId) && (
-                          <option value="__custom">{state.salahSettings.cityName}</option>
-                        )}
-                        {CITY_PRESETS.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {isBn ? c.nameBn : c.name}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <span className="truncate">{state.salahSettings.cityName}</span>
+                        <MapPin className="w-3.5 h-3.5" />
+                      </button>
                     )}
-                    {weather && (
-                      <>
-                        <span>· {weather.humidity}%</span>
-                        <span className="inline-flex items-center gap-0.5">
-                          <Wind className="w-3 h-3" /> {weather.windKmh}km/h
-                        </span>
-                      </>
-                    )}
+                    <button
+                      type="button"
+                      onClick={handleRefreshWeather}
+                      className="p-1.5 rounded-lg hover:opacity-80 cursor-pointer"
+                      style={{ color: 'var(--fm-muted)' }}
+                      title={isBn ? 'রিফ্রেশ' : 'Refresh'}
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${weatherLoading ? 'animate-spin' : ''}`} />
+                    </button>
                   </div>
                 </div>
-              </div>
-              <div className="flex items-center gap-1 shrink-0">
-                {onUpdateSalahSettings && (
-                  <button
-                    type="button"
-                    onClick={handleDetectGPSWeather}
-                    className="p-1.5 rounded-lg hover:opacity-80 cursor-pointer"
-                    style={{ color: 'var(--fm-cyan)' }}
-                    title={isBn ? 'আমার বর্তমান লোকেশন (GPS) ধরুন' : 'Detect live GPS location'}
-                  >
-                    <MapPin className="w-3.5 h-3.5" />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={handleRefreshWeather}
-                  className="p-1.5 rounded-lg hover:opacity-80 cursor-pointer"
-                  style={{ color: 'var(--fm-muted)' }}
-                  title={isBn ? 'আবহাওয়া রিফ্রেশ' : 'Refresh Weather'}
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${weatherLoading ? 'animate-spin' : ''}`} />
-                </button>
-              </div>
-            </div>
-          </div>
 
-          {/* Right Bento Column: Live Exam Spotlight + Quick Shortcuts */}
-          <div className="lg:col-span-3 flex flex-col justify-between gap-3">
-            <div
-              className="p-4 rounded-2xl border flex-1 flex flex-col justify-between gap-2.5"
-              style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}
-            >
-              <div className="space-y-1">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-bold flex items-center gap-1.5" style={{ color: 'var(--fm-gold)' }}>
-                    <Award className="w-3.5 h-3.5 shrink-0" />
-                    <span>{isBn ? 'লাইভ এক্সাম স্পটলাইট' : 'Live Exam Spotlight'}</span>
-                  </span>
-                  {liveStudyingCount > 0 && (
-                    <span className="text-[10px] font-mono-num font-bold inline-flex items-center gap-1" style={{ color: 'var(--fm-green)' }}>
-                      <span className="w-1.5 h-1.5 rounded-full" style={{ background: 'var(--fm-green)' }} />
-                      {liveStudyingCount} {isBn ? 'লাইভ' : 'live'}
+                <div className="text-[11px] flex items-center justify-between gap-1.5 font-mono-num pt-1 border-t" style={{ color: 'var(--fm-muted)', borderColor: 'var(--fm-line)' }}>
+                  {onUpdateSalahSettings ? (
+                    <select
+                      value={
+                        CITY_PRESETS.some((c) => c.id === state.salahSettings.cityId)
+                          ? state.salahSettings.cityId
+                          : '__custom'
+                      }
+                      onChange={(e) => {
+                        const preset = CITY_PRESETS.find((c) => c.id === e.target.value);
+                        if (!preset) return;
+                        try {
+                          localStorage.setItem('zihnora_loc_autodetected_v1', '1');
+                        } catch {}
+                        onUpdateSalahSettings({
+                          cityId: preset.id,
+                          cityName: isBn ? preset.nameBn : preset.name,
+                          latitude: preset.latitude,
+                          longitude: preset.longitude,
+                          timezoneOffset: preset.timezoneOffset,
+                        });
+                      }}
+                      aria-label={isBn ? 'শহর নির্বাচন করুন' : 'Select weather city'}
+                      className="bg-transparent text-[11px] font-semibold outline-none cursor-pointer max-w-[110px] truncate"
+                      style={{ color: 'var(--fm-text)' }}
+                    >
+                      {!CITY_PRESETS.some((c) => c.id === state.salahSettings.cityId) && (
+                        <option value="__custom">{state.salahSettings.cityName}</option>
+                      )}
+                      {CITY_PRESETS.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {isBn ? c.nameBn : c.name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <span className="truncate">{state.salahSettings.cityName}</span>
+                  )}
+                  {weather && (
+                    <span className="inline-flex items-center gap-1 shrink-0">
+                      <Wind className="w-3 h-3" /> {weather.windKmh}km/h
                     </span>
                   )}
                 </div>
+              </div>
 
-                {featuredLiveExam ? (
-                  <>
-                    <div className="font-display text-sm font-extrabold line-clamp-2" style={{ color: 'var(--fm-text)' }}>
+              {/* Live Exam Compact Card */}
+              <div
+                className="p-3.5 rounded-2xl border flex flex-col justify-between gap-2"
+                style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="text-[11px] font-bold flex items-center gap-1" style={{ color: 'var(--fm-gold)' }}>
+                      <Award className="w-3.5 h-3.5 shrink-0" />
+                      <span>{isBn ? 'লাইভ এক্সাম' : 'Live Exam'}</span>
+                    </span>
+                    {liveStudyingCount > 0 && (
+                      <span className="text-[10px] font-mono-num font-bold inline-flex items-center gap-1" style={{ color: 'var(--fm-green)' }}>
+                        <span className="w-1.5 h-1.5 rounded-full" style={{ background: 'var(--fm-green)' }} />
+                        {liveStudyingCount}
+                      </span>
+                    )}
+                  </div>
+
+                  {featuredLiveExam ? (
+                    <div className="font-display text-xs font-extrabold line-clamp-1" style={{ color: 'var(--fm-text)' }}>
                       {featuredLiveExam.title}
                     </div>
-                    <div className="text-[11px]" style={{ color: 'var(--fm-muted)' }}>
-                      {featuredLiveExam.subject} · {featuredLiveExam.items.length}{' '}
-                      {isBn ? 'প্রশ্ন' : 'Qs'} · {featuredLiveExam.contentType.toUpperCase()}
+                  ) : nearestExam ? (
+                    <div className="font-display text-xs font-extrabold line-clamp-1" style={{ color: 'var(--fm-text)' }}>
+                      {nearestExam.title} ({daysUntilDate(nearestExam.examDate)}d)
                     </div>
-                  </>
-                ) : nearestExam ? (
-                  <>
-                    <div className="font-display text-sm font-extrabold line-clamp-2" style={{ color: 'var(--fm-text)' }}>
-                      {nearestExam.title}
+                  ) : (
+                    <div className="text-[11px] line-clamp-1" style={{ color: 'var(--fm-muted)' }}>
+                      {isBn ? 'MCQ / CQ টেস্ট হল' : 'MCQ / CQ Test Hall'}
                     </div>
-                    <div className="text-[11px]" style={{ color: 'var(--fm-muted)' }}>
-                      {nearestExam.subject} · {daysUntilDate(nearestExam.examDate)}d {isBn ? 'বাকি' : 'left'}
-                    </div>
-                  </>
-                ) : (
-                  <p className="text-xs leading-relaxed" style={{ color: 'var(--fm-muted)' }}>
-                    {isBn
-                      ? 'যেকোনো সময় লাইভ MCQ/CQ টেস্ট ও মেরিট লিস্ট দেখুন।'
-                      : 'Take live MCQ/CQ assessments & track batch rankings anytime.'}
-                  </p>
+                  )}
+                </div>
+
+                {onOpenLiveExamHall && (
+                  <button
+                    type="button"
+                    onClick={onOpenLiveExamHall}
+                    className="fm-btn-secondary w-full py-1.5 px-2.5 text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+                    style={{ borderColor: 'rgba(130, 228, 237, 0.35)', color: 'var(--fm-cyan)' }}
+                  >
+                    <span>{isBn ? 'এক্সাম হল খুলুন →' : 'Open Exams →'}</span>
+                  </button>
                 )}
               </div>
-
-              {onOpenLiveExamHall && (
-                <button
-                  type="button"
-                  onClick={onOpenLiveExamHall}
-                  className="fm-btn-secondary w-full py-2 px-3 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
-                  style={{ borderColor: 'rgba(130, 228, 237, 0.35)', color: 'var(--fm-cyan)' }}
-                >
-                  <Award className="w-3.5 h-3.5" />
-                  <span>{isBn ? 'লাইভ এক্সাম হল খুলুন' : 'Open Live Exams'}</span>
-                </button>
-              )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            {/* Uniform Quick Shortcuts Row */}
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => onNavigate('library')}
-                className="fm-btn-secondary flex-1 py-2 px-3 text-xs flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                className="fm-btn-secondary flex-1 py-2 px-2.5 text-xs flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
-                <BookOpen className="w-3.5 h-3.5" style={{ color: 'var(--fm-cyan)' }} />
+                <BookOpen className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--fm-cyan)' }} />
                 <span>{isBn ? 'লাইব্রেরি' : 'Library'}</span>
               </button>
               <button
                 type="button"
                 onClick={() => onNavigate('ai')}
-                className="fm-btn-secondary flex-1 py-2 px-3 text-xs flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                className="fm-btn-secondary flex-1 py-2 px-2.5 text-xs flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
-                <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--fm-accent)' }} />
+                <Sparkles className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--fm-accent)' }} />
                 <span>{isBn ? 'এআই টিউটর' : 'AI Tutor'}</span>
               </button>
               {isAdmin && onOpenCreatorStudio && (
                 <button
                   type="button"
                   onClick={onOpenCreatorStudio}
-                  className="fm-btn-secondary flex-1 py-2 px-3 text-xs flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  className="fm-btn-secondary flex-1 py-2 px-2.5 text-xs flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
                   style={{ color: 'var(--fm-gold)', borderColor: 'rgba(232, 201, 138, 0.35)' }}
                 >
-                  <Layers className="w-3.5 h-3.5" />
+                  <Layers className="w-3.5 h-3.5 shrink-0" />
                   <span>{isBn ? 'স্টুডিও' : 'Studio'}</span>
                   {pendingExamSubmissions.length > 0 && (
                     <span
@@ -1273,7 +1276,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 <button
                   type="button"
                   onClick={() => setCustomizeOpen((v) => !v)}
-                  className="fm-btn-secondary p-2 cursor-pointer"
+                  className="fm-btn-secondary p-2 shrink-0 cursor-pointer"
                   title={isBn ? 'ড্যাশবোর্ড উইজেট কাস্টমাইজ' : 'Customize Dashboard Widgets'}
                 >
                   <SlidersHorizontal className="w-4 h-4" />
@@ -1331,14 +1334,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
         </section>
       )}
 
-      {/* 4 KPI Cards */}
-      <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="fm-card fm-kpi-card p-5">
-          <div className="flex items-center justify-between text-xs font-semibold" style={{ color: 'var(--fm-muted)' }}>
-            <span>{isBn ? 'আজকের ফোকাস' : "Today's Focus"}</span>
-            <Clock className="w-4 h-4" style={{ color: 'var(--fm-accent)' }} />
+      {/* 4 KPI Cards (Uniform Row Height on Desktop & Mobile) */}
+      <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <div className="fm-card fm-kpi-card p-3.5 sm:p-5 flex flex-col justify-between min-h-[108px] sm:min-h-[124px]">
+          <div className="flex items-center justify-between text-[11px] sm:text-xs font-semibold gap-1.5" style={{ color: 'var(--fm-muted)' }}>
+            <span className="truncate">{isBn ? 'আজকের ফোকাস' : "Today's Focus"}</span>
+            <Clock className="w-4 h-4 shrink-0" style={{ color: 'var(--fm-accent)' }} />
           </div>
-          <div className="mt-2.5 font-mono-num text-2xl sm:text-3xl font-extrabold">
+          <div className="mt-2 font-mono-num text-xl sm:text-3xl font-extrabold">
             {formatFocusDuration(todayStats.focusMinutes, isBn)}
           </div>
           <div className="mt-2.5 h-1.5 w-full rounded-full overflow-hidden" style={{ background: 'var(--fm-line)' }}>
@@ -1346,31 +1349,31 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </div>
         </div>
 
-        <div className="fm-card fm-kpi-card p-5">
-          <div className="flex items-center justify-between text-xs font-semibold" style={{ color: 'var(--fm-muted)' }}>
-            <span>{isBn ? 'ধারাবাহিক স্ট্রিক' : 'Study Streak'}</span>
-            <Flame className="w-4 h-4" style={{ color: 'var(--fm-gold)' }} />
+        <div className="fm-card fm-kpi-card p-3.5 sm:p-5 flex flex-col justify-between min-h-[108px] sm:min-h-[124px]">
+          <div className="flex items-center justify-between text-[11px] sm:text-xs font-semibold gap-1.5" style={{ color: 'var(--fm-muted)' }}>
+            <span className="truncate">{isBn ? 'ধারাবাহিক স্ট্রিক' : 'Study Streak'}</span>
+            <Flame className="w-4 h-4 shrink-0" style={{ color: 'var(--fm-gold)' }} />
           </div>
-          <div className="mt-2.5 font-mono-num text-2xl sm:text-3xl font-extrabold">
-            {streak} <span className="text-sm font-semibold" style={{ color: 'var(--fm-muted)' }}>{isBn ? 'দিন' : 'days'}</span>
+          <div className="mt-2 font-mono-num text-xl sm:text-3xl font-extrabold">
+            {streak} <span className="text-xs sm:text-sm font-semibold" style={{ color: 'var(--fm-muted)' }}>{isBn ? 'দিন' : 'days'}</span>
           </div>
-          <div className="mt-1.5 text-xs font-mono-num" style={{ color: 'var(--fm-muted)' }}>
+          <div className="mt-1.5 text-[11px] sm:text-xs font-mono-num truncate" style={{ color: 'var(--fm-muted)' }}>
             {isBn ? `${todayStats.cycles}টি পূর্ণ সাইকেল` : `${todayStats.cycles} cycles today`}
           </div>
         </div>
 
-        <div className="fm-card fm-kpi-card p-5">
-          <div className="flex items-center justify-between text-xs font-semibold" style={{ color: 'var(--fm-muted)' }}>
-            <span>{isBn ? 'আজকের সালাত' : "Today's Salah"}</span>
-            <MoonStar className="w-4 h-4" style={{ color: 'var(--fm-green)' }} />
+        <div className="fm-card fm-kpi-card p-3.5 sm:p-5 flex flex-col justify-between min-h-[108px] sm:min-h-[124px]">
+          <div className="flex items-center justify-between text-[11px] sm:text-xs font-semibold gap-1.5" style={{ color: 'var(--fm-muted)' }}>
+            <span className="truncate">{isBn ? 'আজকের সালাত' : "Today's Salah"}</span>
+            <MoonStar className="w-4 h-4 shrink-0" style={{ color: 'var(--fm-green)' }} />
           </div>
-          <div className="mt-2.5 font-mono-num text-2xl sm:text-3xl font-extrabold">
-            {completedSalahCount}<span className="text-lg" style={{ color: 'var(--fm-muted)' }}>/5</span>
+          <div className="mt-2 font-mono-num text-xl sm:text-3xl font-extrabold">
+            {completedSalahCount}<span className="text-base sm:text-lg" style={{ color: 'var(--fm-muted)' }}>/5</span>
           </div>
           <button
             type="button"
             onClick={() => onNavigate('salah')}
-            className="mt-1.5 text-xs font-semibold flex items-center gap-1 cursor-pointer"
+            className="mt-1.5 text-[11px] sm:text-xs font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap"
             style={{ color: 'var(--fm-green)' }}
           >
             <span>{isBn ? 'সালাত ট্র্যাকার' : 'Salah Tracker'}</span>
@@ -1378,29 +1381,29 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </button>
         </div>
 
-        <div className="fm-card fm-kpi-card p-5">
-          <div className="flex items-center justify-between text-xs font-semibold" style={{ color: 'var(--fm-muted)' }}>
-            <span>{isBn ? 'আসন্ন পরীক্ষা' : 'Nearest Exam'}</span>
-            <CalendarClock className="w-4 h-4" style={{ color: 'var(--fm-cyan)' }} />
+        <div className="fm-card fm-kpi-card p-3.5 sm:p-5 flex flex-col justify-between min-h-[108px] sm:min-h-[124px]">
+          <div className="flex items-center justify-between text-[11px] sm:text-xs font-semibold gap-1.5" style={{ color: 'var(--fm-muted)' }}>
+            <span className="truncate">{isBn ? 'আসন্ন পরীক্ষা' : 'Nearest Exam'}</span>
+            <CalendarClock className="w-4 h-4 shrink-0" style={{ color: 'var(--fm-cyan)' }} />
           </div>
           {nearestExam ? (
             <>
-              <div className="mt-2.5 font-mono-num text-2xl sm:text-3xl font-extrabold">
-                {daysUntilDate(nearestExam.examDate)} <span className="text-sm font-semibold" style={{ color: 'var(--fm-muted)' }}>{isBn ? 'দিন' : 'days'}</span>
+              <div className="mt-2 font-mono-num text-xl sm:text-3xl font-extrabold">
+                {daysUntilDate(nearestExam.examDate)} <span className="text-xs sm:text-sm font-semibold" style={{ color: 'var(--fm-muted)' }}>{isBn ? 'দিন' : 'days'}</span>
               </div>
-              <div className="mt-1.5 text-xs truncate" style={{ color: 'var(--fm-muted)' }}>
+              <div className="mt-1.5 text-[11px] sm:text-xs truncate" style={{ color: 'var(--fm-muted)' }}>
                 {nearestExam.title} · {nearestExam.subject}
               </div>
             </>
           ) : (
             <>
-              <div className="mt-2.5 text-base font-extrabold" style={{ color: 'var(--fm-muted)' }}>
+              <div className="mt-2 text-sm sm:text-base font-extrabold" style={{ color: 'var(--fm-muted)' }}>
                 {isBn ? 'কোনো পরীক্ষা নেই' : 'No Exam Set'}
               </div>
               <button
                 type="button"
                 onClick={() => onNavigate('planner')}
-                className="mt-1.5 text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                className="mt-1.5 text-[11px] sm:text-xs font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap"
                 style={{ color: 'var(--fm-cyan)' }}
               >
                 <span>{isBn ? 'পরীক্ষা যোগ করুন' : 'Add Exam'}</span>
@@ -1551,9 +1554,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
             ];
 
             return (
-              <div className={`${widgets.nextSalah ? 'xl:col-span-7' : 'xl:col-span-12'} fm-quote p-6 flex flex-col justify-between gap-4`}>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg border" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
+              <div className={`${widgets.nextSalah ? 'xl:col-span-7' : 'xl:col-span-12'} fm-quote p-4 sm:p-6 flex flex-col justify-between gap-4`}>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-1 p-1 rounded-lg border overflow-x-auto max-w-full" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
                     {(
                       [
                         { id: 'ayah' as const, label: isBn ? 'দৈনিক আয়াত' : 'Daily Ayah' },
@@ -1566,7 +1569,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                         key={item.id}
                         type="button"
                         onClick={() => setReflectionTab(item.id)}
-                        className="px-2.5 py-1 rounded-md text-xs font-bold cursor-pointer whitespace-nowrap"
+                        className="px-2.5 py-1.5 rounded-md text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
                         style={{
                           background: reflectionTab === item.id ? 'var(--fm-accent)' : 'transparent',
                           color: reflectionTab === item.id ? 'var(--fm-accent-text)' : 'var(--fm-muted)',
@@ -1578,12 +1581,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   </div>
 
                   {reflectionTab !== 'saved' && (
-                    <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="flex items-center justify-between sm:justify-end gap-1.5">
                       {reflectionTab === 'ayah' && (
                         <button
                           type="button"
                           onClick={handleToggleAyahDual}
-                          className="fm-btn-primary px-3 py-1.5 text-xs flex items-center gap-1.5 cursor-pointer"
+                          className="fm-btn-primary px-3 py-1.5 text-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                         >
                           {isPlayingAyahDual ? <Pause className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
                           <span>
@@ -1593,41 +1596,43 @@ export const Dashboard: React.FC<DashboardProps> = ({
                           </span>
                         </button>
                       )}
-                      <button
-                        type="button"
-                        onClick={handlePrev}
-                        className="fm-btn-secondary p-1.5 cursor-pointer"
-                        title={isBn ? 'পূর্ববর্তী' : 'Previous'}
-                      >
-                        <ChevronLeft className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleNext}
-                        className="fm-btn-secondary p-1.5 cursor-pointer"
-                        title={isBn ? 'পরবর্তী' : 'Next'}
-                      >
-                        <ChevronRight className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onToggleBookmarkReflection?.(currentRefId)}
-                        className="fm-btn-secondary p-1.5 cursor-pointer"
-                        style={{ color: isBookmarked ? 'var(--fm-gold)' : 'var(--fm-muted)' }}
-                        title={isBookmarked ? (isBn ? 'বুকমার্ক সরান' : 'Remove Bookmark') : (isBn ? 'বুকমার্ক করুন' : 'Bookmark')}
-                      >
-                        <Bookmark className="w-3.5 h-3.5" fill={isBookmarked ? 'currentColor' : 'none'} />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleShareCurrent}
-                        className="fm-btn-secondary px-2 py-1.5 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-                        style={{ color: shareCopiedId === currentRefId ? 'var(--fm-green)' : 'var(--fm-cyan)' }}
-                        title={isBn ? 'শেয়ার / কপি করুন' : 'Share or Copy'}
-                      >
-                        {shareCopiedId === currentRefId ? <Check className="w-3.5 h-3.5" /> : <Share2 className="w-3.5 h-3.5" />}
-                        <span>{shareCopiedId === currentRefId ? (isBn ? 'কপি হয়েছে' : 'Copied') : (isBn ? 'শেয়ার' : 'Share')}</span>
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={handlePrev}
+                          className="fm-btn-secondary p-1.5 cursor-pointer"
+                          title={isBn ? 'পূর্ববর্তী' : 'Previous'}
+                        >
+                          <ChevronLeft className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleNext}
+                          className="fm-btn-secondary p-1.5 cursor-pointer"
+                          title={isBn ? 'পরবর্তী' : 'Next'}
+                        >
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onToggleBookmarkReflection?.(currentRefId)}
+                          className="fm-btn-secondary p-1.5 cursor-pointer"
+                          style={{ color: isBookmarked ? 'var(--fm-gold)' : 'var(--fm-muted)' }}
+                          title={isBookmarked ? (isBn ? 'বুকমার্ক সরান' : 'Remove Bookmark') : (isBn ? 'বুকমার্ক করুন' : 'Bookmark')}
+                        >
+                          <Bookmark className="w-3.5 h-3.5" fill={isBookmarked ? 'currentColor' : 'none'} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleShareCurrent}
+                          className="fm-btn-secondary px-2 py-1.5 text-[11px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                          style={{ color: shareCopiedId === currentRefId ? 'var(--fm-green)' : 'var(--fm-cyan)' }}
+                          title={isBn ? 'শেয়ার / কপি করুন' : 'Share or Copy'}
+                        >
+                          {shareCopiedId === currentRefId ? <Check className="w-3.5 h-3.5" /> : <Share2 className="w-3.5 h-3.5" />}
+                          <span>{shareCopiedId === currentRefId ? (isBn ? 'কপি হয়েছে' : 'Copied') : (isBn ? 'শেয়ার' : 'Share')}</span>
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1969,7 +1974,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       )}
 
       {/* Find us on Social Media */}
-      <section className="fm-card p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <section className="fm-card p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="font-display text-sm font-bold" style={{ color: 'var(--fm-text)' }}>
             {isBn ? 'আমাদের সাথে যুক্ত হোন (Find us on)' : 'Find us on'}
@@ -1981,7 +1986,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
           <a
             href="https://www.facebook.com"
             target="_blank"

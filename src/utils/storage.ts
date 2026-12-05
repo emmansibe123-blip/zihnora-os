@@ -34,29 +34,50 @@ export const BATCH_CATALOG: BatchCatalogItem[] = [
   {
     code: 'ZHN-JR26',
     tag: 'Junior Foundation 26',
-    titleEn: 'Class 6–8 Science & Math Core Batch',
-    titleBn: '৬ষ্ঠ–৮ম শ্রেণি ফাউন্ডেশন ব্যাচ',
+    titleEn: 'Class 6–8 Foundation Batch 26',
+    titleBn: '৬ষ্ঠ–৮ম শ্রেণি ফাউন্ডেশন ব্যাচ ২৬',
     level: 'junior',
   },
   {
     code: 'ZHN-SSC26',
     tag: 'SSC Power Batch 26',
-    titleEn: 'SSC Board Full Prep & CQ-MCQ Batch',
-    titleBn: 'এসএসসি বোর্ড পূর্ণাঙ্গ প্রস্তুতি ব্যাচ',
+    titleEn: 'SSC Board Full Prep Batch 26',
+    titleBn: 'এসএসসি বোর্ড প্রস্তুতি ব্যাচ ২৬',
+    level: 'ssc',
+  },
+  {
+    code: 'ZHN-SSC27',
+    tag: 'SSC Power Batch 27',
+    titleEn: 'SSC Board Full Prep Batch 27',
+    titleBn: 'এসএসসি বোর্ড প্রস্তুতি ব্যাচ ২৭',
     level: 'ssc',
   },
   {
     code: 'ZHN-HSC26',
     tag: 'HSC Academic 26',
-    titleEn: 'HSC Science Physics-Chem-Bio-Math Batch',
-    titleBn: 'এইচএসসি সায়েন্স একাডেমিক ব্যাচ',
+    titleEn: 'HSC Science & Core Batch 26',
+    titleBn: 'এইচএসসি একাডেমিক ব্যাচ ২৬',
+    level: 'hsc',
+  },
+  {
+    code: 'ZHN-HSC27',
+    tag: 'HSC Academic 27',
+    titleEn: 'HSC Science & Core Batch 27',
+    titleBn: 'এইচএসসি একাডেমিক ব্যাচ ২৭',
+    level: 'hsc',
+  },
+  {
+    code: 'ZHN-HSC28',
+    tag: 'HSC Academic 28',
+    titleEn: 'HSC Science & Core Batch 28',
+    titleBn: 'এইচএসসি একাডেমিক ব্যাচ ২৮',
     level: 'hsc',
   },
   {
     code: 'ZHN-MED26',
     tag: 'Admission Special 26',
-    titleEn: 'Medical & Engineering Admission Master Batch',
-    titleBn: 'মেডিকেল ও ইঞ্জিনিয়ারিং এডমিশন ব্যাচ',
+    titleEn: 'Medical & Engineering Admission Batch 26',
+    titleBn: 'মেডিকেল ও ইঞ্জিনিয়ারিং এডমিশন ব্যাচ ২৬',
     level: 'admission',
   },
 ];
@@ -91,11 +112,117 @@ export function getAllBatches(): BatchCatalogItem[] {
   return [...BATCH_CATALOG, ...extra];
 }
 
+export function normalizeBatchToken(rawCode: string): string {
+  return rawCode
+    .trim()
+    .toUpperCase()
+    .replace(/^(ZIHNORA|ZHN)[-\s_]*/, '')
+    .replace(/[\s_-]+/g, '');
+}
+
 export function matchBatchCode(rawCode: string): BatchCatalogItem | null {
-  const normalized = rawCode.trim().toUpperCase();
-  if (!normalized) return null;
+  const cleaned = rawCode.trim().toUpperCase();
+  if (!cleaned || cleaned.length < 3) return null;
+
   const all = getAllBatches();
-  return all.find((b) => b.code.toUpperCase() === normalized) ?? null;
+  const exact = all.find(
+    (b) => b.code.toUpperCase() === cleaned || b.tag.toUpperCase() === cleaned
+  );
+  if (exact) return exact;
+
+  const normInput = normalizeBatchToken(cleaned);
+  const byNorm = all.find(
+    (b) => normalizeBatchToken(b.code) === normInput || normalizeBatchToken(b.tag) === normInput
+  );
+  if (byNorm) return byNorm;
+
+  // Dynamic zero-limit parser: supports ANY batch year (e.g. HSC27, HSC28, HSC2029, SSC28, JR27, MED28, ENG27, VAR28)
+  const dynMatch = normInput.match(/^(HSC|SSC|JR|JUNIOR|CLASS[6-8]|MED|MEDICAL|ENG|ENGINEERING|AD|ADM|ADMISSION|VAR|VARSITY)(\d{2,4})$/);
+  if (dynMatch) {
+    const rawPrefix = dynMatch[1];
+    const yearSuffix = dynMatch[2].slice(-2);
+    if (rawPrefix === 'HSC') {
+      return {
+        code: `ZHN-HSC${yearSuffix}`,
+        tag: `HSC Batch ${yearSuffix}`,
+        titleEn: `HSC Academic Batch ${yearSuffix}`,
+        titleBn: `এইচএসসি ২০২${yearSuffix.startsWith('2') ? yearSuffix.slice(1) : yearSuffix} (ব্যাচ ${yearSuffix})`,
+        level: 'hsc',
+      };
+    }
+    if (rawPrefix === 'SSC') {
+      return {
+        code: `ZHN-SSC${yearSuffix}`,
+        tag: `SSC Batch ${yearSuffix}`,
+        titleEn: `SSC Board Prep Batch ${yearSuffix}`,
+        titleBn: `এসএসসি ব্যাচ ${yearSuffix}`,
+        level: 'ssc',
+      };
+    }
+    if (rawPrefix === 'JR' || rawPrefix === 'JUNIOR' || rawPrefix.startsWith('CLASS')) {
+      return {
+        code: `ZHN-JR${yearSuffix}`,
+        tag: `Junior Batch ${yearSuffix}`,
+        titleEn: `Class 6–8 Foundation Batch ${yearSuffix}`,
+        titleBn: `৬ষ্ঠ–৮ম শ্রেণি ব্যাচ ${yearSuffix}`,
+        level: 'junior',
+      };
+    }
+    return {
+      code: `ZHN-${rawPrefix.slice(0, 3)}${yearSuffix}`,
+      tag: `Admission Batch ${yearSuffix}`,
+      titleEn: `Admission Special Batch ${yearSuffix}`,
+      titleBn: `এডমিশন স্পেশাল ব্যাচ ${yearSuffix}`,
+      level: 'admission',
+    };
+  }
+
+  // Also allow matching any valid custom prefixed code like ZHN-CUSTOM27 or ZIHNORA-BATCHX
+  if (/^(ZHN|ZIHNORA)-[A-Z0-9_-]{3,24}$/.test(cleaned)) {
+    const inferredLevel: AcademicLevel = cleaned.includes('SSC')
+      ? 'ssc'
+      : cleaned.includes('JR') || cleaned.includes('JUNIOR')
+        ? 'junior'
+        : cleaned.includes('MED') || cleaned.includes('ENG') || cleaned.includes('ADM')
+          ? 'admission'
+          : 'hsc';
+    return {
+      code: cleaned,
+      tag: cleaned,
+      titleEn: `Batch ${cleaned}`,
+      titleBn: `ব্যাচ অ্যাক্সেস (${cleaned})`,
+      level: inferredLevel,
+    };
+  }
+
+  return null;
+}
+
+export function isBatchUnlockedForStudent(
+  packBatchTag: string | undefined,
+  unlockedBatches: string[],
+  isAdmin: boolean
+): boolean {
+  if (isAdmin) return false;
+  if (!packBatchTag || packBatchTag === 'Public' || packBatchTag === 'Public / All') return false;
+  const packNorm = normalizeBatchToken(packBatchTag);
+  const meta = getAllBatches().find(
+    (b) =>
+      b.code === packBatchTag ||
+      b.tag === packBatchTag ||
+      normalizeBatchToken(b.code) === packNorm ||
+      normalizeBatchToken(b.tag) === packNorm
+  );
+  const hasMatch = unlockedBatches.some((ub) => {
+    if (ub === packBatchTag) return true;
+    const ubNorm = normalizeBatchToken(ub);
+    if (ubNorm === packNorm) return true;
+    if (meta && (ub === meta.code || ub === meta.tag || ubNorm === normalizeBatchToken(meta.code))) {
+      return true;
+    }
+    return false;
+  });
+  return !hasMatch;
 }
 
 export const DEFAULT_SUBJECTS: string[] = [

@@ -756,7 +756,7 @@ export const StudentProfileView: React.FC<StudentProfileProps> = ({
             <ZihnoraLogo size={42} />
             <div>
               <div className="text-[10px] font-extrabold uppercase tracking-[0.2em]" style={{ color: 'var(--fm-cyan)' }}>
-                {(state.settings.customAppName?.trim() || 'ZIHNORA').toUpperCase()} STUDENT PROFILE DOSSIER
+                ZIHNORA STUDENT PROFILE DOSSIER
               </div>
               <h2 className="font-display text-2xl font-extrabold">
                 {draft.fullName || 'Student Scholar'}

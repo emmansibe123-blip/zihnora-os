@@ -116,7 +116,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     if (themeFilter === 'dark') return !theme.isLight;
     return true;
   });
-  const brandTitle = s.customAppName?.trim() || 'ZIHNORA';
+  const brandTitle = 'ZIHNORA';
 
   React.useEffect(() => {
     listSnapshotsFromIDB().then(setSnapshots);
@@ -697,20 +697,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           )}
         </div>
 
-        {/* Custom Branding, Accent Color & Accessibility */}
+        {/* Accent Color & Accessibility */}
         <div className="pt-4 border-t grid grid-cols-1 md:grid-cols-2 gap-4" style={{ borderColor: 'var(--fm-line)' }}>
           <div className="space-y-2.5">
-            <label className="block text-xs font-bold" style={{ color: 'var(--fm-muted)' }}>
-              {isBn ? 'কাস্টম ওয়ার্কস্পেস নাম (App Title)' : 'Custom Workspace Brand Name'}
-            </label>
-            <input
-              type="text"
-              maxLength={28}
-              value={s.customAppName ?? 'ZIHNORA'}
-              onChange={(e) => onUpdateSettings({ customAppName: e.target.value })}
-              placeholder="ZIHNORA"
-              className="fm-input w-full px-3.5 py-2 text-xs font-bold"
-            />
+            <div className="text-xs font-bold" style={{ color: 'var(--fm-muted)' }}>
+              {isBn ? 'থিম অ্যাকসেন্ট কালার (Custom Accent)' : 'Custom Accent Color'}
+            </div>
             <div className="flex flex-wrap items-center gap-2 pt-1">
               <span className="text-xs font-semibold" style={{ color: 'var(--fm-muted)' }}>
                 {isBn ? 'কাস্টম অ্যাকসেন্ট:' : 'Custom Accent:'}
@@ -1145,14 +1137,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
             <div className="pt-2 border-t space-y-2" style={{ borderColor: 'var(--fm-line)' }}>
               <label className="block text-xs font-semibold" style={{ color: 'var(--fm-muted)' }}>
-                {isBn ? 'ব্যাচ অ্যাক্সেস কোড আনলক করুন (যেমন: ZIHNORA-HSC26)' : 'Redeem Batch Access Code (e.g. ZIHNORA-HSC26)'}
+                {isBn
+                  ? 'ব্যাচ অ্যাক্সেস কোড আনলক করুন (যেকোনো সাল — যেমন: HSC27, HSC28, SSC28)'
+                  : 'Redeem Batch Access Code (Any year — e.g. HSC27, HSC28, SSC28)'}
               </label>
               <div className="flex gap-2">
                 <input
                   type="text"
                   value={batchCodeInput}
                   onChange={(e) => setBatchCodeInput(e.target.value)}
-                  placeholder="ZIHNORA-..."
+                  placeholder="HSC28 / SSC27 / ZHN-..."
                   className="fm-input flex-1 px-3 py-1.5 text-xs font-mono-num uppercase"
                 />
                 <button
