@@ -158,17 +158,19 @@ export const LockScreen: React.FC<LockScreenProps> = ({
       >
         {/* Atmospheric Celestial Orbital Rings */}
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden">
-          <motion.div
-            animate={reducedMotion ? undefined : { rotate: 360 }}
-            transition={reducedMotion ? undefined : { duration: 30, repeat: Infinity, ease: 'linear' }}
+          <div
             className="w-[540px] h-[540px] rounded-full border border-dashed opacity-30"
-            style={{ borderColor: theme.ringPrimary }}
+            style={{
+              borderColor: theme.ringPrimary,
+              animation: reducedMotion ? 'none' : 'fmLogoOrbit 30s linear infinite',
+            }}
           />
-          <motion.div
-            animate={reducedMotion ? undefined : { rotate: -360 }}
-            transition={reducedMotion ? undefined : { duration: 20, repeat: Infinity, ease: 'linear' }}
+          <div
             className="absolute w-[370px] h-[370px] rounded-full border opacity-35"
-            style={{ borderColor: theme.ringSecondary }}
+            style={{
+              borderColor: theme.ringSecondary,
+              animation: reducedMotion ? 'none' : 'fmLogoOrbit 20s linear infinite reverse',
+            }}
           />
         </div>
 

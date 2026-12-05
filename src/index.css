@@ -324,9 +324,9 @@ body {
   }
 }
 
-.fm-reduced-motion *,
-.fm-reduced-motion *::before,
-.fm-reduced-motion *::after {
+.fm-reduced-motion *:not(.fm-logo-orbit):not(.fm-logo-orbit-reverse):not(.fm-logo-breath):not(.fm-logo-sheen),
+.fm-reduced-motion *:not(.fm-logo-orbit):not(.fm-logo-orbit-reverse):not(.fm-logo-breath):not(.fm-logo-sheen)::before,
+.fm-reduced-motion *:not(.fm-logo-orbit):not(.fm-logo-orbit-reverse):not(.fm-logo-breath):not(.fm-logo-sheen)::after {
   transition-duration: 0.01ms !important;
   animation-duration: 0.01ms !important;
   animation-iteration-count: 1 !important;

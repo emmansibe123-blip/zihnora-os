@@ -43,6 +43,7 @@ export const ZihnoraLogo: React.FC<ZihnoraLogoProps> = ({
             className={`absolute inset-0 rounded-full pointer-events-none ${animated ? 'fm-logo-orbit' : ''}`}
             style={{
               border: '1px dashed var(--fm-line)',
+              transformOrigin: 'center center',
               willChange: animated ? 'transform' : undefined,
             }}
           >
@@ -73,21 +74,21 @@ export const ZihnoraLogo: React.FC<ZihnoraLogoProps> = ({
             className={`absolute pointer-events-none ${animated ? 'fm-logo-orbit-reverse' : ''}`}
             style={{
               inset: arcInset,
+              transformOrigin: 'center center',
               willChange: animated ? 'transform' : undefined,
             }}
           >
-            <svg viewBox="0 0 100 100" className="w-full h-full overflow-visible">
+            <svg viewBox="0 0 100 100" className="w-full h-full overflow-visible block">
               <circle
                 cx="50"
                 cy="50"
                 r="48"
                 fill="none"
                 stroke="#e8c98a"
-                strokeWidth="2.4"
+                strokeWidth="2.6"
                 strokeLinecap="round"
-                strokeDasharray="68 234"
+                strokeDasharray="72 230"
                 strokeDashoffset="0"
-                style={{ filter: 'drop-shadow(0 0 4px rgba(232, 201, 138, 0.55))' }}
               />
               <circle
                 cx="50"
@@ -95,11 +96,10 @@ export const ZihnoraLogo: React.FC<ZihnoraLogoProps> = ({
                 r="48"
                 fill="none"
                 stroke="#82e4ed"
-                strokeWidth="2.4"
+                strokeWidth="2.6"
                 strokeLinecap="round"
-                strokeDasharray="68 234"
+                strokeDasharray="72 230"
                 strokeDashoffset="-151"
-                style={{ filter: 'drop-shadow(0 0 4px rgba(130, 228, 237, 0.55))' }}
               />
             </svg>
           </div>
@@ -112,25 +112,29 @@ export const ZihnoraLogo: React.FC<ZihnoraLogoProps> = ({
           width: size,
           height: size,
           borderRadius: radius,
-          border: '1px solid rgba(232, 201, 138, 0.62)',
+          border: '1px solid rgba(232, 201, 138, 0.65)',
           boxShadow: animated
             ? '0 10px 28px -8px var(--fm-accent), 0 0 20px rgba(232, 201, 138, 0.34)'
             : '0 0 16px rgba(232, 201, 138, 0.28)',
+          isolation: 'isolate',
+          transform: 'translateZ(0)',
+          WebkitMaskImage: '-webkit-radial-gradient(white, black)',
         }}
       >
         <img
           src={ZIHNORA_LOGO_DATA_URI}
           alt="ZIHNORA Emblem"
-          className="w-full h-full object-cover"
+          className="w-full h-full object-cover block"
           draggable={false}
         />
         {animated && (
           <span
             aria-hidden="true"
-            className="fm-logo-sheen pointer-events-none absolute -top-1/2 -bottom-1/2 left-0 w-[56%]"
+            className="fm-logo-sheen pointer-events-none absolute -top-1/2 -bottom-1/2 left-0 w-[62%] z-[2]"
             style={{
               background:
-                'linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.16) 24%, rgba(255, 255, 255, 0.78) 50%, rgba(255, 255, 255, 0.16) 76%, transparent 100%)',
+                'linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.14) 22%, rgba(255, 255, 255, 0.78) 50%, rgba(255, 255, 255, 0.14) 78%, transparent 100%)',
+              transformOrigin: 'center center',
               willChange: 'transform, opacity',
             }}
           />

@@ -341,17 +341,13 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({
       <div className="relative min-h-screen w-full overflow-x-hidden flex flex-col justify-between px-4 sm:px-8 py-5 sm:py-7 fm-holo-grid">
       {/* Subtle Orbital Atmospheric Background Rings */}
       <div className="pointer-events-none fixed inset-0 hidden md:flex items-center justify-center overflow-hidden">
-        <motion.div
-          animate={{ rotate: 360 }}
-          transition={{ duration: 48, repeat: Infinity, ease: 'linear' }}
-          className="w-[620px] h-[620px] rounded-full border border-dashed opacity-15"
-          style={{ borderColor: 'var(--fm-accent)' }}
+        <div
+          className="w-[620px] h-[620px] rounded-full border border-dashed opacity-15 fm-logo-orbit"
+          style={{ borderColor: 'var(--fm-accent)', animationDuration: '48s' }}
         />
-        <motion.div
-          animate={{ rotate: -360 }}
-          transition={{ duration: 32, repeat: Infinity, ease: 'linear' }}
-          className="absolute w-[420px] h-[420px] rounded-full border opacity-20"
-          style={{ borderColor: 'var(--fm-cyan)' }}
+        <div
+          className="absolute w-[420px] h-[420px] rounded-full border opacity-20 fm-logo-orbit-reverse"
+          style={{ borderColor: 'var(--fm-cyan)', animationDuration: '32s' }}
         />
       </div>
 

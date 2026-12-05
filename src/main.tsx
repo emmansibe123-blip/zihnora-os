@@ -15,17 +15,46 @@ if (import.meta.env?.DEV && typeof navigator !== 'undefined' && 'serviceWorker' 
 
 const SW_RELOAD_KEY = `zihnora_sw_reloaded_${ZIHNORA_VERSION}`;
 
-const trySilentPwaReload = () => {
+const isFocusSessionActive = () => {
   try {
-    if (sessionStorage.getItem(SW_RELOAD_KEY)) return;
     const rawState = localStorage.getItem('zihnora_os_v5_state');
-    if (rawState && rawState.includes('"activeSession":{')) return;
-    sessionStorage.setItem(SW_RELOAD_KEY, '1');
-    window.location.reload();
+    return Boolean(rawState && rawState.includes('"activeSession":{'));
   } catch {
-    // ignore storage access issues
+    return false;
   }
 };
+
+const trySilentPwaReload = async () => {
+  try {
+    if (sessionStorage.getItem(SW_RELOAD_KEY)) return;
+    if (isFocusSessionActive()) return;
+    sessionStorage.setItem(SW_RELOAD_KEY, '1');
+    if (typeof caches !== 'undefined') {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+    }
+    window.location.reload();
+  } catch {
+    // ignore storage/cache errors
+  }
+};
+
+if (
+  !import.meta.env?.DEV &&
+  typeof window !== 'undefined' &&
+  window.location.protocol !== 'file:' &&
+  navigator.onLine
+) {
+  fetch(`/version.json?t=${Date.now()}`, { cache: 'no-store' })
+    .then((res) => (res.ok ? res.json() : null))
+    .then((manifest: { version?: string } | null) => {
+      const serverVersion = typeof manifest?.version === 'string' ? manifest.version.trim() : '';
+      if (serverVersion && serverVersion !== ZIHNORA_VERSION) {
+        void trySilentPwaReload();
+      }
+    })
+    .catch(() => {});
+}
 
 const updateSW = registerSW({
   immediate: true,
@@ -54,7 +83,7 @@ if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && !import.
         detail: { reload: () => window.location.reload() },
       })
     );
-    trySilentPwaReload();
+    void trySilentPwaReload();
   });
 }
 
