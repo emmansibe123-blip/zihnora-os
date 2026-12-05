@@ -319,7 +319,13 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
   };
 
   return (
-    <div className="fm-overlay fixed inset-0 z-[100] flex flex-col justify-between p-4 sm:p-8 overflow-y-auto">
+    <div
+      className="fixed inset-0 z-[100] flex flex-col justify-between p-4 sm:p-8 overflow-y-auto"
+      style={{
+        background: 'radial-gradient(ellipse at 50% 40%, #0e1838, #050814 78%)',
+        color: '#f4f7fc',
+      }}
+    >
       {/* Top Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
@@ -391,25 +397,31 @@ export const FocusOverlay: React.FC<FocusOverlayProps> = ({
       <div className="my-auto py-6 flex flex-col items-center justify-center text-center">
         <div className="relative w-[320px] h-[320px] sm:w-[420px] sm:h-[420px] flex items-center justify-center">
           {/* Orbit Track 1 */}
-          <div className="absolute w-[210px] h-[210px] sm:w-[270px] sm:h-[270px] rounded-full border border-dashed border-cyan-400/30 pointer-events-none" />
+          <div className="absolute w-[270px] h-[270px] rounded-full border border-dashed border-cyan-400/40 pointer-events-none" />
           {/* Orbit Track 2 */}
-          <div className="absolute w-[290px] h-[290px] sm:w-[370px] sm:h-[370px] rounded-full border border-cyan-300/20 pointer-events-none" />
+          <div className="absolute w-[370px] h-[370px] rounded-full border border-cyan-300/30 pointer-events-none" />
 
           {/* Orbiting Planet 1 */}
           <div
-            className="absolute inset-0 flex items-center justify-center pointer-events-none fm-solar-orbit"
+            className="absolute w-[270px] h-[270px] rounded-full pointer-events-none fm-solar-orbit flex items-center justify-center"
             style={{ animationPlayState: isPaused ? 'paused' : 'running' }}
           >
-            <div className="absolute -top-3 w-5 h-5 rounded-full bg-cyan-300 shadow-[0_0_14px_#38bdf8]" />
+            <div
+              className="w-5 h-5 rounded-full bg-cyan-300 shadow-[0_0_18px_#38bdf8]"
+              style={{ transform: 'translateY(-135px)' }}
+            />
           </div>
 
           {/* Orbiting Planet 2 (Saturn-like Ringed Sphere) */}
           <div
-            className="absolute inset-0 flex items-center justify-center pointer-events-none fm-solar-orbit-reverse"
+            className="absolute w-[370px] h-[370px] rounded-full pointer-events-none fm-solar-orbit-reverse flex items-center justify-center"
             style={{ animationPlayState: isPaused ? 'paused' : 'running' }}
           >
-            <div className="absolute -bottom-4 w-7 h-7 rounded-full bg-amber-200 shadow-[0_0_18px_#f59e0b] flex items-center justify-center">
-              <div className="absolute w-10 h-2.5 rounded-full border border-amber-300/60 rotate-45" />
+            <div
+              className="w-7 h-7 rounded-full bg-amber-200 shadow-[0_0_22px_#f59e0b] flex items-center justify-center"
+              style={{ transform: 'translateY(185px)' }}
+            >
+              <div className="absolute w-10 h-2.5 rounded-full border border-amber-300/70 rotate-45" />
             </div>
           </div>
 

@@ -11,8 +11,8 @@ interface ZihnoraLogoProps {
 export const ZihnoraLogo: React.FC<ZihnoraLogoProps> = ({
   size = 36,
   className = '',
-  animated = false,
-  showHalo = false,
+  animated = true,
+  showHalo = true,
 }) => {
   const outerPad = showHalo ? Math.max(9, Math.round(size * 0.28)) : 0;
   const radius = Math.max(10, Math.round(size * 0.28));

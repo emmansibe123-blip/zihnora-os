@@ -391,6 +391,15 @@ html.fm-doodle-bg .fm-input {
   animation: fmFadeUp 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+@keyframes fmLogoOrbit {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 @keyframes fmSolarOrbit {
   from {
     transform: rotate(0deg);
