@@ -15,6 +15,8 @@ export type NavSection =
   | 'settings';
 
 export type ThemeId =
+  | 'doodle-cream'
+  | 'doodle-charcoal'
   | 'obsidian-graphite'
   | 'nordic-slate'
   | 'matcha-botanical'
@@ -543,6 +545,7 @@ export interface Settings {
   fontScale: 'normal' | 'large';
   autoSalahSky: boolean;
   skyPhaseOverride: SkyPhase;
+  doodlePattern?: boolean;
   dashboardWidgets: DashboardWidgetPrefs;
 }
 

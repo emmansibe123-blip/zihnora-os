@@ -13,11 +13,142 @@ export interface ThemeDefinition {
   materialTagBn: string;
   category: ThemeCategory;
   isLight: boolean;
+  hasDoodle?: boolean;
   swatches: [string, string, string];
   vars: Record<string, string>;
 }
 
+function buildStudyDoodleSvgUri(strokeHex: string, strokeOpacity: number): string {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="140" height="140" viewBox="0 0 140 140" fill="none" stroke="${strokeHex}" stroke-opacity="${strokeOpacity}" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">` +
+    `<g transform="translate(14 14) rotate(-10 13 10)">` +
+      `<path d="M2 4c4-2 8-1 11 2 3-3 7-4 11-2v14c-4-2-8-1-11 2-3-3-7-4-11-2Z"/>` +
+      `<path d="M13 6v14"/>` +
+      `<path d="M5 8h4M5 12h4M17 8h4M17 12h4"/>` +
+    `</g>` +
+    `<g transform="translate(65 11)">` +
+      `<path d="M10 3a7.5 7.5 0 1 0 8.5 10.5A6.2 6.2 0 0 1 10 3Z"/>` +
+      `<path d="M19 4v3M17.5 5.5h3"/>` +
+    `</g>` +
+    `<g transform="translate(103 18) rotate(10 11 11)">` +
+      `<circle cx="11" cy="12" r="8.5"/>` +
+      `<path d="M11 3.5V1.5M8.5 1.5h5M11 7.5V12l3 2"/>` +
+    `</g>` +
+    `<g transform="translate(17 58) rotate(-32 10 10)">` +
+      `<path d="M4 16l2.5-9L15 2l3 3-8.5 8.5L4 16Z"/>` +
+      `<path d="M13 4l3 3"/>` +
+    `</g>` +
+    `<g transform="translate(60 53) rotate(8 10 12)">` +
+      `<path d="M10 4a5.5 5.5 0 0 0-3.5 9.8c.7.6 1 1.4 1 2.2h5c0-.8.3-1.6 1-2.2A5.5 5.5 0 0 0 10 4Z"/>` +
+      `<path d="M8 18.5h4M8.5 21h3"/>` +
+      `<path d="M10 1v1M3.5 4l.8.8M16.5 4l-.8.8"/>` +
+    `</g>` +
+    `<g transform="translate(105 66)">` +
+      `<path d="M10 2l2.2 5.4L17.5 9.5l-5.3 2.1L10 17l-2.2-5.4L2.5 9.5l5.3-2.1Z"/>` +
+    `</g>` +
+    `<g transform="translate(18 102) rotate(-8 13 10)">` +
+      `<path d="M2 9l11-5 11 5-11 5-11-5Z"/>` +
+      `<path d="M6.5 11.2v4.8c0 1.8 2.9 3.2 6.5 3.2s6.5-1.4 6.5-3.2v-4.8"/>` +
+      `<path d="M22 9.5v6.5"/>` +
+    `</g>` +
+    `<g transform="translate(74 103)">` +
+      `<rect x="2" y="2" width="16" height="19" rx="2.5"/>` +
+      `<path d="M6 7h8M6 11h8M6 15h5"/>` +
+    `</g>` +
+    `<circle cx="51" cy="39" r="1.3" fill="${strokeHex}" fill-opacity="${strokeOpacity}" stroke="none"/>` +
+    `<circle cx="96" cy="51" r="1.3" fill="${strokeHex}" fill-opacity="${strokeOpacity}" stroke="none"/>` +
+    `<circle cx="49" cy="91" r="1.2" fill="${strokeHex}" fill-opacity="${strokeOpacity}" stroke="none"/>` +
+    `<circle cx="124" cy="113" r="1.4" fill="${strokeHex}" fill-opacity="${strokeOpacity}" stroke="none"/>` +
+    `<path d="M12 90v3M10.5 91.5h3M122 50v3M120.5 51.5h3"/>` +
+    `</svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+}
+
+export const LIGHT_STUDY_DOODLE_URI = buildStudyDoodleSvgUri('#9C8C74', 0.115);
+export const DARK_STUDY_DOODLE_URI = buildStudyDoodleSvgUri('#FFFFFF', 0.06);
+
 export const THEMES: ThemeDefinition[] = [
+  {
+    id: 'doodle-cream',
+    name: 'Study Doodle · Cream',
+    nameBn: 'স্টাডি ডুডল · ক্রিম লাইট',
+    description: 'WhatsApp-style seamless study & Islamic productivity doodle canvas on warm cream with crisp solid white cards.',
+    descriptionBn: 'হালকা ক্রিম (#FAF6F0) ব্যাকগ্রাউন্ডে বই, ঘড়ি, কলম ও চাঁদ-তারার ডুডল আর্ট এবং উজ্জ্বল সাদা কার্ড।',
+    materialTag: 'Doodle Cream',
+    materialTagBn: 'ডুডল ক্রিম',
+    category: 'realistic',
+    isLight: true,
+    hasDoodle: true,
+    swatches: ['#FAF6F0', '#FFFFFF', '#8C5E2A'],
+    vars: {
+      '--fm-bg': '#FAF6F0',
+      '--fm-bg-glow-1': 'rgba(156, 140, 116, 0.08)',
+      '--fm-bg-glow-2': 'rgba(156, 140, 116, 0.05)',
+      '--fm-sidebar': '#FFFFFF',
+      '--fm-surface': '#FFFFFF',
+      '--fm-surface-2': '#FFFFFF',
+      '--fm-surface-3': '#F3ECE1',
+      '--fm-input': '#F7F3EC',
+      '--fm-line': 'rgba(156, 140, 116, 0.24)',
+      '--fm-text': '#1F1B16',
+      '--fm-muted': '#63594D',
+      '--fm-accent': '#8C5E2A',
+      '--fm-accent-strong': '#70491E',
+      '--fm-accent-text': '#FFFFFF',
+      '--fm-accent-soft': 'rgba(140, 94, 42, 0.12)',
+      '--fm-cyan': '#0F766E',
+      '--fm-gold': '#B45309',
+      '--fm-green': '#15803D',
+      '--fm-red': '#B91C1C',
+      '--fm-hero-bg': 'linear-gradient(135deg, #FFFFFF, #FAF5EC)',
+      '--fm-quote-bg': 'linear-gradient(135deg, #FFFFFF, #F8F2E7)',
+      '--fm-ring-inner': 'radial-gradient(circle at 50% 35%, #FFFFFF, #F4ECE0 76%)',
+      '--fm-overlay-bg': 'radial-gradient(ellipse at 50% 35%, #F2E9DA, #FAF6F0 72%)',
+      '--fm-pill-bg': '#FFFFFF',
+      '--fm-specular': 'rgba(255, 255, 255, 0.92)',
+      '--fm-shadow': '0 10px 28px rgba(72, 54, 30, 0.06)',
+    },
+  },
+  {
+    id: 'doodle-charcoal',
+    name: 'Study Doodle · Charcoal',
+    nameBn: 'স্টাডি ডুডল · চারকোল ডার্ক',
+    description: 'Deep charcoal dark mode layered with subtle white study doodles and crisp solid slate panels.',
+    descriptionBn: 'গভীর চারকোল (#121514) ব্যাকগ্রাউন্ডে সূক্ষ্ম সাদা স্টাডি ডুডল এবং সলিড ডার্ক কার্ড।',
+    materialTag: 'Doodle Dark',
+    materialTagBn: 'ডুডল ডার্ক',
+    category: 'realistic',
+    isLight: false,
+    hasDoodle: true,
+    swatches: ['#121514', '#1E2221', '#7EDBB0'],
+    vars: {
+      '--fm-bg': '#121514',
+      '--fm-bg-glow-1': 'rgba(255, 255, 255, 0.025)',
+      '--fm-bg-glow-2': 'rgba(126, 219, 176, 0.04)',
+      '--fm-sidebar': '#191D1C',
+      '--fm-surface': '#1E2221',
+      '--fm-surface-2': '#242927',
+      '--fm-surface-3': '#2C3230',
+      '--fm-input': '#161918',
+      '--fm-line': 'rgba(255, 255, 255, 0.11)',
+      '--fm-text': '#F4F6F5',
+      '--fm-muted': '#9FAEA8',
+      '--fm-accent': '#7EDBB0',
+      '--fm-accent-strong': '#34D399',
+      '--fm-accent-text': '#0A1611',
+      '--fm-accent-soft': 'rgba(126, 219, 176, 0.14)',
+      '--fm-cyan': '#82E4ED',
+      '--fm-gold': '#E8C98A',
+      '--fm-green': '#7EDBB0',
+      '--fm-red': '#FDA4AF',
+      '--fm-hero-bg': 'linear-gradient(135deg, #1E2221, #232826)',
+      '--fm-quote-bg': 'linear-gradient(135deg, #1E2221, #222725)',
+      '--fm-ring-inner': 'radial-gradient(circle at 50% 35%, #262C2A, #1E2221 76%)',
+      '--fm-overlay-bg': 'radial-gradient(ellipse at 50% 40%, #1E2422, #121514 70%)',
+      '--fm-pill-bg': '#1E2221',
+      '--fm-specular': 'rgba(255, 255, 255, 0.10)',
+      '--fm-shadow': '0 18px 44px rgba(0, 0, 0, 0.48)',
+    },
+  },
   {
     id: 'obsidian-graphite',
     name: 'Obsidian Graphite',
@@ -683,6 +814,7 @@ export function applyTheme(
     autoSalahSky?: boolean;
     skyPhaseOverride?: SkyPhase;
     salahSettings?: SalahSettings;
+    doodlePattern?: boolean;
   }
 ): void {
   const theme = THEMES.find((t) => t.id === themeId) ?? THEMES.find((t) => t.id === 'midnight-blue') ?? THEMES[0];
@@ -691,7 +823,7 @@ export function applyTheme(
     root.style.setProperty(key, value);
   });
 
-  if (opts?.autoSalahSky && opts?.salahSettings) {
+  if (opts?.autoSalahSky && opts?.salahSettings && !theme.hasDoodle) {
     const sky = resolveSalahSkyPhase(new Date(), opts.salahSettings, opts.skyPhaseOverride ?? 'auto');
     root.style.setProperty('--fm-bg-glow-1', theme.isLight ? sky.glow1Light : sky.glow1Dark);
     root.style.setProperty('--fm-bg-glow-2', theme.isLight ? sky.glow2Light : sky.glow2Dark);
@@ -701,6 +833,13 @@ export function applyTheme(
     root.style.setProperty('--fm-accent', opts.customAccentHex);
     root.style.setProperty('--fm-accent-strong', opts.customAccentHex);
   }
+
+  const showDoodle = Boolean(opts?.doodlePattern ?? theme.hasDoodle);
+  root.style.setProperty(
+    '--fm-doodle-pattern',
+    theme.isLight ? LIGHT_STUDY_DOODLE_URI : DARK_STUDY_DOODLE_URI
+  );
+  root.classList.toggle('fm-doodle-bg', showDoodle);
   root.classList.toggle('fm-light-theme', theme.isLight);
   root.classList.toggle('fm-reduced-motion', Boolean(opts?.reducedMotion));
   root.classList.toggle('fm-high-contrast', Boolean(opts?.highContrast));

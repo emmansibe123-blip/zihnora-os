@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Award,
   BookOpen,
@@ -15,18 +15,20 @@ import {
   ListTodo,
   Lock,
   LogOut,
+  Moon,
   MoonStar,
   Palette,
   PanelLeftClose,
   Settings as SettingsIcon,
   ShieldCheck,
   Sparkles,
+  Sun,
   User,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
-import type { Language, NavSection } from '../types';
+import type { Language, NavSection, ThemeId } from '../types';
 import { formatFocusDuration } from '../utils/storage';
 import { ZihnoraLogo } from './ZihnoraLogo';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -50,6 +52,10 @@ interface SidebarProps {
   onOpenCreatorStudio: () => void;
   onOpenCommandPalette: () => void;
   onOpenThemeSettings: () => void;
+  currentTheme?: ThemeId;
+  doodlePattern?: boolean;
+  onSelectTheme?: (theme: ThemeId) => void;
+  onToggleDoodlePattern?: () => void;
   onExportAppBackup: () => void;
   onOpenCalculator: () => void;
   onOpenScholarCard: () => void;
@@ -77,6 +83,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSignOut,
   onOpenCreatorStudio,
   onOpenThemeSettings,
+  currentTheme,
+  doodlePattern = true,
+  onSelectTheme,
+  onToggleDoodlePattern,
   onExportAppBackup,
   onOpenCalculator,
   onOpenScholarCard,
@@ -87,6 +97,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
 }) => {
   const isBn = language === 'bn';
   const strictlyCreator = isAdmin;
+  const [themePopoverOpen, setThemePopoverOpen] = useState(false);
+  const themePopoverRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!themePopoverOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (themePopoverRef.current && !themePopoverRef.current.contains(e.target as Node)) {
+        setThemePopoverOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [themePopoverOpen]);
 
   const brandTitle = appName?.trim() || 'ZIHNORA';
   const sidebarOwnerLabel =
@@ -357,7 +380,103 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </button>
           )}
 
-          <div className="grid grid-cols-2 gap-1.5">
+          <div className="relative grid grid-cols-2 gap-1.5" ref={themePopoverRef}>
+            {themePopoverOpen && (
+              <div
+                className="absolute bottom-full right-0 mb-2 w-60 p-3 rounded-2xl border shadow-2xl space-y-2 z-50"
+                style={{
+                  background: 'var(--fm-surface)',
+                  borderColor: 'var(--fm-line)',
+                  boxShadow: '0 20px 44px rgba(0, 0, 0, 0.35)',
+                }}
+              >
+                <div className="flex items-center justify-between gap-2 pb-1.5 border-b" style={{ borderColor: 'var(--fm-line)' }}>
+                  <span className="text-[11px] font-extrabold" style={{ color: 'var(--fm-text)' }}>
+                    {isBn ? 'কুইক থিম ও ডুডল' : 'Quick Theme & Doodle'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setThemePopoverOpen(false)}
+                    className="p-0.5 rounded cursor-pointer hover:opacity-80"
+                    style={{ color: 'var(--fm-muted)' }}
+                    aria-label="Close theme switcher"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {onSelectTheme && (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelectTheme('doodle-cream');
+                        if (!doodlePattern && onToggleDoodlePattern) onToggleDoodlePattern();
+                        setThemePopoverOpen(false);
+                      }}
+                      className="px-2 py-2 rounded-xl border text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all"
+                      style={{
+                        background: currentTheme === 'doodle-cream' ? 'var(--fm-accent-soft)' : 'var(--fm-input)',
+                        borderColor: currentTheme === 'doodle-cream' ? 'var(--fm-accent)' : 'var(--fm-line)',
+                        color: currentTheme === 'doodle-cream' ? 'var(--fm-accent)' : 'var(--fm-text)',
+                      }}
+                    >
+                      <Sun className="w-3.5 h-3.5" />
+                      <span>{isBn ? 'ক্রিম লাইট' : 'Cream'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelectTheme('doodle-charcoal');
+                        if (!doodlePattern && onToggleDoodlePattern) onToggleDoodlePattern();
+                        setThemePopoverOpen(false);
+                      }}
+                      className="px-2 py-2 rounded-xl border text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all"
+                      style={{
+                        background: currentTheme === 'doodle-charcoal' ? 'var(--fm-accent-soft)' : 'var(--fm-input)',
+                        borderColor: currentTheme === 'doodle-charcoal' ? 'var(--fm-accent)' : 'var(--fm-line)',
+                        color: currentTheme === 'doodle-charcoal' ? 'var(--fm-accent)' : 'var(--fm-text)',
+                      }}
+                    >
+                      <Moon className="w-3.5 h-3.5" />
+                      <span>{isBn ? 'চারকোল ডার্ক' : 'Dark'}</span>
+                    </button>
+                  </div>
+                )}
+
+                {onToggleDoodlePattern && (
+                  <button
+                    type="button"
+                    onClick={onToggleDoodlePattern}
+                    className="w-full px-2.5 py-2 rounded-xl border text-[11px] font-bold flex items-center justify-between gap-2 cursor-pointer"
+                    style={{
+                      background: doodlePattern ? 'var(--fm-accent-soft)' : 'var(--fm-input)',
+                      borderColor: doodlePattern ? 'var(--fm-accent)' : 'var(--fm-line)',
+                      color: doodlePattern ? 'var(--fm-accent)' : 'var(--fm-text)',
+                    }}
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>{isBn ? 'স্টাডি ডুডল প্যাটার্ন' : 'Study Doodle BG'}</span>
+                    </span>
+                    <span>{doodlePattern ? 'ON' : 'OFF'}</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setThemePopoverOpen(false);
+                    onOpenThemeSettings();
+                    onCloseMobile();
+                  }}
+                  className="fm-btn-secondary w-full py-1.5 px-2.5 text-[11px] font-bold cursor-pointer"
+                >
+                  {isBn ? 'সব ১৬টি থিম স্টুডিও →' : 'All 16 Themes Studio →'}
+                </button>
+              </div>
+            )}
+
             <button
               type="button"
               onClick={onToggleSound}
@@ -368,8 +487,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </button>
             <button
               type="button"
-              onClick={onOpenThemeSettings}
+              onClick={() => setThemePopoverOpen((v) => !v)}
               className="fm-btn-secondary flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs cursor-pointer whitespace-nowrap"
+              style={{
+                borderColor: themePopoverOpen ? 'var(--fm-accent)' : undefined,
+                color: themePopoverOpen ? 'var(--fm-accent)' : undefined,
+              }}
             >
               <Palette className="w-3.5 h-3.5" />
               <span>{isBn ? 'থিম' : 'Themes'}</span>

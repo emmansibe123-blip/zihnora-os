@@ -789,7 +789,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
       {showLiveNotice && liveNotice && (
         <div
           className="px-4 py-3.5 rounded-2xl border flex items-start justify-between gap-3 shadow-sm"
-          style={{ background: noticeAccent.bg, borderColor: noticeAccent.border }}
+          style={{
+            backgroundColor: 'var(--fm-surface)',
+            backgroundImage: `linear-gradient(135deg, ${noticeAccent.bg}, transparent)`,
+            borderColor: noticeAccent.border,
+          }}
         >
           <div className="flex items-start gap-3 min-w-0 flex-1">
             <div
@@ -836,7 +840,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
       {isAdmin && pendingExamSubmissions.length > 0 && (
         <div
           className="px-4 py-3.5 rounded-2xl border space-y-3 shadow-sm"
-          style={{ background: 'rgba(232, 201, 138, 0.1)', borderColor: 'var(--fm-gold)' }}
+          style={{
+            backgroundColor: 'var(--fm-surface)',
+            backgroundImage: 'linear-gradient(135deg, rgba(232, 201, 138, 0.12), transparent)',
+            borderColor: 'var(--fm-gold)',
+          }}
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">

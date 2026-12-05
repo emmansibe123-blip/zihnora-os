@@ -60,6 +60,38 @@ body {
   transition: background-color 0.25s, color 0.25s;
 }
 
+html.fm-doodle-bg body {
+  background-color: var(--fm-bg);
+  background-image:
+    var(--fm-doodle-pattern),
+    radial-gradient(640px circle at var(--spotlight-x) var(--spotlight-y), rgba(131, 169, 255, 0.05), transparent 62%),
+    radial-gradient(ellipse at 70% -10%, var(--fm-bg-glow-1) 0%, transparent 42%);
+  background-size: 140px 140px, 100% 100%, 100% 100%;
+  background-repeat: repeat, no-repeat, no-repeat;
+}
+
+html.fm-doodle-bg .fm-overlay {
+  background-color: var(--fm-bg);
+  background-image: var(--fm-doodle-pattern), var(--fm-overlay-bg);
+  background-size: 140px 140px, 100% 100%;
+  background-repeat: repeat, no-repeat;
+}
+
+html.fm-doodle-bg .fm-card,
+html.fm-doodle-bg .fm-hero,
+html.fm-doodle-bg .fm-quote,
+html.fm-doodle-bg .fm-dynamic-pill {
+  background-color: var(--fm-surface);
+}
+
+html.fm-doodle-bg aside {
+  background-color: var(--fm-sidebar);
+}
+
+html.fm-doodle-bg .fm-input {
+  background-color: var(--fm-input);
+}
+
 .font-display {
   font-family: "Plus Jakarta Sans", "Hind Siliguri", "Noto Sans Bengali", sans-serif;
   letter-spacing: -0.015em;

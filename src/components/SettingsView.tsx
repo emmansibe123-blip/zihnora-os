@@ -35,7 +35,12 @@ import type {
   SkyPhase,
   ThemeId,
 } from '../types';
-import { THEMES, resolveSalahSkyPhase } from '../data/themes';
+import {
+  DARK_STUDY_DOODLE_URI,
+  LIGHT_STUDY_DOODLE_URI,
+  THEMES,
+  resolveSalahSkyPhase,
+} from '../data/themes';
 import { BATCH_CATALOG, getAllBatches, hashPasscode, matchBatchCode, setActiveAuthUserId } from '../utils/storage';
 import { ZIHNORA_VERSION } from '../data/version';
 import { playChime, requestNotificationPermission, showBrowserNotification } from '../utils/audio';
@@ -297,17 +302,35 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </h2>
             <p className="text-xs mt-0.5" style={{ color: 'var(--fm-muted)' }}>
               {isBn
-                ? `${THEMES.length}টি থিম (৬টি নতুন রিয়ালিস্টিক ম্যাটেরিয়াল থিমসহ) ও লাইভ প্রিভিউ`
-                : `${THEMES.length} themes including 6 realistic material themes with live cockpit preview`}
+                ? `${THEMES.length}টি থিম (স্টাডি ডুডল ও ৬টি রিয়ালিস্টিক ম্যাটেরিয়াল থিমসহ) ও লাইভ প্রিভিউ`
+                : `${THEMES.length} themes including Study & Productivity Doodle & realistic material themes`}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => onUpdateSettings({ language: isBn ? 'en' : 'bn' })}
-            className="fm-btn-secondary px-3.5 py-2 text-xs font-bold cursor-pointer whitespace-nowrap"
-          >
-            {isBn ? 'Switch to English' : 'বাংলা ভাষা চালু করুন'}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onUpdateSettings({ doodlePattern: !(s.doodlePattern !== false) })}
+              className="px-3.5 py-2 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-all"
+              style={{
+                background: s.doodlePattern !== false ? 'var(--fm-accent)' : 'var(--fm-input)',
+                borderColor: s.doodlePattern !== false ? 'var(--fm-accent)' : 'var(--fm-line)',
+                color: s.doodlePattern !== false ? 'var(--fm-accent-text)' : 'var(--fm-text)',
+              }}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>
+                {isBn ? 'স্টাডি ডুডল ব্যাকগ্রাউন্ড:' : 'Study Doodle BG:'}{' '}
+                {s.doodlePattern !== false ? 'ON' : 'OFF'}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onUpdateSettings({ language: isBn ? 'en' : 'bn' })}
+              className="fm-btn-secondary px-3.5 py-2 text-xs font-bold cursor-pointer whitespace-nowrap"
+            >
+              {isBn ? 'Switch to English' : 'বাংলা ভাষা চালু করুন'}
+            </button>
+          </div>
         </div>
 
         {/* Live Animated Logo Showcase + Interactive Mini-Workspace Preview */}
@@ -362,7 +385,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div
               className="rounded-xl border overflow-hidden"
               style={{
-                background: 'var(--fm-bg)',
+                backgroundColor: 'var(--fm-bg)',
+                backgroundImage:
+                  activeTheme.hasDoodle || s.doodlePattern !== false
+                    ? 'var(--fm-doodle-pattern)'
+                    : undefined,
+                backgroundSize: '100px 100px',
                 borderColor: 'var(--fm-line)',
                 boxShadow: 'var(--fm-shadow)',
               }}
@@ -481,9 +509,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             {(
               [
                 { id: 'all' as const, labelBn: `সব থিম (${THEMES.length})`, labelEn: `All (${THEMES.length})` },
-                { id: 'realistic' as const, labelBn: 'নতুন রিয়ালিস্টিক (৬)', labelEn: 'Realistic Studio (6)' },
-                { id: 'light' as const, labelBn: 'ডে-লাইট ও পেপার', labelEn: 'Daylight & Paper' },
-                { id: 'dark' as const, labelBn: 'ডার্ক ও ফোকাস', labelEn: 'Nocturnal Dark' },
+                { id: 'realistic' as const, labelBn: 'ডুডল ও রিয়ালিস্টিক', labelEn: 'Doodle & Studio' },
+                { id: 'light' as const, labelBn: 'ডে-লাইট ও ক্রিম', labelEn: 'Daylight & Cream' },
+                { id: 'dark' as const, labelBn: 'ডার্ক ও চারকোল', labelEn: 'Nocturnal Dark' },
               ]
             ).map((tab) => {
               const active = themeFilter === tab.id;
@@ -530,7 +558,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div
                   className="rounded-xl border overflow-hidden mb-3"
                   style={{
-                    background: tv['--fm-bg'],
+                    backgroundColor: tv['--fm-bg'],
+                    backgroundImage:
+                      theme.hasDoodle || s.doodlePattern !== false
+                        ? theme.isLight
+                          ? LIGHT_STUDY_DOODLE_URI
+                          : DARK_STUDY_DOODLE_URI
+                        : undefined,
+                    backgroundSize: '84px 84px',
                     borderColor: tv['--fm-line'],
                   }}
                 >

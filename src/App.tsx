@@ -800,6 +800,7 @@ export default function App() {
         autoSalahSky: state.settings.autoSalahSky,
         skyPhaseOverride: state.settings.skyPhaseOverride,
         salahSettings: state.salahSettings,
+        doodlePattern: state.settings.doodlePattern,
       });
     };
     syncTheme();
@@ -813,6 +814,7 @@ export default function App() {
     state.settings.fontScale,
     state.settings.autoSalahSky,
     state.settings.skyPhaseOverride,
+    state.settings.doodlePattern,
     state.salahSettings,
   ]);
 
@@ -2040,6 +2042,12 @@ export default function App() {
         }}
         onOpenCommandPalette={() => setCommandOpen(true)}
         onOpenThemeSettings={() => setActiveNav('settings')}
+        currentTheme={state.settings.theme}
+        doodlePattern={state.settings.doodlePattern !== false}
+        onSelectTheme={(theme: ThemeId) => updateSettings({ theme })}
+        onToggleDoodlePattern={() =>
+          updateSettings({ doodlePattern: !(state.settings.doodlePattern !== false) })
+        }
         onExportAppBackup={handleExportBackup}
         onOpenCalculator={() => setCalcOpen(true)}
         onOpenScholarCard={() => setScholarCardOpen(true)}
@@ -2207,10 +2215,11 @@ export default function App() {
             <div
               className="no-print mx-4 sm:mx-8 mt-3 p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2.5 shadow-sm"
               style={{
-                background:
+                backgroundColor: 'var(--fm-surface)',
+                backgroundImage:
                   globalLiveNotice.priority === 'urgent'
-                    ? 'rgba(248, 113, 113, 0.12)'
-                    : 'var(--fm-accent-soft)',
+                    ? 'linear-gradient(135deg, rgba(248, 113, 113, 0.14), rgba(248, 113, 113, 0.06))'
+                    : 'linear-gradient(135deg, var(--fm-accent-soft), transparent)',
                 borderColor:
                   globalLiveNotice.priority === 'urgent' ? 'var(--fm-red)' : 'var(--fm-gold)',
               }}

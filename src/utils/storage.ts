@@ -292,6 +292,7 @@ export const DEFAULT_SETTINGS: Settings = {
   fontScale: 'normal',
   autoSalahSky: true,
   skyPhaseOverride: 'auto',
+  doodlePattern: true,
   dashboardWidgets: { ...DEFAULT_DASHBOARD_WIDGETS },
 };
 
