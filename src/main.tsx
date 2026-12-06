@@ -2,7 +2,6 @@ import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { ZIHNORA_VERSION } from './data/version';
 import './index.css';
 
 if (import.meta.env?.DEV && typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
@@ -13,61 +12,35 @@ if (import.meta.env?.DEV && typeof navigator !== 'undefined' && 'serviceWorker' 
   }).catch(() => {});
 }
 
-const SW_RELOAD_KEY = `zihnora_sw_reloaded_${ZIHNORA_VERSION}`;
+const SW_UPDATE_CHECK_KEY = 'zihnora_last_sw_update_check';
+const SW_UPDATE_COOLDOWN_MS = 6 * 60 * 60 * 1000; // 6 hours
 
-const isFocusSessionActive = () => {
+const shouldCheckSwUpdate = () => {
   try {
-    const rawState = localStorage.getItem('zihnora_os_v5_state');
-    return Boolean(rawState && rawState.includes('"activeSession":{'));
+    const last = Number(localStorage.getItem(SW_UPDATE_CHECK_KEY) || '0') || 0;
+    return Date.now() - last >= SW_UPDATE_COOLDOWN_MS;
   } catch {
     return false;
   }
 };
 
-const trySilentPwaReload = async () => {
+const markSwUpdateChecked = () => {
   try {
-    if (sessionStorage.getItem(SW_RELOAD_KEY)) return;
-    if (isFocusSessionActive()) return;
-    sessionStorage.setItem(SW_RELOAD_KEY, '1');
-    if (typeof caches !== 'undefined') {
-      const keys = await caches.keys();
-      await Promise.all(keys.map((k) => caches.delete(k)));
-    }
-    window.location.reload();
+    localStorage.setItem(SW_UPDATE_CHECK_KEY, String(Date.now()));
   } catch {
-    // ignore storage/cache errors
+    // ignore storage errors
   }
 };
-
-if (
-  !import.meta.env?.DEV &&
-  typeof window !== 'undefined' &&
-  window.location.protocol !== 'file:' &&
-  navigator.onLine
-) {
-  fetch(`/version.json?t=${Date.now()}`, { cache: 'no-store' })
-    .then((res) => (res.ok ? res.json() : null))
-    .then((manifest: { version?: string } | null) => {
-      const serverVersion = typeof manifest?.version === 'string' ? manifest.version.trim() : '';
-      if (serverVersion && serverVersion !== ZIHNORA_VERSION) {
-        void trySilentPwaReload();
-      }
-    })
-    .catch(() => {});
-}
 
 const updateSW = registerSW({
   immediate: true,
   onRegisteredSW(_swUrl, r) {
-    if (r) {
+    if (r && navigator.onLine && shouldCheckSwUpdate()) {
+      markSwUpdateChecked();
       void r.update();
-      window.setInterval(() => {
-        void r.update();
-      }, 25000);
     }
   },
   onNeedRefresh() {
-    void updateSW(true);
     window.dispatchEvent(
       new CustomEvent('zihnora:sw-update', {
         detail: { reload: () => updateSW(true) },
@@ -83,7 +56,6 @@ if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && !import.
         detail: { reload: () => window.location.reload() },
       })
     );
-    void trySilentPwaReload();
   });
 }
 

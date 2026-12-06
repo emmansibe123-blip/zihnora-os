@@ -27,6 +27,8 @@ interface VersionManifest {
 const DISMISSED_UPDATE_KEY = 'zihnora_dismissed_update_version';
 const INSTALLED_VERSION_KEY = 'zihnora_installed_version';
 const LAST_SEEN_MANIFEST_AT_KEY = 'zihnora_last_seen_manifest_at';
+const LAST_VERSION_JSON_FETCH_KEY = 'zihnora_last_version_json_fetch';
+const VERSION_JSON_COOLDOWN_MS = 6 * 60 * 60 * 1000; // 6 hours
 
 export const AppUpdatePopup: React.FC<AppUpdatePopupProps> = ({
   language,
@@ -59,7 +61,14 @@ export const AppUpdatePopup: React.FC<AppUpdatePopupProps> = ({
     if (typeof window === 'undefined' || window.location.protocol === 'file:') return;
     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
     try {
-      const res = await fetch(`/version.json?t=${Date.now()}`, { cache: 'no-store' });
+      const lastChecked = Number(localStorage.getItem(LAST_VERSION_JSON_FETCH_KEY) || '0') || 0;
+      if (Date.now() - lastChecked < VERSION_JSON_COOLDOWN_MS) return;
+      localStorage.setItem(LAST_VERSION_JSON_FETCH_KEY, String(Date.now()));
+    } catch {
+      // ignore storage errors
+    }
+    try {
+      const res = await fetch('/version.json', { cache: 'no-cache' });
       if (!res.ok) return;
       const manifest = (await res.json()) as VersionManifest;
       const incoming = typeof manifest.version === 'string' ? manifest.version.trim() : '';
@@ -157,25 +166,10 @@ export const AppUpdatePopup: React.FC<AppUpdatePopupProps> = ({
       }
     });
 
-    const intervalId = window.setInterval(() => {
-      void checkVersionJson();
-    }, 25 * 1000);
-
-    const onFocusOrVisible = () => {
-      if (document.visibilityState === 'visible') {
-        void checkVersionJson();
-      }
-    };
-    window.addEventListener('focus', onFocusOrVisible);
-    document.addEventListener('visibilitychange', onFocusOrVisible);
-
     return () => {
       window.removeEventListener('zihnora:sw-update', swHandler);
       window.removeEventListener('zihnora:open-whats-new', whatsNewHandler);
       unsubManifest();
-      window.clearInterval(intervalId);
-      window.removeEventListener('focus', onFocusOrVisible);
-      document.removeEventListener('visibilitychange', onFocusOrVisible);
     };
   }, [checkVersionJson, onAppUpdateEvent, shouldShowForVersion]);
 
@@ -204,7 +198,11 @@ export const AppUpdatePopup: React.FC<AppUpdatePopupProps> = ({
       }
       if (typeof caches !== 'undefined') {
         const cacheKeys = await caches.keys();
-        await Promise.all(cacheKeys.map((k) => caches.delete(k)));
+        await Promise.all(
+          cacheKeys
+            .filter((k) => !k.includes('audio') && !k.includes('fonts'))
+            .map((k) => caches.delete(k))
+        );
       }
       if (swReloadFn) {
         swReloadFn();
