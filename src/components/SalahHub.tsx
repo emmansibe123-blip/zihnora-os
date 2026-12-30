@@ -566,17 +566,18 @@ export const SalahHub: React.FC<SalahHubProps> = ({
                 return (
                   <div
                     key={name}
-                    className="p-3.5 rounded-xl border flex items-center justify-between gap-3 transition-colors"
+                    className="p-3.5 rounded-xl border flex items-center justify-between gap-3 transition-all"
                     style={{
                       background: isNext ? 'var(--fm-accent-soft)' : 'var(--fm-input)',
                       borderColor: isNext ? 'var(--fm-accent)' : 'var(--fm-line)',
+                      boxShadow: isNext ? 'inset 3px 0 0 var(--fm-accent)' : 'none',
                     }}
                   >
                     <div className="flex items-center gap-3">
                       <button
                         type="button"
                         onClick={() => onToggleSalahDone(todayKey, name)}
-                        className="cursor-pointer"
+                        className="cursor-pointer transition-transform active:scale-95"
                         aria-label={`Mark ${name} completed`}
                       >
                         <CheckCircle2
@@ -592,7 +593,7 @@ export const SalahHub: React.FC<SalahHubProps> = ({
                           {isNext && (
                             <span
                               className={`text-[10px] font-extrabold uppercase ${isBn ? 'tracking-normal' : 'tracking-wider'}`}
-                              style={{ color: 'var(--fm-cyan)' }}
+                              style={{ color: 'var(--fm-accent)' }}
                             >
                               · {isBn ? 'পরবর্তী' : 'NEXT'}
                             </span>
@@ -608,7 +609,7 @@ export const SalahHub: React.FC<SalahHubProps> = ({
                       <div className="font-mono-num text-base font-extrabold">
                         {formatDecimalHour(times[name])}
                       </div>
-                      <div className="text-[11px]" style={{ color: done ? 'var(--fm-green)' : 'var(--fm-muted)' }}>
+                      <div className="text-[11px] font-medium" style={{ color: done ? 'var(--fm-green)' : 'var(--fm-muted)' }}>
                         {done ? (isBn ? 'আদায় সম্পন্ন' : 'Completed') : isBn ? 'বাকি আছে' : 'Pending'}
                       </div>
                     </div>

@@ -143,7 +143,7 @@ export const StudentProfileView: React.FC<StudentProfileProps> = ({
         <div
           className="no-print px-4 py-3 rounded-xl border flex items-center gap-2 text-xs font-bold"
           style={{
-            background: 'rgba(126, 219, 176, 0.12)',
+            background: 'rgba(90, 216, 166, 0.1)',
             borderColor: 'var(--fm-green)',
             color: 'var(--fm-green)',
           }}

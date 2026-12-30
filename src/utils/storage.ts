@@ -278,6 +278,7 @@ export const DEFAULT_SETTINGS: Settings = {
   onlyMeLockEnabled: false,
   passcodeHash: null,
   lockOnOpen: true,
+  autoLockMinutes: 0,
   customCursorEnabled: true,
   animationsEnabled: true,
   selectedSurahNumber: 1,

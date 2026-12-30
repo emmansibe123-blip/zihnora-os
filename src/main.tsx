@@ -13,7 +13,7 @@ if (import.meta.env?.DEV && typeof navigator !== 'undefined' && 'serviceWorker' 
 }
 
 const SW_UPDATE_CHECK_KEY = 'zihnora_last_sw_update_check';
-const SW_UPDATE_COOLDOWN_MS = 6 * 60 * 60 * 1000; // 6 hours
+const SW_UPDATE_COOLDOWN_MS = 3 * 60 * 1000; // 3 minutes throttle on focus/load
 
 const shouldCheckSwUpdate = () => {
   try {
@@ -35,10 +35,18 @@ const markSwUpdateChecked = () => {
 const updateSW = registerSW({
   immediate: true,
   onRegisteredSW(_swUrl, r) {
-    if (r && navigator.onLine && shouldCheckSwUpdate()) {
-      markSwUpdateChecked();
-      void r.update();
-    }
+    if (!r) return;
+    const triggerCheck = () => {
+      if (navigator.onLine && shouldCheckSwUpdate()) {
+        markSwUpdateChecked();
+        void r.update();
+      }
+    };
+    triggerCheck();
+    window.addEventListener('focus', triggerCheck);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') triggerCheck();
+    });
   },
   onNeedRefresh() {
     window.dispatchEvent(

@@ -1266,30 +1266,61 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </button>
             </div>
             {s.onlyMeLockEnabled && (
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => onUpdateSettings({ lockOnOpen: !s.lockOnOpen })}
-                  className="px-3 py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer"
-                  style={{
-                    background: s.lockOnOpen ? 'var(--fm-accent-soft)' : 'var(--fm-input)',
-                    borderColor: s.lockOnOpen ? 'var(--fm-accent)' : 'var(--fm-line)',
-                    color: s.lockOnOpen ? 'var(--fm-green)' : 'var(--fm-muted)',
-                  }}
+              <div className="space-y-2.5 pt-1">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onUpdateSettings({ lockOnOpen: !s.lockOnOpen })}
+                    className="px-3 py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer"
+                    style={{
+                      background: s.lockOnOpen ? 'var(--fm-accent-soft)' : 'var(--fm-input)',
+                      borderColor: s.lockOnOpen ? 'var(--fm-accent)' : 'var(--fm-line)',
+                      color: s.lockOnOpen ? 'var(--fm-green)' : 'var(--fm-muted)',
+                    }}
+                  >
+                    {isBn ? 'অ্যাপ খুললেই লক:' : 'Lock on App Open:'} {s.lockOnOpen ? 'ON' : 'OFF'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onUpdateSettings({ onlyMeLockEnabled: false, passcodeHash: null });
+                      setLockMsg(isBn ? 'লক বন্ধ করা হয়েছে।' : 'Only-Me lock disabled.');
+                    }}
+                    className="text-xs font-semibold cursor-pointer"
+                    style={{ color: 'var(--fm-red)' }}
+                  >
+                    {isBn ? 'পাসকোড লক বন্ধ করুন' : 'Disable Passcode Lock'}
+                  </button>
+                </div>
+
+                <div
+                  className="p-2.5 rounded-xl border flex flex-wrap items-center justify-between gap-2"
+                  style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}
                 >
-                  {isBn ? 'অ্যাপ খুললেই লক:' : 'Lock on App Open:'} {s.lockOnOpen ? 'ON' : 'OFF'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onUpdateSettings({ onlyMeLockEnabled: false, passcodeHash: null });
-                    setLockMsg(isBn ? 'লক বন্ধ করা হয়েছে।' : 'Only-Me lock disabled.');
-                  }}
-                  className="text-xs font-semibold cursor-pointer"
-                  style={{ color: 'var(--fm-red)' }}
-                >
-                  {isBn ? 'পাসকোড লক বন্ধ করুন' : 'Disable Passcode Lock'}
-                </button>
+                  <span className="text-[11px] font-semibold" style={{ color: 'var(--fm-muted)' }}>
+                    {isBn ? 'নিষ্ক্রিয় থাকলে অটো-লক:' : 'Auto-lock on inactivity:'}
+                  </span>
+                  <div className="flex flex-wrap gap-1">
+                    {([0, 1, 5, 15, 30] as const).map((mins) => {
+                      const active = (s.autoLockMinutes ?? 0) === mins;
+                      return (
+                        <button
+                          key={mins}
+                          type="button"
+                          onClick={() => onUpdateSettings({ autoLockMinutes: mins })}
+                          className="px-2 py-1 rounded-md border text-[11px] font-mono-num font-bold cursor-pointer"
+                          style={{
+                            background: active ? 'var(--fm-accent)' : 'var(--fm-surface)',
+                            borderColor: active ? 'var(--fm-accent)' : 'var(--fm-line)',
+                            color: active ? 'var(--fm-accent-text)' : 'var(--fm-muted)',
+                          }}
+                        >
+                          {mins === 0 ? (isBn ? 'বন্ধ' : 'Off') : `${mins}m`}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
             )}
             {lockMsg && (

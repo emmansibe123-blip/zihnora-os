@@ -291,9 +291,9 @@ export const SocialPostComposer: React.FC<SocialPostComposerProps> = ({
         <button
           type="button"
           onClick={() => openMode()}
-          className="flex-1 text-left px-4 py-2.5 rounded-full border text-sm transition-colors cursor-pointer"
+          className="flex-1 text-left px-4 py-2.5 rounded-full border text-sm transition-colors cursor-pointer hover:border-[var(--fm-accent)]"
           style={{
-            background: 'var(--fm-surface-2)',
+            background: 'var(--fm-input)',
             borderColor: 'var(--fm-line)',
             color: 'var(--fm-muted)',
           }}

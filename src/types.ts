@@ -532,6 +532,7 @@ export interface Settings {
   onlyMeLockEnabled: boolean;
   passcodeHash: string | null;
   lockOnOpen: boolean;
+  autoLockMinutes?: number;
   customCursorEnabled: boolean;
   animationsEnabled: boolean;
   selectedSurahNumber: number;

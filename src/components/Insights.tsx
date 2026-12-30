@@ -457,13 +457,13 @@ export const Insights: React.FC<InsightsProps> = ({ state, onSaveReview }) => {
       </section>
 
       {/* Personal Records Row */}
-      <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="fm-card p-5">
-          <div className="text-xs font-bold uppercase flex items-center justify-between" style={{ color: 'var(--fm-muted)' }}>
-            <span>{isBn ? 'সর্বোচ্চ দীর্ঘ সেশন' : 'Longest Session'}</span>
-            <Clock className="w-4 h-4" style={{ color: 'var(--fm-accent)' }} />
+      <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <div className="fm-card fm-kpi-card p-4 sm:p-5">
+          <div className="text-[11px] sm:text-xs font-bold uppercase flex items-center justify-between gap-1.5" style={{ color: 'var(--fm-muted)' }}>
+            <span className="truncate">{isBn ? 'সর্বোচ্চ দীর্ঘ সেশন' : 'Longest Session'}</span>
+            <Clock className="w-4 h-4 shrink-0" style={{ color: 'var(--fm-accent)' }} />
           </div>
-          <div className="font-mono-num text-2xl font-extrabold mt-2">
+          <div className="font-mono-num text-xl sm:text-2xl font-extrabold mt-2">
             {formatFocusDuration(summary.longestSession, isBn)}
           </div>
           <div className="text-[11px] mt-1" style={{ color: 'var(--fm-muted)' }}>
@@ -471,12 +471,12 @@ export const Insights: React.FC<InsightsProps> = ({ state, onSaveReview }) => {
           </div>
         </div>
 
-        <div className="fm-card p-5">
-          <div className="text-xs font-bold uppercase flex items-center justify-between" style={{ color: 'var(--fm-muted)' }}>
-            <span>{isBn ? 'সেরা দিন (Best Day)' : 'Best Single Day'}</span>
-            <Trophy className="w-4 h-4" style={{ color: 'var(--fm-cyan)' }} />
+        <div className="fm-card fm-kpi-card p-4 sm:p-5">
+          <div className="text-[11px] sm:text-xs font-bold uppercase flex items-center justify-between gap-1.5" style={{ color: 'var(--fm-muted)' }}>
+            <span className="truncate">{isBn ? 'সেরা দিন (Best Day)' : 'Best Single Day'}</span>
+            <Trophy className="w-4 h-4 shrink-0" style={{ color: 'var(--fm-cyan)' }} />
           </div>
-          <div className="font-mono-num text-2xl font-extrabold mt-2" style={{ color: 'var(--fm-cyan)' }}>
+          <div className="font-mono-num text-xl sm:text-2xl font-extrabold mt-2" style={{ color: 'var(--fm-cyan)' }}>
             {formatFocusDuration(summary.bestDayMins, isBn)}
           </div>
           <div className="text-[11px] font-mono-num mt-1" style={{ color: 'var(--fm-muted)' }}>
@@ -484,12 +484,12 @@ export const Insights: React.FC<InsightsProps> = ({ state, onSaveReview }) => {
           </div>
         </div>
 
-        <div className="fm-card p-5">
-          <div className="text-xs font-bold uppercase flex items-center justify-between" style={{ color: 'var(--fm-muted)' }}>
-            <span>{isBn ? 'বর্তমান / সেরা স্ট্রিক' : 'Streak (Now / Best)'}</span>
-            <Flame className="w-4 h-4" style={{ color: 'var(--fm-gold)' }} />
+        <div className="fm-card fm-kpi-card p-4 sm:p-5">
+          <div className="text-[11px] sm:text-xs font-bold uppercase flex items-center justify-between gap-1.5" style={{ color: 'var(--fm-muted)' }}>
+            <span className="truncate">{isBn ? 'বর্তমান / সেরা স্ট্রিক' : 'Streak (Now / Best)'}</span>
+            <Flame className="w-4 h-4 shrink-0" style={{ color: 'var(--fm-gold)' }} />
           </div>
-          <div className="font-mono-num text-2xl font-extrabold mt-2" style={{ color: 'var(--fm-gold)' }}>
+          <div className="font-mono-num text-xl sm:text-2xl font-extrabold mt-2" style={{ color: 'var(--fm-gold)' }}>
             {summary.streak}d <span className="text-sm" style={{ color: 'var(--fm-muted)' }}>/ {summary.longestStreak}d</span>
           </div>
           <div className="text-[11px] mt-1" style={{ color: 'var(--fm-muted)' }}>
@@ -497,12 +497,12 @@ export const Insights: React.FC<InsightsProps> = ({ state, onSaveReview }) => {
           </div>
         </div>
 
-        <div className="fm-card p-5">
-          <div className="text-xs font-bold uppercase flex items-center justify-between" style={{ color: 'var(--fm-muted)' }}>
-            <span>{isBn ? '৩০ দিনে সালাত' : '30d Salah'}</span>
-            <MoonStar className="w-4 h-4" style={{ color: 'var(--fm-green)' }} />
+        <div className="fm-card fm-kpi-card p-4 sm:p-5">
+          <div className="text-[11px] sm:text-xs font-bold uppercase flex items-center justify-between gap-1.5" style={{ color: 'var(--fm-muted)' }}>
+            <span className="truncate">{isBn ? '৩০ দিনে সালাত' : '30d Salah'}</span>
+            <MoonStar className="w-4 h-4 shrink-0" style={{ color: 'var(--fm-green)' }} />
           </div>
-          <div className="font-mono-num text-2xl font-extrabold mt-2" style={{ color: 'var(--fm-green)' }}>
+          <div className="font-mono-num text-xl sm:text-2xl font-extrabold mt-2" style={{ color: 'var(--fm-green)' }}>
             {salahMonthlyCount}/150
           </div>
           <div className="text-[11px] mt-1" style={{ color: 'var(--fm-muted)' }}>

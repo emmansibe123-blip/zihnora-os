@@ -697,7 +697,7 @@ export function subscribeCommunityReactions(
   onUpdate: (reactions: CommunityReaction[]) => void
 ): () => void {
   const path = 'communityReactions';
-  const q = query(collection(db, path), limit(500));
+  const q = query(collection(db, path), limit(1000));
   return onSnapshot(
     q,
     (snap) => {
@@ -1063,11 +1063,21 @@ export async function setSocialReaction(
 ): Promise<void> {
   const reactionId = `${targetType}_${targetId}_${user.uid}`;
   const path = `communityReactions/${reactionId}`;
+  const ref = doc(db, 'communityReactions', reactionId);
   try {
+    const snap = await getDoc(ref);
     if (!nextReaction) {
-      await deleteDoc(doc(db, 'communityReactions', reactionId));
+      if (snap.exists()) {
+        await deleteDoc(ref);
+      }
+      return;
+    }
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        reactionType: nextReaction,
+      });
     } else {
-      await setDoc(doc(db, 'communityReactions', reactionId), {
+      await setDoc(ref, {
         id: reactionId,
         targetType,
         targetId,

@@ -210,6 +210,8 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
   const [editAudience, setEditAudience] = useState<SocialPostAudience>('public');
 
   const [reactionPickerPostId, setReactionPickerPostId] = useState<string | null>(null);
+  const longPressTimerRef = React.useRef<number | null>(null);
+  const longPressTriggeredRef = React.useRef(false);
   const [expandedCommentsPostId, setExpandedCommentsPostId] = useState<string | null>(null);
   const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
   const [replyingTo, setReplyingTo] = useState<{ postId: string; commentId: string; authorName: string } | null>(null);
@@ -1155,7 +1157,33 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
                   >
                     <button
                       type="button"
-                      onClick={() => {
+                      onTouchStart={() => {
+                        longPressTriggeredRef.current = false;
+                        if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
+                        longPressTimerRef.current = window.setTimeout(() => {
+                          longPressTriggeredRef.current = true;
+                          setReactionPickerPostId(post.id);
+                        }, 350);
+                      }}
+                      onTouchEnd={() => {
+                        if (longPressTimerRef.current) {
+                          window.clearTimeout(longPressTimerRef.current);
+                          longPressTimerRef.current = null;
+                        }
+                      }}
+                      onTouchCancel={() => {
+                        if (longPressTimerRef.current) {
+                          window.clearTimeout(longPressTimerRef.current);
+                          longPressTimerRef.current = null;
+                        }
+                      }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (longPressTriggeredRef.current) {
+                          longPressTriggeredRef.current = false;
+                          return;
+                        }
+                        setReactionPickerPostId(null);
                         if (!isSignedIn) {
                           onRequestSignIn();
                           return;
@@ -1193,34 +1221,37 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
                     </button>
 
                     {reactionPickerPostId === post.id && (
-                      <div
-                        className="absolute bottom-full left-0 mb-1 px-2 py-1.5 rounded-full border shadow-xl flex items-center gap-1 z-30"
-                        style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
-                      >
-                        {SOCIAL_REACTIONS.map((rx) => (
-                          <button
-                            key={rx.id}
-                            type="button"
-                            onClick={() => {
-                              setReactionPickerPostId(null);
-                              if (!isSignedIn) {
-                                onRequestSignIn();
-                                return;
-                              }
-                              void onSetReaction(
-                                'post',
-                                post.id,
-                                post.authorUid,
-                                myReactionKind === rx.id ? null : rx.id,
-                                (post.title || post.content).slice(0, 120)
-                              );
-                            }}
-                            className="w-8 h-8 rounded-full hover:scale-125 transition-transform flex items-center justify-center text-base cursor-pointer"
-                            title={isBn ? rx.labelBn : rx.labelEn}
-                          >
-                            {rx.emoji}
-                          </button>
-                        ))}
+                      <div className="absolute bottom-full left-0 pb-2 z-30">
+                        <div
+                          className="px-2 py-1.5 rounded-full border shadow-xl flex items-center gap-1"
+                          style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
+                        >
+                          {SOCIAL_REACTIONS.map((rx) => (
+                            <button
+                              key={rx.id}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setReactionPickerPostId(null);
+                                if (!isSignedIn) {
+                                  onRequestSignIn();
+                                  return;
+                                }
+                                void onSetReaction(
+                                  'post',
+                                  post.id,
+                                  post.authorUid,
+                                  myReactionKind === rx.id ? null : rx.id,
+                                  (post.title || post.content).slice(0, 120)
+                                );
+                              }}
+                              className="w-8 h-8 rounded-full hover:scale-125 transition-transform flex items-center justify-center text-base cursor-pointer"
+                              title={isBn ? rx.labelBn : rx.labelEn}
+                            >
+                              {rx.emoji}
+                            </button>
+                          ))}
+                        </div>
                       </div>
                     )}
                   </div>

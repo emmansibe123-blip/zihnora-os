@@ -1019,7 +1019,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 </div>
               </div>
 
-              <div className="min-w-0 flex-1 w-full space-y-2">
+              <div className="min-w-0 flex-1 w-full space-y-2.5">
                 <div className="hidden sm:block space-y-1">
                   <div className="font-mono-num text-base font-extrabold" style={{ color: 'var(--fm-text)' }}>
                     {formatFocusDuration(targetMetrics.dailyDone, isBn)}{' '}
@@ -1052,7 +1052,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                       type="button"
                       onClick={onUseStreakFreeze}
                       className="fm-btn-secondary px-3 py-2.5 text-[11px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                      style={{ color: 'var(--fm-cyan)', borderColor: 'rgba(130, 228, 237, 0.4)' }}
+                      style={{ color: 'var(--fm-cyan)', borderColor: 'var(--fm-line)' }}
                       title={
                         isBn
                           ? `মাসিক স্ট্রিক ফ্রিজ বাকি: ${freezeStatus.remaining}/${freezeStatus.limit}`
@@ -1235,7 +1235,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     type="button"
                     onClick={onOpenLiveExamHall}
                     className="fm-btn-secondary w-full py-1.5 px-2.5 text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
-                    style={{ borderColor: 'rgba(130, 228, 237, 0.35)', color: 'var(--fm-cyan)' }}
+                    style={{ borderColor: 'var(--fm-line)', color: 'var(--fm-accent)' }}
                   >
                     <span>{isBn ? 'এক্সাম হল খুলুন →' : 'Open Exams →'}</span>
                   </button>
@@ -1798,17 +1798,18 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 </span>
                 <div className="w-full max-w-[34px] h-28 rounded-lg overflow-hidden flex items-end" style={{ background: 'var(--fm-input)' }}>
                   <div
-                    className="w-full rounded-t-md transition-all"
+                    className="w-full rounded-t-md transition-all duration-300"
                     style={{
                       height: `${Math.max(4, bar.pct)}%`,
                       background:
                         bar.key === todayKey
-                          ? 'linear-gradient(180deg, var(--fm-cyan), var(--fm-accent))'
-                          : 'var(--fm-accent-strong)',
+                          ? 'linear-gradient(180deg, var(--fm-accent), var(--fm-accent-strong))'
+                          : 'var(--fm-cyan)',
+                      opacity: bar.key === todayKey ? 1 : 0.72,
                     }}
                   />
                 </div>
-                <span className="text-[11px] font-semibold" style={{ color: bar.key === todayKey ? 'var(--fm-cyan)' : 'var(--fm-muted)' }}>
+                <span className="text-[11px] font-semibold" style={{ color: bar.key === todayKey ? 'var(--fm-accent)' : 'var(--fm-muted)' }}>
                   {bar.label}
                 </span>
               </div>

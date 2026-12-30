@@ -222,15 +222,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         </div>
 
-        {/* Owner Profile & Language Switcher */}
         <div
-          className="mt-3.5 p-2.5 rounded-xl border flex items-center gap-2.5 shrink-0"
-          style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
+          className="mt-3.5 p-3 rounded-xl border flex items-center gap-2.5 shrink-0 transition-colors"
+          style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}
         >
           <button
             type="button"
             onClick={() => handleSelect('profile')}
-            className="w-9 h-9 rounded-full overflow-hidden shrink-0 border flex items-center justify-center font-display font-bold text-xs cursor-pointer"
+            className="w-9 h-9 rounded-full overflow-hidden shrink-0 border flex items-center justify-center font-display font-bold text-xs cursor-pointer transition-transform hover:scale-105"
             style={{
               background: 'var(--fm-accent-soft)',
               borderColor: 'var(--fm-accent)',
@@ -246,13 +245,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
           <div className="min-w-0 flex-1">
             <div className="flex items-center justify-between gap-1.5">
-              <span className="text-xs font-semibold truncate">{sidebarOwnerLabel}</span>
+              <span className="text-xs font-semibold truncate" style={{ color: 'var(--fm-text)' }}>{sidebarOwnerLabel}</span>
               <button
                 type="button"
                 onClick={onToggleLanguage}
-                className="px-2 py-0.5 rounded-md text-[10px] font-bold border whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                className="px-2 py-0.5 rounded-md text-[10px] font-bold border whitespace-nowrap shrink-0 cursor-pointer transition-colors hover:opacity-90"
                 style={{
-                  background: 'var(--fm-accent-soft)',
+                  background: 'var(--fm-surface-2)',
                   borderColor: 'var(--fm-line)',
                   color: 'var(--fm-accent)',
                 }}
@@ -261,7 +260,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 {isBn ? 'EN' : 'বাংলা'}
               </button>
             </div>
-            <div className="mt-0.5 text-[11px] tabular-nums" style={{ color: 'var(--fm-muted)' }}>
+            <div className="mt-0.5 text-[11px] font-mono-num tabular-nums" style={{ color: 'var(--fm-muted)' }}>
               {isBn
                 ? 'আজ ' + formatFocusDuration(todayMinutes, true) + ' · ' + streak + ' দিন'
                 : formatFocusDuration(todayMinutes, false) + ' today · ' + streak + 'd streak'}
@@ -270,18 +269,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         {/* Navigation */}
-        <nav className="mt-4 flex-1 min-h-0 overflow-y-auto space-y-4 pr-0.5">
+        <nav className="mt-4 flex-1 min-h-0 overflow-y-auto space-y-5 pr-0.5">
           <div>
             <div
               className={
-                'px-2.5 mb-1.5 text-[10px] font-bold uppercase ' +
-                (isBn ? 'tracking-normal' : 'tracking-[0.15em]')
+                'px-2.5 mb-2 text-[10px] font-bold uppercase ' +
+                (isBn ? 'tracking-normal' : 'tracking-[0.14em]')
               }
               style={{ color: 'var(--fm-muted)' }}
             >
               {isBn ? 'ওয়ার্কস্পেস' : 'WORKSPACE'}
             </div>
-            <div className="space-y-0.5">
+            <div className="space-y-1">
               {workspaceNav.map((item) => {
                 const active = activeNav === item.id;
                 return (
@@ -289,15 +288,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     key={item.id}
                     type="button"
                     onClick={() => handleSelect(item.id)}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium transition-all text-left cursor-pointer whitespace-nowrap"
+                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] transition-all text-left cursor-pointer whitespace-nowrap"
                     style={{
                       background: active ? 'var(--fm-accent-soft)' : 'transparent',
                       color: active ? 'var(--fm-accent)' : 'var(--fm-text)',
-                                            fontWeight: active ? 700 : 500,
-                      border: active ? '1px solid var(--fm-line)' : '1px solid transparent',
+                      fontWeight: active ? 700 : 500,
+                      border: active ? '1px solid var(--fm-accent-soft)' : '1px solid transparent',
+                      boxShadow: active ? 'inset 3px 0 0 var(--fm-accent)' : 'none',
                     }}
                   >
-                    {item.icon}
+                    <span className={active ? 'opacity-100' : 'opacity-75'}>{item.icon}</span>
                     <span className="truncate">{item.label}</span>
                   </button>
                 );
@@ -308,14 +308,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <div>
             <div
               className={
-                'px-2.5 mb-1.5 text-[10px] font-bold uppercase ' +
-                (isBn ? 'tracking-normal' : 'tracking-[0.15em]')
+                'px-2.5 mb-2 text-[10px] font-bold uppercase ' +
+                (isBn ? 'tracking-normal' : 'tracking-[0.14em]')
               }
               style={{ color: 'var(--fm-muted)' }}
             >
               {isBn ? 'দক্ষতা ও প্রোফাইল' : 'GROWTH & PROFILE'}
             </div>
-            <div className="space-y-0.5">
+            <div className="space-y-1">
               {growthNav.map((item) => {
                 const active = activeNav === item.id;
                 return (
@@ -323,15 +323,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     key={item.id}
                     type="button"
                     onClick={() => handleSelect(item.id)}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium transition-all text-left cursor-pointer whitespace-nowrap"
+                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] transition-all text-left cursor-pointer whitespace-nowrap"
                     style={{
                       background: active ? 'var(--fm-accent-soft)' : 'transparent',
                       color: active ? 'var(--fm-accent)' : 'var(--fm-text)',
                       fontWeight: active ? 700 : 500,
-                      border: active ? '1px solid var(--fm-line)' : '1px solid transparent',
+                      border: active ? '1px solid var(--fm-accent-soft)' : '1px solid transparent',
+                      boxShadow: active ? 'inset 3px 0 0 var(--fm-accent)' : 'none',
                     }}
                   >
-                    {item.icon}
+                    <span className={active ? 'opacity-100' : 'opacity-75'}>{item.icon}</span>
                     <span className="truncate">{item.label}</span>
                   </button>
                 );

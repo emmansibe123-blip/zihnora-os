@@ -199,6 +199,9 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   const [questions, setQuestions] = useState<CommunityQuestion[]>([]);
   const [answers, setAnswers] = useState<CommunityAnswer[]>([]);
   const [reactions, setReactions] = useState<CommunityReaction[]>([]);
+  const [optimisticReactions, setOptimisticReactions] = useState<
+    Record<string, SocialReactionKind | null>
+  >({});
   const [pollVotes, setPollVotes] = useState<SocialPollVote[]>([]);
   const [friendRequests, setFriendRequests] = useState<SocialFriendRequest[]>([]);
   const [follows, setFollows] = useState<SocialFollow[]>([]);
@@ -214,6 +217,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   });
 
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [errorNotice, setErrorNotice] = useState<string | null>(null);
 
   // Derive accepted friends & following UIDs
   const friendUids = useMemo(() => {
@@ -331,6 +335,34 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     );
   }, [ownProfileDoc, currentUid, fbUser, ownerName, avatarUrl, academicLevel, favouriteSubjects]);
 
+  // Merge live Firestore reactions with instant optimistic user reactions
+  const effectiveReactions = useMemo(() => {
+    const entries = Object.entries(optimisticReactions);
+    if (!currentUid || entries.length === 0) return reactions;
+    const byId = new Map<string, CommunityReaction>();
+    reactions.forEach((r) => byId.set(r.id, r));
+    entries.forEach(([key, kind]) => {
+      const sep = key.indexOf(':');
+      if (sep <= 0) return;
+      const targetType = key.slice(0, sep) as CommunityReaction['targetType'];
+      const targetId = key.slice(sep + 1);
+      const docId = `${targetType}_${targetId}_${currentUid}`;
+      if (kind === null) {
+        byId.delete(docId);
+      } else {
+        byId.set(docId, {
+          id: docId,
+          targetType,
+          targetId,
+          uid: currentUid,
+          reactionType: kind,
+          createdAt: Date.now(),
+        });
+      }
+    });
+    return Array.from(byId.values());
+  }, [reactions, optimisticReactions, currentUid]);
+
   // Live contribution metrics
   const liveMetricsByUid = useMemo(() => {
     const map = new Map<string, { posts: number; answers: number; helpful: number }>();
@@ -342,7 +374,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     };
 
     const answerHelpfulVotes = new Map<string, number>();
-    reactions.forEach((r) => {
+    effectiveReactions.forEach((r) => {
       if (r.targetType === 'answer') {
         answerHelpfulVotes.set(r.targetId, (answerHelpfulVotes.get(r.targetId) || 0) + 1);
       }
@@ -363,7 +395,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     });
 
     return map;
-  }, [posts, answers, reactions]);
+  }, [posts, answers, effectiveReactions]);
 
   const enrichProfile = (p: CommunityProfile): CommunityProfile => {
     const live = liveMetricsByUid.get(p.uid);
@@ -419,7 +451,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     const likesMap = new Map<string, number>();
     const commentsMap = new Map<string, number>();
     const sharesMap = new Map<string, number>();
-    reactions.forEach((r) => {
+    effectiveReactions.forEach((r) => {
       if (r.targetType === 'post') likesMap.set(r.targetId, (likesMap.get(r.targetId) || 0) + 1);
     });
     comments.forEach((c) => {
@@ -440,7 +472,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
         commentsCount: commentsMap.get(p.id) || 0,
         sharesCount: sharesMap.get(p.id) || p.sharesCount || 0,
       }));
-  }, [posts, reactions, comments, isAdmin, suspendedUidSet]);
+  }, [posts, effectiveReactions, comments, isAdmin, suspendedUidSet]);
 
   const enrichedQuestions = useMemo(() => {
     const answersMap = new Map<string, number>();
@@ -457,7 +489,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
 
   const enrichedAnswers = useMemo(() => {
     const votesMap = new Map<string, number>();
-    reactions.forEach((r) => {
+    effectiveReactions.forEach((r) => {
       if (r.targetType === 'answer') {
         votesMap.set(r.targetId, (votesMap.get(r.targetId) || 0) + 1);
       }
@@ -466,7 +498,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
       ...a,
       helpfulVotesCount: votesMap.get(a.id) || 0,
     }));
-  }, [answers, reactions]);
+  }, [answers, effectiveReactions]);
 
   const quietMode = privatePrefs.notificationPrefs.quietMode;
   const focusSessionBlockingActive =
@@ -731,17 +763,36 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
       onRequestSignIn();
       return;
     }
-    await setSocialReaction(fbUser, targetType, targetId, nextReaction);
-    if (nextReaction && targetAuthorUid && targetAuthorUid !== fbUser.uid) {
-      void sendCommunityNotification(fbUser, myProfile.username, {
-        recipientUid: targetAuthorUid,
-        kind: targetType === 'story' ? 'reaction' : nextReaction === 'like' ? 'like' : 'reaction',
-        title: isBn
-          ? `${myProfile.username} আপনার ${targetType === 'comment' ? 'মন্তব্যে' : targetType === 'story' ? 'স্টোরিতে' : 'পোস্টে'} রিঅ্যাক্ট করেছেন`
-          : `${myProfile.username} reacted (${nextReaction}) to your ${targetType}`,
-        body: excerpt.slice(0, 120),
-        targetSection: 'feed',
-        targetId,
+    const optKey = `${targetType}:${targetId}`;
+    setOptimisticReactions((prev) => ({ ...prev, [optKey]: nextReaction }));
+    setErrorNotice(null);
+    try {
+      await setSocialReaction(fbUser, targetType, targetId, nextReaction);
+      if (nextReaction && targetAuthorUid && targetAuthorUid !== fbUser.uid) {
+        void sendCommunityNotification(fbUser, myProfile.username, {
+          recipientUid: targetAuthorUid,
+          kind: targetType === 'story' ? 'reaction' : nextReaction === 'like' ? 'like' : 'reaction',
+          title: isBn
+            ? `${myProfile.username} আপনার ${targetType === 'comment' ? 'মন্তব্যে' : targetType === 'story' ? 'স্টোরিতে' : 'পোস্টে'} রিঅ্যাক্ট করেছেন`
+            : `${myProfile.username} reacted (${nextReaction}) to your ${targetType}`,
+          body: excerpt.slice(0, 120),
+          targetSection: 'feed',
+          targetId,
+        });
+      }
+    } catch (err) {
+      console.error('Reaction failed:', err);
+      setErrorNotice(
+        isBn
+          ? 'রিঅ্যাকশন সেভ করা যায়নি — অনুগ্রহ করে ইন্টারনেট সংযোগ পরীক্ষা করুন বা আবার চেষ্টা করুন।'
+          : 'Could not save reaction. Please check your connection or sign-in status and try again.'
+      );
+    } finally {
+      setOptimisticReactions((prev) => {
+        if (!(optKey in prev)) return prev;
+        const next = { ...prev };
+        delete next[optKey];
+        return next;
       });
     }
   };
@@ -1459,6 +1510,30 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
         </nav>
       </header>
 
+      {errorNotice && (
+        <div
+          className="px-4 py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-between gap-3"
+          style={{
+            background: 'var(--fm-surface)',
+            borderColor: 'var(--fm-red)',
+            color: 'var(--fm-red)',
+          }}
+        >
+          <span className="inline-flex items-center gap-2">
+            <ShieldAlert className="w-4 h-4 shrink-0" />
+            <span>{errorNotice}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setErrorNotice(null)}
+            className="cursor-pointer opacity-75 hover:opacity-100"
+            aria-label="Dismiss error"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Non-intrusive toast confirmation */}
       {statusNotice && !quietMode && !focusSessionBlockingActive && (
         <div
@@ -1612,7 +1687,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                   posts={enrichedPosts.filter((p) => p.moderationStatus === 'active' || isAdmin)}
                   allPostsForShareLookup={enrichedPosts}
                   comments={comments.filter((c) => c.moderationStatus === 'active')}
-                  reactions={reactions}
+                  reactions={effectiveReactions}
                   pollVotes={pollVotes}
                   stories={stories}
                   groups={socialGroups}
@@ -1691,7 +1766,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                   socialGroups={socialGroups}
                   posts={enrichedPosts.filter((p) => p.moderationStatus === 'active' || isAdmin)}
                   comments={comments.filter((c) => c.moderationStatus === 'active')}
-                  reactions={reactions}
+                  reactions={effectiveReactions}
                   pollVotes={pollVotes}
                   questions={enrichedQuestions.filter((q) => q.moderationStatus === 'active')}
                   bookmarkedPostIds={privatePrefs.bookmarkedPostIds}
@@ -1765,7 +1840,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                   questions={enrichedQuestions.filter((q) => q.moderationStatus === 'active')}
                   answers={enrichedAnswers.filter((a) => a.moderationStatus === 'active')}
                   comments={comments.filter((c) => c.moderationStatus === 'active')}
-                  reactions={reactions}
+                  reactions={effectiveReactions}
                   blockedUserIds={privatePrefs.blockedUserIds}
                   onCreateQuestion={handleCreateQuestion}
                   onCreateAnswer={handleCreateAnswer}

@@ -301,7 +301,7 @@ export const FocusRoom: React.FC<FocusRoomProps> = ({
         <div
           className="p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-4"
           style={{
-            background: 'rgba(126, 219, 176, 0.1)',
+            background: 'rgba(90, 216, 166, 0.08)',
             borderColor: 'var(--fm-green)',
           }}
         >
@@ -393,20 +393,21 @@ export const FocusRoom: React.FC<FocusRoomProps> = ({
           </div>
 
           {/* Mode Selector: Pomodoro vs Deep Work vs Online Class */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <button
               type="button"
               onClick={() => setFocusMode('pomodoro')}
-              className="p-3 rounded-xl border text-left cursor-pointer transition-all"
+              className="p-3.5 rounded-xl border text-left cursor-pointer transition-all"
               style={{
                 background: focusMode === 'pomodoro' ? 'var(--fm-accent-soft)' : 'var(--fm-input)',
                 borderColor: focusMode === 'pomodoro' ? 'var(--fm-accent)' : 'var(--fm-line)',
+                boxShadow: focusMode === 'pomodoro' ? 'inset 0 0 0 1px var(--fm-accent-soft)' : 'none',
               }}
             >
               <div className="text-xs font-extrabold">
                 {isBn ? 'পোমোডোরো (ব্রেকসহ)' : 'Pomodoro (With Break)'}
               </div>
-              <div className="text-[11px] mt-0.5" style={{ color: 'var(--fm-muted)' }}>
+              <div className="text-[11px] mt-1" style={{ color: 'var(--fm-muted)' }}>
                 {isBn ? 'সেশন শেষে স্মার্ট বিরতি' : 'Focus block + scheduled break'}
               </div>
             </button>
@@ -414,17 +415,18 @@ export const FocusRoom: React.FC<FocusRoomProps> = ({
             <button
               type="button"
               onClick={() => setFocusMode('deep-work')}
-              className="p-3 rounded-xl border text-left cursor-pointer transition-all"
+              className="p-3.5 rounded-xl border text-left cursor-pointer transition-all"
               style={{
                 background: focusMode === 'deep-work' ? 'var(--fm-accent-soft)' : 'var(--fm-input)',
                 borderColor: focusMode === 'deep-work' ? 'var(--fm-accent)' : 'var(--fm-line)',
+                boxShadow: focusMode === 'deep-work' ? 'inset 0 0 0 1px var(--fm-accent-soft)' : 'none',
               }}
             >
               <div className="text-xs font-extrabold flex items-center gap-1.5">
                 <Flame className="w-3.5 h-3.5" style={{ color: 'var(--fm-gold)' }} />
                 <span>{isBn ? 'ডিপ ওয়ার্ক (টানা)' : 'Deep Work (No Break)'}</span>
               </div>
-              <div className="text-[11px] mt-0.5" style={{ color: 'var(--fm-muted)' }}>
+              <div className="text-[11px] mt-1" style={{ color: 'var(--fm-muted)' }}>
                 {isBn ? 'বিরতি ছাড়া দীর্ঘ অধ্যয়ন' : 'Continuous study block'}
               </div>
             </button>
@@ -432,17 +434,18 @@ export const FocusRoom: React.FC<FocusRoomProps> = ({
             <button
               type="button"
               onClick={() => setFocusMode('online-class')}
-              className="p-3 rounded-xl border text-left cursor-pointer transition-all"
+              className="p-3.5 rounded-xl border text-left cursor-pointer transition-all"
               style={{
                 background: focusMode === 'online-class' ? 'var(--fm-accent-soft)' : 'var(--fm-input)',
                 borderColor: focusMode === 'online-class' ? 'var(--fm-accent)' : 'var(--fm-line)',
+                boxShadow: focusMode === 'online-class' ? 'inset 0 0 0 1px var(--fm-accent-soft)' : 'none',
               }}
             >
               <div className="text-xs font-extrabold flex items-center gap-1.5">
                 <Video className="w-3.5 h-3.5" style={{ color: 'var(--fm-green)' }} />
                 <span>{isBn ? 'অনলাইন ক্লাস' : 'Online Class'}</span>
               </div>
-              <div className="text-[11px] mt-0.5" style={{ color: 'var(--fm-muted)' }}>
+              <div className="text-[11px] mt-1" style={{ color: 'var(--fm-muted)' }}>
                 {isBn ? 'ট্যাব বদলালে অ্যালার্ম নেই' : 'Tab switching allowed freely'}
               </div>
             </button>
@@ -450,7 +453,7 @@ export const FocusRoom: React.FC<FocusRoomProps> = ({
 
           {/* Presets, Direct Numeric Input (5..720) & Slider */}
           <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
               <div className="flex flex-wrap gap-1.5">
                 {FOCUS_PRESETS.map((mins) => {
                   const active = parsedMinutes === mins;
@@ -459,7 +462,7 @@ export const FocusRoom: React.FC<FocusRoomProps> = ({
                       key={mins}
                       type="button"
                       onClick={() => setFocusMinutesInput(String(mins))}
-                      className="px-2.5 py-1.5 rounded-lg font-mono-num text-xs font-bold border cursor-pointer transition-all"
+                      className="px-3 py-1.5 rounded-lg font-mono-num text-xs font-bold border cursor-pointer transition-all"
                       style={{
                         background: active ? 'var(--fm-accent)' : 'var(--fm-input)',
                         color: active ? 'var(--fm-accent-text)' : 'var(--fm-text)',

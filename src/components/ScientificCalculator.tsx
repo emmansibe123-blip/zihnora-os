@@ -73,12 +73,12 @@ function tokenizeMath(expr: string, xVar?: number): Token[] {
         while (i < s.length && /[0-9]/.test(s[i])) numStr += s[i++];
       }
       const val = Number(numStr);
-      if (Number.isNaN(val)) throw new Error('Invalid number');
+      if (Number.isNaN(val)) throw new Error('SYNTAX_ERROR');
       tokens.push({ type: 'num', value: val });
       continue;
     }
 
-    // Identifiers (functions / constants / x)
+    // Identifiers (functions / constants / x / mod)
     if (/[a-zA-Z_]/.test(ch)) {
       let id = '';
       while (i < s.length && /[a-zA-Z0-9_]/.test(s[i])) {
@@ -89,6 +89,8 @@ function tokenizeMath(expr: string, xVar?: number): Token[] {
         tokens.push({ type: 'num', value: Math.PI });
       } else if (lower === 'e') {
         tokens.push({ type: 'num', value: Math.E });
+      } else if (lower === 'mod') {
+        tokens.push({ type: 'op', value: '%' });
       } else if (lower === 'x' && typeof xVar === 'number') {
         tokens.push({ type: 'num', value: xVar });
       } else {
@@ -104,11 +106,31 @@ function tokenizeMath(expr: string, xVar?: number): Token[] {
     }
 
     if ('+-*/^%!'.includes(ch)) {
-      // Handle unary + / -
       const prev = tokens[tokens.length - 1];
+      if (ch === '%') {
+        // Peek next non-space char to decide postfix percentage (x/100) vs binary modulo
+        let j = i + 1;
+        while (j < s.length && /\s/.test(s[j])) j++;
+        const nextCh = s[j];
+        const prevIsVal =
+          prev &&
+          (prev.type === 'num' ||
+            (prev.type === 'paren' && prev.value === ')') ||
+            (prev.type === 'op' && (prev.value === '!' || prev.value === 'pct')));
+        const nextStartsVal = nextCh && (/[0-9.a-zA-Z_(π]/.test(nextCh));
+        if (prevIsVal && !nextStartsVal) {
+          tokens.push({ type: 'op', value: 'pct' });
+          i++;
+          continue;
+        }
+      }
+
+      // Handle unary + / -
       const isUnary =
         (ch === '-' || ch === '+') &&
-        (!prev || prev.type === 'op' && prev.value !== '!' || (prev.type === 'paren' && prev.value === '('));
+        (!prev ||
+          (prev.type === 'op' && prev.value !== '!' && prev.value !== 'pct') ||
+          (prev.type === 'paren' && prev.value === '('));
       if (isUnary) {
         if (ch === '-') {
           tokens.push({ type: 'op', value: 'neg' });
@@ -121,7 +143,7 @@ function tokenizeMath(expr: string, xVar?: number): Token[] {
       continue;
     }
 
-    throw new Error(`Unexpected token: ${ch}`);
+    throw new Error('SYNTAX_ERROR');
   }
 
   // Insert implicit multiplication (e.g., 2pi, 2(x), (2)(3), 3sin(x))
@@ -133,7 +155,7 @@ function tokenizeMath(expr: string, xVar?: number): Token[] {
       const prevProducesVal =
         prev.type === 'num' ||
         (prev.type === 'paren' && prev.value === ')') ||
-        (prev.type === 'op' && prev.value === '!');
+        (prev.type === 'op' && (prev.value === '!' || prev.value === 'pct'));
       const curStartsVal =
         cur.type === 'num' ||
         cur.type === 'ident' ||
@@ -156,6 +178,7 @@ const PRECEDENCE: Record<string, number> = {
   neg: 3,
   '^': 4,
   '!': 5,
+  pct: 5,
 };
 
 const RIGHT_ASSOC = new Set(['^', 'neg']);
@@ -177,7 +200,7 @@ export function evaluateSafeMathExpression(
     } else if (tok.type === 'ident') {
       ops.push(tok);
     } else if (tok.type === 'op') {
-      if (tok.value === '!') {
+      if (tok.value === '!' || tok.value === 'pct') {
         output.push(tok);
       } else {
         while (ops.length > 0) {
@@ -203,7 +226,7 @@ export function evaluateSafeMathExpression(
         while (ops.length > 0 && !(ops[ops.length - 1].type === 'paren' && ops[ops.length - 1].value === '(')) {
           output.push(ops.pop()!);
         }
-        if (ops.length === 0) throw new Error('Mismatched parentheses');
+        if (ops.length === 0) throw new Error('SYNTAX_ERROR');
         ops.pop();
         if (ops.length > 0 && ops[ops.length - 1].type === 'ident') {
           output.push(ops.pop()!);
@@ -214,7 +237,7 @@ export function evaluateSafeMathExpression(
 
   while (ops.length > 0) {
     const top = ops.pop()!;
-    if (top.type === 'paren') throw new Error('Mismatched parentheses');
+    if (top.type === 'paren') throw new Error('SYNTAX_ERROR');
     output.push(top);
   }
 
@@ -227,58 +250,89 @@ export function evaluateSafeMathExpression(
       stack.push(tok.value);
     } else if (tok.type === 'op') {
       if (tok.value === 'neg') {
-        if (stack.length < 1) throw new Error('Invalid syntax');
+        if (stack.length < 1) throw new Error('SYNTAX_ERROR');
         stack.push(-stack.pop()!);
       } else if (tok.value === '!') {
-        if (stack.length < 1) throw new Error('Invalid syntax');
-        stack.push(factorial(stack.pop()!));
+        if (stack.length < 1) throw new Error('SYNTAX_ERROR');
+        const val = factorial(stack.pop()!);
+        if (!Number.isFinite(val)) throw new Error('DOMAIN_ERROR');
+        stack.push(val);
+      } else if (tok.value === 'pct') {
+        if (stack.length < 1) throw new Error('SYNTAX_ERROR');
+        stack.push(stack.pop()! / 100);
       } else {
-        if (stack.length < 2) throw new Error('Invalid syntax');
+        if (stack.length < 2) throw new Error('SYNTAX_ERROR');
         const b = stack.pop()!;
         const a = stack.pop()!;
         switch (tok.value) {
           case '+': stack.push(a + b); break;
           case '-': stack.push(a - b); break;
           case '*': stack.push(a * b); break;
-          case '/': stack.push(a / b); break;
-          case '%': stack.push(a % b); break;
+          case '/':
+            if (b === 0) throw new Error('DIV_ZERO');
+            stack.push(a / b);
+            break;
+          case '%':
+            if (b === 0) throw new Error('DIV_ZERO');
+            stack.push(a % b);
+            break;
           case '^': stack.push(Math.pow(a, b)); break;
         }
       }
     } else if (tok.type === 'ident') {
-      if (stack.length < 1) throw new Error('Missing argument');
+      if (stack.length < 1) throw new Error('SYNTAX_ERROR');
       const v = stack.pop()!;
       switch (tok.value) {
         case 'sin': stack.push(Math.sin(degToRad(v))); break;
         case 'cos': stack.push(Math.cos(degToRad(v))); break;
         case 'tan': stack.push(Math.tan(degToRad(v))); break;
-        case 'asin': stack.push(radToDeg(Math.asin(v))); break;
-        case 'acos': stack.push(radToDeg(Math.acos(v))); break;
+        case 'asin':
+          if (v < -1 || v > 1) throw new Error('DOMAIN_ERROR');
+          stack.push(radToDeg(Math.asin(v)));
+          break;
+        case 'acos':
+          if (v < -1 || v > 1) throw new Error('DOMAIN_ERROR');
+          stack.push(radToDeg(Math.acos(v)));
+          break;
         case 'atan': stack.push(radToDeg(Math.atan(v))); break;
         case 'sinh': stack.push(Math.sinh(v)); break;
         case 'cosh': stack.push(Math.cosh(v)); break;
         case 'tanh': stack.push(Math.tanh(v)); break;
-        case 'log': stack.push(Math.log10(v)); break;
-        case 'ln': stack.push(Math.log(v)); break;
-        case 'sqrt': stack.push(Math.sqrt(v)); break;
+        case 'log':
+          if (v <= 0) throw new Error('DOMAIN_ERROR');
+          stack.push(Math.log10(v));
+          break;
+        case 'ln':
+          if (v <= 0) throw new Error('DOMAIN_ERROR');
+          stack.push(Math.log(v));
+          break;
+        case 'sqrt':
+          if (v < 0) throw new Error('DOMAIN_ERROR');
+          stack.push(Math.sqrt(v));
+          break;
         case 'cbrt': stack.push(Math.cbrt(v)); break;
         case 'abs': stack.push(Math.abs(v)); break;
         case 'sqr': stack.push(v * v); break;
         case 'exp': stack.push(Math.exp(v)); break;
-        case 'fact': stack.push(factorial(v)); break;
-        default: throw new Error(`Unknown function: ${tok.value}`);
+        case 'fact': {
+          const val = factorial(v);
+          if (!Number.isFinite(val)) throw new Error('DOMAIN_ERROR');
+          stack.push(val);
+          break;
+        }
+        default: throw new Error('SYNTAX_ERROR');
       }
     }
   }
 
-  if (stack.length !== 1 || Number.isNaN(stack[0])) {
-    throw new Error('Invalid calculation');
+  if (stack.length !== 1 || Number.isNaN(stack[0]) || !Number.isFinite(stack[0])) {
+    throw new Error('DOMAIN_ERROR');
   }
   return stack[0];
 }
 
 function formatNumResult(n: number): string {
-  if (!Number.isFinite(n)) return String(n);
+  if (!Number.isFinite(n)) return 'Error';
   if (Math.abs(n) < 1e-12) return '0';
   return Number.isInteger(n) ? String(n) : Number(n.toPrecision(10)).toString();
 }
@@ -303,11 +357,14 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
 }) => {
   const isBn = language === 'bn';
   const [tab, setTab] = useState<CalcTab>('sci');
+  const [calcMode, setCalcMode] = useState<'standard' | 'sci'>('sci');
   const [exprInput, setExprInput] = useState('');
   const [display, setDisplay] = useState('0');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [angleMode, setAngleMode] = useState<'DEG' | 'RAD'>('DEG');
   const [memory, setMemory] = useState<number>(0);
   const [hasMemory, setHasMemory] = useState(false);
+  const [lastAns, setLastAns] = useState<string>('0');
   const [showHistory, setShowHistory] = useState(false);
   const [copied, setCopied] = useState(false);
   const [isSecond, setIsSecond] = useState(false);
@@ -345,45 +402,116 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
     }
   }, [history]);
 
+  const mapEvalError = (err: unknown): string => {
+    const code = err instanceof Error ? err.message : '';
+    if (code === 'DIV_ZERO') {
+      return isBn ? '০ দিয়ে ভাগ করা যায় না' : 'Cannot divide by zero';
+    }
+    if (code === 'DOMAIN_ERROR') {
+      return isBn ? 'গাণিতিক ডোমেইন ত্রুটি' : 'Math domain error';
+    }
+    return isBn ? 'ভুল গাণিতিক প্রকাশ' : 'Invalid syntax';
+  };
+
   const appendToken = (tok: string) => {
+    setErrorMsg(null);
     setExprInput((prev) => (prev === 'Error' ? tok : prev + tok));
+  };
+
+  const handleClearAll = () => {
+    setExprInput('');
+    setDisplay('0');
+    setErrorMsg(null);
+  };
+
+  const handleToggleSign = () => {
+    setErrorMsg(null);
+    const cur = exprInput.trim();
+    if (!cur) {
+      if (display !== '0' && display !== 'Error') {
+        const flipped = display.startsWith('-') ? display.slice(1) : `-${display}`;
+        setExprInput(flipped);
+        setDisplay(flipped);
+      } else {
+        setExprInput('-');
+      }
+      return;
+    }
+    if (cur.startsWith('-(') && cur.endsWith(')')) {
+      setExprInput(cur.slice(2, -1));
+    } else if (/^-?[0-9.]+$/.test(cur)) {
+      setExprInput(cur.startsWith('-') ? cur.slice(1) : `-${cur}`);
+    } else {
+      setExprInput(`-(${cur})`);
+    }
   };
 
   const handleCompute = () => {
     const source = exprInput.trim() || display;
-    if (!source) return;
+    if (!source || source === 'Error') return;
     try {
       const val = evaluateSafeMathExpression(source, angleMode);
       const formatted = formatNumResult(val);
+      if (formatted === 'Error') {
+        setErrorMsg(isBn ? 'অবৈধ ফলাফল' : 'Invalid result');
+        setDisplay('Error');
+        return;
+      }
+      setErrorMsg(null);
       setHistory((prev) => [
         { id: `calc-${Date.now()}`, expression: source, result: formatted, timestamp: Date.now() },
         ...prev.slice(0, 29),
       ]);
       setDisplay(formatted);
+      setLastAns(formatted);
       setExprInput(formatted);
-    } catch {
+    } catch (err) {
+      setErrorMsg(mapEvalError(err));
       setDisplay('Error');
     }
   };
 
   const applyImmediateFn = (fnName: string) => {
     const source = exprInput.trim() || display;
+    if (!source || source === 'Error') return;
     const wrapped = `${fnName}(${source})`;
     try {
       const val = evaluateSafeMathExpression(wrapped, angleMode);
       const formatted = formatNumResult(val);
+      if (formatted === 'Error') {
+        setErrorMsg(isBn ? 'গাণিতিক ডোমেইন ত্রুটি' : 'Math domain error');
+        setDisplay('Error');
+        return;
+      }
+      setErrorMsg(null);
       setHistory((prev) => [
         { id: `calc-${Date.now()}`, expression: wrapped, result: formatted, timestamp: Date.now() },
         ...prev.slice(0, 29),
       ]);
       setDisplay(formatted);
+      setLastAns(formatted);
       setExprInput(formatted);
-    } catch {
+    } catch (err) {
+      setErrorMsg(mapEvalError(err));
       setDisplay('Error');
     }
   };
 
-  // Keyboard shortcuts when sci tab is active
+  const handleMemoryAdd = (sign: 1 | -1) => {
+    let val = Number(display);
+    if ((!Number.isFinite(val) || display === 'Error') && exprInput.trim()) {
+      try {
+        val = evaluateSafeMathExpression(exprInput.trim(), angleMode);
+      } catch {
+        return;
+      }
+    }
+    if (!Number.isFinite(val)) return;
+    setMemory((m) => m + sign * val);
+    setHasMemory(true);
+  };
+
+  // Keyboard shortcuts when calculator tab is active
   useEffect(() => {
     if (!isOpen || tab !== 'sci') return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -395,6 +523,7 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
         e.preventDefault();
         handleCompute();
       } else if (e.key === 'Backspace') {
+        setErrorMsg(null);
         setExprInput((p) => p.slice(0, -1));
       } else if (e.key === 'Escape') {
         onClose();
@@ -486,36 +615,42 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
   return (
     <div className="no-print fixed inset-0 z-[180] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5">
       <motion.div
-        initial={{ opacity: 0, scale: 0.94, y: 16 }}
+        initial={{ opacity: 0, scale: 0.96, y: 12 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-        className="fm-card w-full max-w-[560px] max-h-[92vh] overflow-y-auto flex flex-col border shadow-2xl"
+        transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+        className="fm-card w-full max-w-[580px] max-h-[92vh] overflow-y-auto flex flex-col border shadow-2xl"
         style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
       >
         {/* Top Header */}
-        <div className="flex items-center justify-between px-4 py-3 border-b" style={{ borderColor: 'var(--fm-line)' }}>
-          <div className="flex items-center gap-2">
-            <div className="w-7 h-7 rounded-lg flex items-center justify-center" style={{ background: 'var(--fm-accent-soft)', color: 'var(--fm-gold)' }}>
+        <div className="flex items-center justify-between px-4 py-3.5 border-b" style={{ borderColor: 'var(--fm-line)' }}>
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-xl flex items-center justify-center" style={{ background: 'var(--fm-accent-soft)', color: 'var(--fm-accent)' }}>
               <CalcIcon className="w-4 h-4" />
             </div>
-            <h3 className="font-display text-sm font-extrabold">
-              {isBn ? 'ZIHNORA বৈজ্ঞানিক ক্যালকুলেটর' : 'ZIHNORA Scientific Calculator'}
-            </h3>
+            <div>
+              <h3 className="font-display text-sm font-extrabold leading-tight">
+                {isBn ? 'ZIHNORA স্মার্ট ক্যালকুলেটর' : 'ZIHNORA Smart Calculator'}
+              </h3>
+              <p className="text-[10px]" style={{ color: 'var(--fm-muted)' }}>
+                {isBn ? 'স্ট্যান্ডার্ড · সায়েন্টিফিক · বেস-N · ক্যালকুলাস' : 'Standard · Scientific · Base-N · Solver'}
+              </p>
+            </div>
           </div>
           <div className="flex items-center gap-1">
             <button
               type="button"
               onClick={() => setShowHistory((v) => !v)}
-              className="p-1.5 rounded-lg text-xs cursor-pointer"
+              className="p-2 rounded-lg text-xs cursor-pointer transition-colors hover:bg-[var(--fm-surface-2)]"
               style={{ color: showHistory ? 'var(--fm-gold)' : 'var(--fm-muted)' }}
               title={isBn ? 'হিস্ট্রি' : 'History'}
+              aria-label="Calculator History"
             >
               <History className="w-4 h-4" />
             </button>
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-lg cursor-pointer"
+              className="p-2 rounded-lg cursor-pointer transition-colors hover:bg-[var(--fm-surface-2)]"
               style={{ color: 'var(--fm-muted)' }}
               aria-label="Close"
             >
@@ -528,7 +663,7 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
         <div className="grid grid-cols-4 gap-1.5 px-4 pt-3 pb-2">
           {(
             [
-              { id: 'sci' as const, label: isBn ? 'সায়েন্টিফিক' : 'Scientific', icon: <CalcIcon className="w-3.5 h-3.5" /> },
+              { id: 'sci' as const, label: isBn ? 'ক্যালকুলেটর' : 'Calculator', icon: <CalcIcon className="w-3.5 h-3.5" /> },
               { id: 'base' as const, label: isBn ? 'বেস-N (ICT)' : 'Base-N', icon: <Binary className="w-3.5 h-3.5" /> },
               { id: 'solver' as const, label: isBn ? 'সলভার/ক্যালকুলাস' : 'Solver / ∫', icon: <Sigma className="w-3.5 h-3.5" /> },
               { id: 'constants' as const, label: isBn ? 'ধ্রুবক' : 'Constants', icon: <Atom className="w-3.5 h-3.5" /> },
@@ -541,7 +676,7 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
                 setTab(t.id);
                 setShowHistory(false);
               }}
-              className="py-1.5 px-2 rounded-lg border text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer"
+              className="py-2 px-2 rounded-xl border text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
               style={{
                 background: tab === t.id ? 'var(--fm-accent-soft)' : 'var(--fm-input)',
                 borderColor: tab === t.id ? 'var(--fm-accent)' : 'var(--fm-line)',
@@ -555,10 +690,10 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
         </div>
 
         {showHistory ? (
-          <div className="p-4 max-h-[380px] overflow-y-auto space-y-2">
+          <div className="p-4 max-h-[400px] overflow-y-auto space-y-2">
             <div className="flex items-center justify-between text-xs font-bold pb-2 border-b" style={{ borderColor: 'var(--fm-line)' }}>
               <span>{isBn ? 'পূর্ববর্তী হিসাব' : 'Calculation History'}</span>
-              <button type="button" onClick={() => setHistory([])} className="text-[11px] cursor-pointer" style={{ color: 'var(--fm-red)' }}>
+              <button type="button" onClick={() => setHistory([])} className="text-[11px] cursor-pointer hover:underline" style={{ color: 'var(--fm-red)' }}>
                 {isBn ? 'সব মুছুন' : 'Clear'}
               </button>
             </div>
@@ -574,126 +709,241 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
                   onClick={() => {
                     setExprInput(h.result);
                     setDisplay(h.result);
+                    setErrorMsg(null);
                     setShowHistory(false);
                     setTab('sci');
                   }}
-                  className="w-full p-2.5 rounded-xl border text-right cursor-pointer block"
+                  className="w-full p-3 rounded-xl border text-right cursor-pointer block transition-colors hover:border-[var(--fm-accent)]"
                   style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}
                 >
                   <div className="text-[11px] font-mono-num" style={{ color: 'var(--fm-muted)' }}>{h.expression}</div>
-                  <div className="text-sm font-extrabold font-mono-num" style={{ color: 'var(--fm-gold)' }}>= {h.result}</div>
+                  <div className="text-sm font-extrabold font-mono-num" style={{ color: 'var(--fm-accent)' }}>= {h.result}</div>
                 </button>
               ))
             )}
           </div>
         ) : tab === 'sci' ? (
           <div className="p-4 space-y-3">
-            {/* Expression & Output Display */}
-            <div className="p-3.5 rounded-xl border space-y-1.5" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
-              <div className="flex items-center justify-between gap-2 text-[11px] font-mono-num">
-                <div className="flex items-center gap-2">
+            {/* Standard vs Scientific Segmented Switcher */}
+            <div className="flex items-center justify-between gap-2">
+              <div
+                className="inline-flex p-1 rounded-xl border"
+                style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setCalcMode('standard')}
+                  className="px-3 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors"
+                  style={{
+                    background: calcMode === 'standard' ? 'var(--fm-accent)' : 'transparent',
+                    color: calcMode === 'standard' ? 'var(--fm-accent-text)' : 'var(--fm-muted)',
+                  }}
+                >
+                  {isBn ? 'স্ট্যান্ডার্ড' : 'Standard'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCalcMode('sci')}
+                  className="px-3 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors"
+                  style={{
+                    background: calcMode === 'sci' ? 'var(--fm-accent)' : 'transparent',
+                    color: calcMode === 'sci' ? 'var(--fm-accent-text)' : 'var(--fm-muted)',
+                  }}
+                >
+                  {isBn ? 'সায়েন্টিফিক' : 'Scientific'}
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1.5 text-[11px] font-mono-num">
+                {calcMode === 'sci' && (
                   <button
                     type="button"
                     onClick={() => setAngleMode((m) => (m === 'DEG' ? 'RAD' : 'DEG'))}
-                    className="px-2 py-0.5 rounded border text-[10px] font-extrabold cursor-pointer"
-                    style={{ background: 'var(--fm-accent-soft)', color: 'var(--fm-gold)', borderColor: 'var(--fm-gold)' }}
+                    className="px-2.5 py-1 rounded-lg border text-[10px] font-extrabold cursor-pointer transition-colors"
+                    style={{ background: 'var(--fm-accent-soft)', color: 'var(--fm-accent)', borderColor: 'var(--fm-line)' }}
                   >
                     {angleMode}
                   </button>
-                  {hasMemory && (
-                    <span className="px-2 py-0.5 rounded text-[10px] font-bold" style={{ background: 'var(--fm-surface)', color: 'var(--fm-cyan)' }}>
-                      M: {formatNumResult(memory)}
-                    </span>
-                  )}
-                </div>
+                )}
+                {hasMemory && (
+                  <span className="px-2.5 py-1 rounded-lg border text-[10px] font-bold" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-cyan)' }}>
+                    M = {formatNumResult(memory)}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Expression & Output Display */}
+            <div
+              className="p-4 rounded-2xl border space-y-2"
+              style={{
+                background: 'var(--fm-input)',
+                borderColor: errorMsg ? 'var(--fm-red)' : 'var(--fm-line)',
+              }}
+            >
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="font-semibold truncate" style={{ color: errorMsg ? 'var(--fm-red)' : 'var(--fm-muted)' }}>
+                  {errorMsg
+                    ? errorMsg
+                    : calcMode === 'standard'
+                      ? isBn ? 'স্ট্যান্ডার্ড ক্যালকুলেশন' : 'Standard Calculation'
+                      : isBn ? `সায়েন্টিফিক · ${angleMode}` : `Scientific · ${angleMode}`}
+                </span>
                 <button
                   type="button"
                   onClick={() => {
-                    navigator.clipboard?.writeText(display).catch(() => {});
-                    setCopied(true);
-                    window.setTimeout(() => setCopied(false), 1600);
+                    if (display && display !== 'Error') {
+                      navigator.clipboard?.writeText(display).catch(() => {});
+                      setCopied(true);
+                      window.setTimeout(() => setCopied(false), 1600);
+                    }
                   }}
-                  className="text-[11px] flex items-center gap-1 cursor-pointer"
+                  className="text-[11px] font-semibold flex items-center gap-1 cursor-pointer shrink-0"
                   style={{ color: copied ? 'var(--fm-green)' : 'var(--fm-muted)' }}
                 >
                   {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                  <span>{copied ? (isBn ? 'কপি' : 'Copied') : (isBn ? 'কপি' : 'Copy')}</span>
+                  <span>{copied ? (isBn ? 'কপিড' : 'Copied') : (isBn ? 'কপি' : 'Copy')}</span>
                 </button>
               </div>
               <input
                 type="text"
                 value={exprInput}
-                onChange={(e) => setExprInput(e.target.value)}
+                onChange={(e) => {
+                  setErrorMsg(null);
+                  setExprInput(e.target.value);
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     e.preventDefault();
                     handleCompute();
                   }
                 }}
-                placeholder={isBn ? 'সমীকরণ লিখুন (যেমন: sin(30) + sqrt(16))...' : 'Type expression e.g. sin(30) + 2*(5^2)...'}
+                placeholder={
+                  calcMode === 'standard'
+                    ? isBn ? 'হিসাব লিখুন যেমন: 125 × 8 + 15%...' : 'Type e.g. 125 × 8 + 15%...'
+                    : isBn ? 'সমীকরণ লিখুন (যেমন: sin(30) + sqrt(16))...' : 'Type expression e.g. sin(30) + 2*(5^2)...'
+                }
                 className="w-full bg-transparent text-xs sm:text-sm font-mono-num focus:outline-none text-right"
                 style={{ color: 'var(--fm-muted)' }}
               />
-              <div className="text-2xl sm:text-3xl font-extrabold font-mono-num text-right truncate">
+              <div
+                className="text-3xl sm:text-4xl font-extrabold font-mono-num text-right truncate leading-none pt-0.5"
+                style={{ color: display === 'Error' ? 'var(--fm-red)' : 'var(--fm-text)' }}
+              >
                 {display}
               </div>
             </div>
 
-            {/* Keypad Grid */}
-            <div className="space-y-1.5 select-none font-mono-num text-xs font-bold">
-              <div className="grid grid-cols-6 gap-1.5">
-                <button type="button" onClick={() => setIsSecond((v) => !v)} className="py-2 rounded-lg border cursor-pointer" style={{ background: isSecond ? 'var(--fm-gold)' : 'var(--fm-input)', color: isSecond ? '#08101c' : 'var(--fm-gold)', borderColor: 'var(--fm-line)' }}>2nd</button>
-                <button type="button" onClick={() => { setMemory(0); setHasMemory(false); }} className="py-2 rounded-lg border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>MC</button>
-                <button type="button" onClick={() => { if (hasMemory) appendToken(formatNumResult(memory)); }} className="py-2 rounded-lg border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>MR</button>
-                <button type="button" onClick={() => { const v = Number(display); if (Number.isFinite(v)) { setMemory((m) => m + v); setHasMemory(true); } }} className="py-2 rounded-lg border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>M+</button>
-                <button type="button" onClick={() => setExprInput((p) => p.slice(0, -1))} className="py-2 rounded-lg border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>⌫</button>
-                <button type="button" onClick={() => { setExprInput(''); setDisplay('0'); }} className="py-2 rounded-lg border cursor-pointer" style={{ background: 'rgba(255,146,155,0.16)', borderColor: 'var(--fm-red)', color: 'var(--fm-red)' }}>AC</button>
-              </div>
+            {calcMode === 'standard' ? (
+              /* Dedicated Ergonomic 4-Column Standard Calculator Grid */
+              <div className="space-y-2 select-none font-mono-num text-sm font-bold">
+                <div className="grid grid-cols-4 gap-2 text-xs">
+                  <button type="button" onClick={() => { setMemory(0); setHasMemory(false); }} className="py-2 rounded-xl border cursor-pointer transition-colors hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>MC</button>
+                  <button type="button" onClick={() => { if (hasMemory) appendToken(formatNumResult(memory)); }} className="py-2 rounded-xl border cursor-pointer transition-colors hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: hasMemory ? 'var(--fm-cyan)' : 'var(--fm-muted)' }}>MR</button>
+                  <button type="button" onClick={() => handleMemoryAdd(1)} className="py-2 rounded-xl border cursor-pointer transition-colors hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>M+</button>
+                  <button type="button" onClick={() => handleMemoryAdd(-1)} className="py-2 rounded-xl border cursor-pointer transition-colors hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>M−</button>
+                </div>
 
-              <div className="grid grid-cols-6 gap-1.5">
-                <button type="button" onClick={() => appendToken(isSecond ? 'asin(' : 'sin(')} className="py-2 rounded-lg border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-cyan)' }}>{isSecond ? 'asin' : 'sin'}</button>
-                <button type="button" onClick={() => appendToken(isSecond ? 'acos(' : 'cos(')} className="py-2 rounded-lg border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-cyan)' }}>{isSecond ? 'acos' : 'cos'}</button>
-                <button type="button" onClick={() => appendToken(isSecond ? 'atan(' : 'tan(')} className="py-2 rounded-lg border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-cyan)' }}>{isSecond ? 'atan' : 'tan'}</button>
-                <button type="button" onClick={() => appendToken('(')} className="py-2 rounded-lg border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>(</button>
-                <button type="button" onClick={() => appendToken(')')} className="py-2 rounded-lg border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>)</button>
-                <button type="button" onClick={() => appendToken('÷')} className="py-2 rounded-lg border cursor-pointer" style={{ background: 'var(--fm-accent-soft)', borderColor: 'var(--fm-line)', color: 'var(--fm-accent)' }}>÷</button>
-              </div>
+                <div className="grid grid-cols-4 gap-2">
+                  <button type="button" onClick={handleClearAll} className="py-3 rounded-xl border cursor-pointer transition-transform active:scale-95" style={{ background: 'rgba(248, 129, 142, 0.14)', borderColor: 'var(--fm-red)', color: 'var(--fm-red)' }}>AC</button>
+                  <button type="button" onClick={() => { setErrorMsg(null); setExprInput((p) => p.slice(0, -1)); }} className="py-3 rounded-xl border cursor-pointer transition-transform active:scale-95" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>⌫</button>
+                  <button type="button" onClick={() => appendToken('%')} className="py-3 rounded-xl border cursor-pointer transition-transform active:scale-95" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-cyan)' }}>%</button>
+                  <button type="button" onClick={() => appendToken('÷')} className="py-3 rounded-xl border cursor-pointer transition-transform active:scale-95 text-base" style={{ background: 'var(--fm-accent-soft)', borderColor: 'var(--fm-line)', color: 'var(--fm-accent)' }}>÷</button>
+                </div>
 
-              <div className="grid grid-cols-6 gap-1.5">
-                <button type="button" onClick={() => appendToken(isSecond ? 'cbrt(' : 'sqrt(')} className="py-2 rounded-lg border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-cyan)' }}>{isSecond ? '∛x' : '√x'}</button>
-                <button type="button" onClick={() => appendToken('7')} className="py-2.5 rounded-lg border cursor-pointer" style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}>7</button>
-                <button type="button" onClick={() => appendToken('8')} className="py-2.5 rounded-lg border cursor-pointer" style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}>8</button>
-                <button type="button" onClick={() => appendToken('9')} className="py-2.5 rounded-lg border cursor-pointer" style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}>9</button>
-                <button type="button" onClick={() => appendToken('^')} className="py-2 rounded-lg border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-cyan)' }}>xʸ</button>
-                <button type="button" onClick={() => appendToken('×')} className="py-2 rounded-lg border cursor-pointer" style={{ background: 'var(--fm-accent-soft)', borderColor: 'var(--fm-line)', color: 'var(--fm-accent)' }}>×</button>
-              </div>
+                <div className="grid grid-cols-4 gap-2">
+                  <button type="button" onClick={() => appendToken('7')} className="py-3 rounded-xl border cursor-pointer transition-transform active:scale-95 hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>7</button>
+                  <button type="button" onClick={() => appendToken('8')} className="py-3 rounded-xl border cursor-pointer transition-transform active:scale-95 hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>8</button>
+                  <button type="button" onClick={() => appendToken('9')} className="py-3 rounded-xl border cursor-pointer transition-transform active:scale-95 hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>9</button>
+                  <button type="button" onClick={() => appendToken('×')} className="py-3 rounded-xl border cursor-pointer transition-transform active:scale-95 text-base" style={{ background: 'var(--fm-accent-soft)', borderColor: 'var(--fm-line)', color: 'var(--fm-accent)' }}>×</button>
+                </div>
 
-              <div className="grid grid-cols-6 gap-1.5">
-                <button type="button" onClick={() => appendToken('log(')} className="py-2 rounded-lg border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-cyan)' }}>log</button>
-                <button type="button" onClick={() => appendToken('4')} className="py-2.5 rounded-lg border cursor-pointer" style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}>4</button>
-                <button type="button" onClick={() => appendToken('5')} className="py-2.5 rounded-lg border cursor-pointer" style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}>5</button>
-                <button type="button" onClick={() => appendToken('6')} className="py-2.5 rounded-lg border cursor-pointer" style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}>6</button>
-                <button type="button" onClick={() => appendToken('ln(')} className="py-2 rounded-lg border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-cyan)' }}>ln</button>
-                <button type="button" onClick={() => appendToken('-')} className="py-2 rounded-lg border cursor-pointer" style={{ background: 'var(--fm-accent-soft)', borderColor: 'var(--fm-line)', color: 'var(--fm-accent)' }}>−</button>
-              </div>
+                <div className="grid grid-cols-4 gap-2">
+                  <button type="button" onClick={() => appendToken('4')} className="py-3 rounded-xl border cursor-pointer transition-transform active:scale-95 hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>4</button>
+                  <button type="button" onClick={() => appendToken('5')} className="py-3 rounded-xl border cursor-pointer transition-transform active:scale-95 hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>5</button>
+                  <button type="button" onClick={() => appendToken('6')} className="py-3 rounded-xl border cursor-pointer transition-transform active:scale-95 hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>6</button>
+                  <button type="button" onClick={() => appendToken('-')} className="py-3 rounded-xl border cursor-pointer transition-transform active:scale-95 text-base" style={{ background: 'var(--fm-accent-soft)', borderColor: 'var(--fm-line)', color: 'var(--fm-accent)' }}>−</button>
+                </div>
 
-              <div className="grid grid-cols-6 gap-1.5">
-                <button type="button" onClick={() => appendToken('!')} className="py-2 rounded-lg border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-cyan)' }}>n!</button>
-                <button type="button" onClick={() => appendToken('1')} className="py-2.5 rounded-lg border cursor-pointer" style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}>1</button>
-                <button type="button" onClick={() => appendToken('2')} className="py-2.5 rounded-lg border cursor-pointer" style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}>2</button>
-                <button type="button" onClick={() => appendToken('3')} className="py-2.5 rounded-lg border cursor-pointer" style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}>3</button>
-                <button type="button" onClick={() => applyImmediateFn('sqr')} className="py-2 rounded-lg border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-cyan)' }}>x²</button>
-                <button type="button" onClick={() => appendToken('+')} className="py-2 rounded-lg border cursor-pointer" style={{ background: 'var(--fm-accent-soft)', borderColor: 'var(--fm-line)', color: 'var(--fm-accent)' }}>+</button>
-              </div>
+                <div className="grid grid-cols-4 gap-2">
+                  <button type="button" onClick={() => appendToken('1')} className="py-3 rounded-xl border cursor-pointer transition-transform active:scale-95 hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>1</button>
+                  <button type="button" onClick={() => appendToken('2')} className="py-3 rounded-xl border cursor-pointer transition-transform active:scale-95 hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>2</button>
+                  <button type="button" onClick={() => appendToken('3')} className="py-3 rounded-xl border cursor-pointer transition-transform active:scale-95 hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>3</button>
+                  <button type="button" onClick={() => appendToken('+')} className="py-3 rounded-xl border cursor-pointer transition-transform active:scale-95 text-base" style={{ background: 'var(--fm-accent-soft)', borderColor: 'var(--fm-line)', color: 'var(--fm-accent)' }}>+</button>
+                </div>
 
-              <div className="grid grid-cols-6 gap-1.5">
-                <button type="button" onClick={() => appendToken('π')} className="py-2 rounded-lg border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-gold)' }}>π</button>
-                <button type="button" onClick={() => appendToken('e')} className="py-2 rounded-lg border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-gold)' }}>e</button>
-                <button type="button" onClick={() => appendToken('0')} className="py-2.5 rounded-lg border cursor-pointer" style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}>0</button>
-                <button type="button" onClick={() => appendToken('.')} className="py-2.5 rounded-lg border cursor-pointer" style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}>.</button>
-                <button type="button" onClick={handleCompute} className="col-span-2 fm-btn-primary py-2.5 rounded-lg cursor-pointer text-sm">=</button>
+                <div className="grid grid-cols-4 gap-2">
+                  <button type="button" onClick={handleToggleSign} className="py-3 rounded-xl border cursor-pointer transition-transform active:scale-95" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-cyan)' }}>+/−</button>
+                  <button type="button" onClick={() => appendToken('0')} className="py-3 rounded-xl border cursor-pointer transition-transform active:scale-95 hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>0</button>
+                  <button type="button" onClick={() => appendToken('.')} className="py-3 rounded-xl border cursor-pointer transition-transform active:scale-95 hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>.</button>
+                  <button type="button" onClick={handleCompute} className="fm-btn-primary py-3 rounded-xl cursor-pointer text-base">=</button>
+                </div>
               </div>
-            </div>
+            ) : (
+              /* Upgraded Full 6-Column Scientific Keypad Grid */
+              <div className="space-y-1.5 select-none font-mono-num text-xs font-bold">
+                <div className="grid grid-cols-6 gap-1.5">
+                  <button type="button" onClick={() => setIsSecond((v) => !v)} className="py-2 rounded-xl border cursor-pointer" style={{ background: isSecond ? 'var(--fm-gold)' : 'var(--fm-input)', color: isSecond ? '#08101c' : 'var(--fm-gold)', borderColor: 'var(--fm-line)' }}>2nd</button>
+                  <button type="button" onClick={() => { setMemory(0); setHasMemory(false); }} className="py-2 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>MC</button>
+                  <button type="button" onClick={() => { if (hasMemory) appendToken(formatNumResult(memory)); }} className="py-2 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: hasMemory ? 'var(--fm-cyan)' : 'var(--fm-muted)' }}>MR</button>
+                  <button type="button" onClick={() => handleMemoryAdd(1)} className="py-2 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>M+</button>
+                  <button type="button" onClick={() => handleMemoryAdd(-1)} className="py-2 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>M−</button>
+                  <button type="button" onClick={handleClearAll} className="py-2 rounded-xl border cursor-pointer" style={{ background: 'rgba(248, 129, 142, 0.14)', borderColor: 'var(--fm-red)', color: 'var(--fm-red)' }}>AC</button>
+                </div>
+
+                <div className="grid grid-cols-6 gap-1.5">
+                  <button type="button" onClick={() => appendToken(isSecond ? 'asin(' : 'sin(')} className="py-2 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-cyan)' }}>{isSecond ? 'sin⁻¹' : 'sin'}</button>
+                  <button type="button" onClick={() => appendToken(isSecond ? 'acos(' : 'cos(')} className="py-2 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-cyan)' }}>{isSecond ? 'cos⁻¹' : 'cos'}</button>
+                  <button type="button" onClick={() => appendToken(isSecond ? 'atan(' : 'tan(')} className="py-2 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-cyan)' }}>{isSecond ? 'tan⁻¹' : 'tan'}</button>
+                  <button type="button" onClick={() => appendToken('(')} className="py-2 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>(</button>
+                  <button type="button" onClick={() => appendToken(')')} className="py-2 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>)</button>
+                  <button type="button" onClick={() => { setErrorMsg(null); setExprInput((p) => p.slice(0, -1)); }} className="py-2 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>⌫</button>
+                </div>
+
+                <div className="grid grid-cols-6 gap-1.5">
+                  <button type="button" onClick={() => appendToken(isSecond ? 'cbrt(' : 'sqrt(')} className="py-2 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-cyan)' }}>{isSecond ? '∛x' : '√x'}</button>
+                  <button type="button" onClick={() => appendToken('7')} className="py-2.5 rounded-xl border cursor-pointer text-sm hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>7</button>
+                  <button type="button" onClick={() => appendToken('8')} className="py-2.5 rounded-xl border cursor-pointer text-sm hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>8</button>
+                  <button type="button" onClick={() => appendToken('9')} className="py-2.5 rounded-xl border cursor-pointer text-sm hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>9</button>
+                  <button type="button" onClick={() => appendToken('^')} className="py-2 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-cyan)' }}>xʸ</button>
+                  <button type="button" onClick={() => appendToken('÷')} className="py-2 rounded-xl border cursor-pointer text-sm" style={{ background: 'var(--fm-accent-soft)', borderColor: 'var(--fm-line)', color: 'var(--fm-accent)' }}>÷</button>
+                </div>
+
+                <div className="grid grid-cols-6 gap-1.5">
+                  <button type="button" onClick={() => appendToken('log(')} className="py-2 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-cyan)' }}>log</button>
+                  <button type="button" onClick={() => appendToken('4')} className="py-2.5 rounded-xl border cursor-pointer text-sm hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>4</button>
+                  <button type="button" onClick={() => appendToken('5')} className="py-2.5 rounded-xl border cursor-pointer text-sm hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>5</button>
+                  <button type="button" onClick={() => appendToken('6')} className="py-2.5 rounded-xl border cursor-pointer text-sm hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>6</button>
+                  <button type="button" onClick={() => appendToken('ln(')} className="py-2 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-cyan)' }}>ln</button>
+                  <button type="button" onClick={() => appendToken('×')} className="py-2 rounded-xl border cursor-pointer text-sm" style={{ background: 'var(--fm-accent-soft)', borderColor: 'var(--fm-line)', color: 'var(--fm-accent)' }}>×</button>
+                </div>
+
+                <div className="grid grid-cols-6 gap-1.5">
+                  <button type="button" onClick={() => appendToken('!')} className="py-2 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-cyan)' }}>n!</button>
+                  <button type="button" onClick={() => appendToken('1')} className="py-2.5 rounded-xl border cursor-pointer text-sm hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>1</button>
+                  <button type="button" onClick={() => appendToken('2')} className="py-2.5 rounded-xl border cursor-pointer text-sm hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>2</button>
+                  <button type="button" onClick={() => appendToken('3')} className="py-2.5 rounded-xl border cursor-pointer text-sm hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>3</button>
+                  <button type="button" onClick={() => applyImmediateFn('sqr')} className="py-2 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-cyan)' }}>x²</button>
+                  <button type="button" onClick={() => appendToken('-')} className="py-2 rounded-xl border cursor-pointer text-sm" style={{ background: 'var(--fm-accent-soft)', borderColor: 'var(--fm-line)', color: 'var(--fm-accent)' }}>−</button>
+                </div>
+
+                <div className="grid grid-cols-6 gap-1.5">
+                  <button type="button" onClick={() => appendToken('π')} className="py-2 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-gold)' }}>π</button>
+                  <button type="button" onClick={() => appendToken('e')} className="py-2 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-gold)' }}>e</button>
+                  <button type="button" onClick={() => appendToken('0')} className="py-2.5 rounded-xl border cursor-pointer text-sm hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>0</button>
+                  <button type="button" onClick={() => appendToken('.')} className="py-2.5 rounded-xl border cursor-pointer text-sm hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>.</button>
+                  <button type="button" onClick={handleToggleSign} className="py-2 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-cyan)' }}>+/−</button>
+                  <button type="button" onClick={() => appendToken('+')} className="py-2 rounded-xl border cursor-pointer text-sm" style={{ background: 'var(--fm-accent-soft)', borderColor: 'var(--fm-line)', color: 'var(--fm-accent)' }}>+</button>
+                </div>
+
+                <div className="grid grid-cols-6 gap-1.5">
+                  <button type="button" onClick={() => appendToken('%')} className="py-2.5 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-cyan)' }}>%</button>
+                  <button type="button" onClick={() => appendToken(' mod ')} className="py-2.5 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>mod</button>
+                  <button type="button" onClick={() => { if (lastAns && lastAns !== 'Error') appendToken(lastAns); }} className="py-2.5 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-gold)' }}>ANS</button>
+                  <button type="button" onClick={handleCompute} className="col-span-3 fm-btn-primary py-2.5 rounded-xl cursor-pointer text-base">=</button>
+                </div>
+              </div>
+            )}
           </div>
         ) : tab === 'base' ? (
           <div className="p-4 space-y-3">

@@ -839,6 +839,46 @@ export default function App() {
     };
   }, []);
 
+  // Optional Auto-Lock on inactivity when Workspace Lock is enabled
+  useEffect(() => {
+    const autoMins = Number(state.settings.autoLockMinutes ?? 0);
+    if (
+      !state.settings.onlyMeLockEnabled ||
+      !state.settings.passcodeHash ||
+      autoMins <= 0 ||
+      locked ||
+      state.activeSession
+    ) {
+      return;
+    }
+
+    const timeoutMs = autoMins * 60_000;
+    let lastActivity = Date.now();
+    const touch = () => {
+      lastActivity = Date.now();
+    };
+
+    const events: (keyof WindowEventMap)[] = ['mousemove', 'keydown', 'touchstart', 'pointerdown'];
+    events.forEach((ev) => window.addEventListener(ev, touch, { passive: true }));
+
+    const checker = window.setInterval(() => {
+      if (Date.now() - lastActivity >= timeoutMs) {
+        setLocked(true);
+      }
+    }, 5000);
+
+    return () => {
+      events.forEach((ev) => window.removeEventListener(ev, touch));
+      window.clearInterval(checker);
+    };
+  }, [
+    state.settings.onlyMeLockEnabled,
+    state.settings.passcodeHash,
+    state.settings.autoLockMinutes,
+    state.activeSession,
+    locked,
+  ]);
+
   // Global Ctrl+K / Cmd+K launcher
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -2063,7 +2103,7 @@ export default function App() {
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Desktop Top Utility Bar (always accessible for Sidebar toggle, Live Updates & Notifications) */}
         <div
-          className="no-print hidden md:flex items-center justify-between gap-3 px-6 py-2 border-b"
+          className="no-print hidden md:flex items-center justify-between gap-3 px-6 py-2.5 border-b backdrop-blur-md sticky top-0 z-20"
           style={{
             background: 'var(--fm-sidebar)',
             borderColor: 'var(--fm-line)',
@@ -2089,9 +2129,9 @@ export default function App() {
             <button
               type="button"
               onClick={() => window.dispatchEvent(new CustomEvent('zihnora:open-whats-new'))}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer hover:opacity-90 whitespace-nowrap"
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer transition-colors hover:opacity-90 whitespace-nowrap"
               style={{
-                background: 'var(--fm-surface-2)',
+                background: 'var(--fm-input)',
                 borderColor: 'var(--fm-line)',
                 color: 'var(--fm-cyan)',
               }}
@@ -2374,27 +2414,47 @@ export default function App() {
           </div>
         )}
 
-        <main className="flex-1 px-3.5 py-4 sm:p-6 lg:p-8 pb-24 md:pb-8 max-w-[1360px] w-full mx-auto">
+        <main className="flex-1 px-3.5 py-4 sm:p-6 lg:p-8 pb-24 md:pb-10 max-w-[1360px] w-full mx-auto">
           <div key={activeNav} className="fm-fade-up">
-          {activeNav !== 'dashboard' && (
-            <div
-              className="no-print mb-4 flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl border shadow-xs"
-              style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
-            >
-              <button
-                type="button"
-                onClick={() => setActiveNav('dashboard')}
-                className="fm-btn-secondary px-3.5 py-1.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                style={{ color: 'var(--fm-accent)' }}
+          {activeNav !== 'dashboard' && (() => {
+            const NAV_TITLES: Record<NavSection, { en: string; bn: string }> = {
+              dashboard: { en: 'Dashboard', bn: 'ড্যাশবোর্ড' },
+              community: { en: 'ZIHNORA Social', bn: 'জিহনোরা সোশ্যাল' },
+              focus: { en: 'Focus Room', bn: 'ফোকাস রুম' },
+              salah: { en: 'Salah & Quran', bn: 'সালাত ও কুরআন' },
+              planner: { en: 'Study Planner', bn: 'স্টাডি প্ল্যানার' },
+              exam: { en: 'Exam Hall', bn: 'এক্সাম হল' },
+              library: { en: 'Digital Library', bn: 'ডিজিটাল লাইব্রেরি' },
+              ai: { en: 'AI Study Tutor', bn: 'এআই স্টাডি টিউটর' },
+              life: { en: 'Life & Habits', bn: 'জীবন ও অভ্যাস' },
+              challenges: { en: 'Practice & Quiz', bn: 'অনুশীলন ও কুইজ' },
+              entertain: { en: 'Focus Break & Games', bn: 'রিল্যাক্স জোন' },
+              insights: { en: 'Insights & Analytics', bn: 'বিশ্লেষণ ও রিপোর্ট' },
+              engine: { en: 'Study Engine', bn: 'স্টাডি ইঞ্জিন' },
+              profile: { en: 'Student Profile', bn: 'শিক্ষার্থী প্রোফাইল' },
+              settings: { en: 'Settings & Lock', bn: 'সেটিংস ও লক' },
+            };
+            const navTitle = NAV_TITLES[activeNav] ?? { en: activeNav, bn: activeNav };
+            return (
+              <div
+                className="no-print mb-5 flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl border"
+                style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
               >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>{isBn ? 'ড্যাশবোর্ডে ফিরুন' : 'Back to Dashboard'}</span>
-              </button>
-              <span className="text-xs font-extrabold uppercase tracking-wider" style={{ color: 'var(--fm-muted)' }}>
-                {activeNav}
-              </span>
-            </div>
-          )}
+                <button
+                  type="button"
+                  onClick={() => setActiveNav('dashboard')}
+                  className="fm-btn-secondary px-3.5 py-1.5 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                  style={{ color: 'var(--fm-accent)' }}
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>{isBn ? 'ড্যাশবোর্ডে ফিরুন' : 'Back to Dashboard'}</span>
+                </button>
+                <span className="text-xs font-display font-bold tracking-wide" style={{ color: 'var(--fm-muted)' }}>
+                  {isBn ? navTitle.bn : navTitle.en}
+                </span>
+              </div>
+            );
+          })()}
 
           {activeNav === 'dashboard' && (
             <Dashboard

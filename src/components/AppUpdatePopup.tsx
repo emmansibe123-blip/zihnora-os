@@ -28,7 +28,7 @@ const DISMISSED_UPDATE_KEY = 'zihnora_dismissed_update_version';
 const INSTALLED_VERSION_KEY = 'zihnora_installed_version';
 const LAST_SEEN_MANIFEST_AT_KEY = 'zihnora_last_seen_manifest_at';
 const LAST_VERSION_JSON_FETCH_KEY = 'zihnora_last_version_json_fetch';
-const VERSION_JSON_COOLDOWN_MS = 6 * 60 * 60 * 1000; // 6 hours
+const VERSION_JSON_COOLDOWN_MS = 3 * 60 * 1000; // 3 minutes throttle on focus/load
 
 export const AppUpdatePopup: React.FC<AppUpdatePopupProps> = ({
   language,
@@ -129,8 +129,16 @@ export const AppUpdatePopup: React.FC<AppUpdatePopupProps> = ({
       setDismissed(false);
     };
 
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void checkVersionJson();
+      }
+    };
+
     window.addEventListener('zihnora:sw-update', swHandler);
     window.addEventListener('zihnora:open-whats-new', whatsNewHandler);
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
     void checkVersionJson();
 
     const unsubManifest = subscribeAppManifest((manifest) => {
@@ -169,6 +177,8 @@ export const AppUpdatePopup: React.FC<AppUpdatePopupProps> = ({
     return () => {
       window.removeEventListener('zihnora:sw-update', swHandler);
       window.removeEventListener('zihnora:open-whats-new', whatsNewHandler);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
       unsubManifest();
     };
   }, [checkVersionJson, onAppUpdateEvent, shouldShowForVersion]);
