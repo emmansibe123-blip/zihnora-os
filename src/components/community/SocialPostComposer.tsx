@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   BarChart2,
@@ -7,6 +7,7 @@ import {
   Link2,
   Music2,
   Plus,
+  RotateCcw,
   Send,
   Smile,
   UploadCloud,
@@ -36,10 +37,14 @@ import {
   isSupportedPhotoFile,
   isSupportedVideoFile,
   MAX_VIDEO_BYTES,
+  MAX_VIDEO_FIRESTORE_MB_LABEL,
   MAX_VIDEO_MB_LABEL,
   SocialMediaImage,
   SocialMediaVideo,
+  UploadAbortedError,
   uploadSocialMedia,
+  type ChunkedUploadCheckpoint,
+  type UploadProgressDetail,
 } from '../../socialMedia';
 import { NasheedTrackPicker } from './NasheedTrackPicker';
 
@@ -104,6 +109,13 @@ export const SocialPostComposer: React.FC<SocialPostComposerProps> = ({
   const [pollTexts, setPollTexts] = useState<string[]>(['', '']);
   const [attachAchievement, setAttachAchievement] = useState(false);
   const [uploadingPct, setUploadingPct] = useState<number | null>(null);
+  const [uploadDetail, setUploadDetail] = useState<UploadProgressDetail | null>(null);
+  const [uploadingFileName, setUploadingFileName] = useState<string>('');
+  const [failedFile, setFailedFile] = useState<File | null>(null);
+  const [failedCheckpoint, setFailedCheckpoint] = useState<ChunkedUploadCheckpoint | undefined>(
+    undefined
+  );
+  const uploadAbortRef = useRef<AbortController | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -119,6 +131,69 @@ export const SocialPostComposer: React.FC<SocialPostComposerProps> = ({
     if (mode === 'link') setShowLinkBox(true);
     if (mode === 'nasheed') setShowAudioPickerRow(true);
     if (mode === 'feeling') setShowFeelings((v) => !v);
+  };
+
+  const uploadSingleMediaFile = async (
+    file: File,
+    resumeCheckpoint?: ChunkedUploadCheckpoint
+  ) => {
+    if (!fbUser) return;
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
+    let latestCp = resumeCheckpoint;
+
+    setUploadingFileName(file.name);
+    setUploadingPct(4);
+    setUploadDetail({
+      pct: 4,
+      loadedBytes: 0,
+      totalBytes: file.size,
+      transport: 'storage',
+      phase: 'preparing',
+    });
+    setFailedFile(null);
+
+    try {
+      const uploaded = await uploadSocialMedia(fbUser, file, {
+        preset: 'post',
+        signal: controller.signal,
+        checkpoint: resumeCheckpoint,
+        onCheckpoint: (cp) => {
+          latestCp = cp;
+        },
+        onProgress: (pct) => setUploadingPct(pct),
+        onProgressDetail: (detail) => setUploadDetail(detail),
+      });
+      setFailedCheckpoint(undefined);
+      setFailedFile(null);
+      setMediaItems((prev) => [
+        ...prev,
+        {
+          id: uploaded.id,
+          kind: uploaded.kind,
+          url: uploaded.url,
+          thumbUrl: uploaded.thumbUrl,
+          mimeType: uploaded.mimeType,
+          name: uploaded.name,
+        },
+      ]);
+    } catch (err) {
+      setFailedFile(file);
+      setFailedCheckpoint(latestCp);
+      if (err instanceof UploadAbortedError) {
+        setErrorMsg(
+          isBn
+            ? 'আপলোড বাতিল করা হয়েছে। চাইলে Retry চেপে বাকি অংশ থেকে আবার শুরু করতে পারেন।'
+            : 'Upload cancelled. Click Retry to resume cleanly.'
+        );
+      } else {
+        setErrorMsg(err instanceof Error ? err.message : 'Media upload failed.');
+      }
+    } finally {
+      uploadAbortRef.current = null;
+      setUploadingPct(null);
+      setUploadDetail(null);
+    }
   };
 
   const handleFilesSelected = async (files: FileList | null) => {
@@ -161,28 +236,7 @@ export const SocialPostComposer: React.FC<SocialPostComposerProps> = ({
         continue;
       }
 
-      try {
-        setUploadingPct(5);
-        const uploaded = await uploadSocialMedia(fbUser, file, {
-          preset: 'post',
-          onProgress: (pct) => setUploadingPct(pct),
-        });
-        setMediaItems((prev) => [
-          ...prev,
-          {
-            id: uploaded.id,
-            kind: uploaded.kind,
-            url: uploaded.url,
-            thumbUrl: uploaded.thumbUrl,
-            mimeType: uploaded.mimeType,
-            name: uploaded.name,
-          },
-        ]);
-      } catch (err) {
-        setErrorMsg(err instanceof Error ? err.message : 'Media upload failed.');
-      } finally {
-        setUploadingPct(null);
-      }
+      await uploadSingleMediaFile(file);
     }
   };
 
@@ -503,8 +557,8 @@ export const SocialPostComposer: React.FC<SocialPostComposerProps> = ({
               <UploadCloud className="w-4 h-4" style={{ color: 'var(--fm-cyan)' }} />
               <span>
                 {isBn
-                  ? `ছবি (JPG/PNG/WEBP) বা ভিডিও (MP4/WebM/MOV · সর্বোচ্চ ${MAX_VIDEO_MB_LABEL}) ড্র্যাগ করুন অথবা ক্লিক করুন`
-                  : `Drag & drop Photos or Video (MP4/WebM/MOV, up to ${MAX_VIDEO_MB_LABEL}), or click to browse`}
+                  ? `ছবি (JPG/PNG/WEBP) বা ভিডিও (MP4/WebM/MOV · ${MAX_VIDEO_FIRESTORE_MB_LABEL} বিল্ট-ইন / ${MAX_VIDEO_MB_LABEL} Storage) ড্র্যাগ করুন`
+                  : `Drag & drop Photos or Video (MP4/WebM/MOV · ${MAX_VIDEO_FIRESTORE_MB_LABEL} built-in / ${MAX_VIDEO_MB_LABEL} Storage)`}
               </span>
               <input
                 type="file"
@@ -516,40 +570,82 @@ export const SocialPostComposer: React.FC<SocialPostComposerProps> = ({
             </label>
 
             {uploadingPct !== null && (
-              <div className="mt-2 space-y-1">
-                <div className="text-[11px] font-semibold" style={{ color: 'var(--fm-cyan)' }}>
-                  {isBn ? `আপলোড হচ্ছে ${uploadingPct}%` : `Uploading ${uploadingPct}%...`}
+              <div className="mt-2.5 p-2.5 rounded-xl bg-black/25 border border-white/10 space-y-1.5 text-left">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold">
+                  <span className="truncate max-w-[60%]" style={{ color: 'var(--fm-cyan)' }}>
+                    {uploadDetail?.phase === 'thumbnail'
+                      ? isBn
+                        ? `থাম্বনেইল তৈরি হচ্ছে (${uploadingFileName})...`
+                        : `Generating thumbnail (${uploadingFileName})...`
+                      : isBn
+                        ? `আপলোড হচ্ছে (${uploadDetail?.transport === 'storage' ? 'Storage' : 'Cloud Chunks'}): ${uploadingFileName}`
+                        : `Uploading (${uploadDetail?.transport === 'storage' ? 'Storage' : 'Cloud Chunks'}): ${uploadingFileName}`}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono-num" style={{ color: 'var(--fm-text)' }}>
+                      {uploadDetail
+                        ? `${formatBytesCompact(uploadDetail.loadedBytes)} / ${formatBytesCompact(uploadDetail.totalBytes)} · `
+                        : ''}
+                      {uploadingPct}%
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => uploadAbortRef.current?.abort()}
+                      className="px-2 py-0.5 rounded-lg bg-rose-500/20 text-rose-300 font-bold cursor-pointer"
+                    >
+                      {isBn ? 'বাতিল' : 'Cancel'}
+                    </button>
+                  </div>
                 </div>
-                <div className="h-1.5 rounded-full overflow-hidden bg-black/20">
+                <div className="h-1.5 rounded-full overflow-hidden bg-black/30">
                   <div
                     className="h-full transition-all"
-                    style={{ width: `${uploadingPct}%`, background: 'var(--fm-cyan)' }}
+                    style={{ width: `${Math.max(4, uploadingPct)}%`, background: 'var(--fm-cyan)' }}
                   />
                 </div>
               </div>
             )}
 
             {mediaItems.length > 0 && (
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mt-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mt-3 text-left">
                 {mediaItems.map((m) => (
                   <div
                     key={m.id}
-                    className="relative rounded-xl overflow-hidden border h-28 bg-black/20"
+                    className="relative rounded-xl overflow-hidden border bg-black/30"
                     style={{ borderColor: 'var(--fm-line)' }}
                   >
-                    {m.kind === 'image' ? (
-                      <SocialMediaImage src={m.url} alt={m.name || 'Upload'} className="w-full h-full object-cover" />
-                    ) : (
-                      <SocialMediaVideo src={m.url} thumbSrc={m.thumbUrl} className="w-full h-full object-cover" />
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setMediaItems((prev) => prev.filter((item) => item.id !== m.id))}
-                      className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/75 text-white flex items-center justify-center cursor-pointer"
-                      aria-label="Remove attachment"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
+                    <div className={m.kind === 'video' ? 'h-40' : 'h-32'}>
+                      {m.kind === 'image' ? (
+                        <SocialMediaImage src={m.url} alt={m.name || 'Upload'} className="w-full h-full object-cover" />
+                      ) : (
+                        <SocialMediaVideo
+                          src={m.url}
+                          thumbSrc={m.thumbUrl}
+                          controls
+                          className="w-full h-full object-contain bg-black"
+                        />
+                      )}
+                    </div>
+                    <div className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px] bg-black/45">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        {m.thumbUrl && m.kind === 'video' && (
+                          <SocialMediaImage
+                            src={m.thumbUrl}
+                            alt="Thumb"
+                            className="w-7 h-5 rounded object-cover shrink-0 border border-white/20"
+                          />
+                        )}
+                        <span className="truncate font-medium text-white/85">{m.name || m.kind}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setMediaItems((prev) => prev.filter((item) => item.id !== m.id))}
+                        className="p-1 rounded-full bg-white/10 hover:bg-rose-500/50 text-white cursor-pointer shrink-0"
+                        aria-label="Remove attachment"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -671,8 +767,21 @@ export const SocialPostComposer: React.FC<SocialPostComposerProps> = ({
           </div>
 
           {errorMsg && (
-            <div className="text-xs font-medium" style={{ color: 'var(--fm-red)' }}>
-              {errorMsg}
+            <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs font-medium" style={{ color: 'var(--fm-red)' }}>
+              <span className="flex-1">{errorMsg}</span>
+              {failedFile && uploadingPct === null && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setErrorMsg(null);
+                    void uploadSingleMediaFile(failedFile, failedCheckpoint);
+                  }}
+                  className="px-3 py-1 rounded-lg bg-cyan-600 text-white font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>{isBn ? 'পুনরায় চেষ্টা করুন' : 'Retry Upload'}</span>
+                </button>
+              )}
             </div>
           )}
         </form>

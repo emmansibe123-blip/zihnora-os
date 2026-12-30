@@ -289,6 +289,7 @@ export const DEFAULT_SETTINGS: Settings = {
   customAppName: 'ZIHNORA',
   customAccentHex: null,
   reducedMotion: false,
+  performanceMode: 'auto',
   highContrast: false,
   fontScale: 'normal',
   autoSalahSky: true,
@@ -480,6 +481,7 @@ export function createInitialState(): FocusmateState {
     xp: 0,
     unlockedAchievements: [],
     bookmarkedReflections: [],
+    vocabularyProgress: undefined,
   };
 }
 
@@ -635,6 +637,12 @@ export function mergeWithDefaults(parsed: Partial<FocusmateState>): FocusmateSta
         )
       : [],
     userRole: parsed.settings?.userRole === 'admin' ? 'admin' : 'user',
+    performanceMode:
+      parsed.settings?.performanceMode === 'high' ||
+      parsed.settings?.performanceMode === 'balanced' ||
+      parsed.settings?.performanceMode === 'low'
+        ? parsed.settings.performanceMode
+        : 'auto',
     academicLevel: parsed.settings?.academicLevel ?? (parsed.settings?.academicMode === 'medical' ? 'admission' : 'hsc'),
     dashboardWidgets: {
       ...DEFAULT_DASHBOARD_WIDGETS,
@@ -694,6 +702,10 @@ export function mergeWithDefaults(parsed: Partial<FocusmateState>): FocusmateSta
     xp: typeof parsed.xp === 'number' ? parsed.xp : 0,
     unlockedAchievements: Array.isArray(parsed.unlockedAchievements) ? parsed.unlockedAchievements : [],
     bookmarkedReflections: Array.isArray(parsed.bookmarkedReflections) ? parsed.bookmarkedReflections : [],
+    vocabularyProgress:
+      parsed.vocabularyProgress && typeof parsed.vocabularyProgress === 'object'
+        ? parsed.vocabularyProgress
+        : undefined,
   };
 }
 
@@ -1036,6 +1048,33 @@ export function mergeCloudAndLocalWorkspace(
     bookmarkedReflections: Array.from(
       new Set([...(local.bookmarkedReflections || []), ...(cloud.bookmarkedReflections || [])])
     ),
+    vocabularyProgress: (() => {
+      const l = local.vocabularyProgress;
+      const c = cloud.vocabularyProgress;
+      if (!l && !c) return undefined;
+      if (!l) return c;
+      if (!c) return l;
+      const mergedDates: Record<string, string[]> = { ...(c.dailyCompletedDates || {}) };
+      for (const [dk, arr] of Object.entries(l.dailyCompletedDates || {})) {
+        mergedDates[dk] = Array.from(new Set([...(mergedDates[dk] || []), ...(arr || [])]));
+      }
+      return {
+        savedIds: Array.from(new Set([...(l.savedIds || []), ...(c.savedIds || [])])),
+        favouriteIds: Array.from(new Set([...(l.favouriteIds || []), ...(c.favouriteIds || [])])),
+        difficultIds: Array.from(new Set([...(l.difficultIds || []), ...(c.difficultIds || [])])),
+        learnedIds: Array.from(new Set([...(l.learnedIds || []), ...(c.learnedIds || [])])),
+        recentIds: Array.from(new Set([...(l.recentIds || []), ...(c.recentIds || [])])).slice(0, 40),
+        dailyTarget: Math.max(l.dailyTarget || 10, c.dailyTarget || 10),
+        dailyCompletedDates: mergedDates,
+        practiceTotalAttempted: Math.max(l.practiceTotalAttempted || 0, c.practiceTotalAttempted || 0),
+        practiceTotalCorrect: Math.max(l.practiceTotalCorrect || 0, c.practiceTotalCorrect || 0),
+        lastPracticedDate:
+          (l.lastPracticedDate || '') >= (c.lastPracticedDate || '')
+            ? l.lastPracticedDate || ''
+            : c.lastPracticedDate || '',
+        streakDays: Math.max(l.streakDays || 0, c.streakDays || 0),
+      };
+    })(),
   });
 }
 

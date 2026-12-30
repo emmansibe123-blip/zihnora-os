@@ -9,6 +9,7 @@ import {
   MessageCircle,
   Play,
   Plus,
+  RotateCcw,
   Send,
   Share2,
   SmilePlus,
@@ -41,8 +42,11 @@ import {
   MAX_VIDEO_BYTES,
   MAX_VIDEO_MB_LABEL,
   SocialMediaImage,
+  UploadAbortedError,
   uploadSocialMedia,
   useResolvedMediaUrl,
+  type ChunkedUploadCheckpoint,
+  type UploadProgressDetail,
 } from '../../socialMedia';
 import { useSyncedAudioTrack } from '../../hooks/useSyncedAudioTrack';
 import { AudioTrackBadge } from './AudioTrackBadge';
@@ -461,8 +465,13 @@ export const SocialReelsView: React.FC<SocialReelsViewProps> = ({
   const [reelCaption, setReelCaption] = useState('');
   const [reelAudience, setReelAudience] = useState<SocialPostAudience>('public');
   const [uploadPct, setUploadPct] = useState(0);
+  const [uploadDetail, setUploadDetail] = useState<UploadProgressDetail | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploadCheckpoint, setUploadCheckpoint] = useState<ChunkedUploadCheckpoint | undefined>(
+    undefined
+  );
+  const reelAbortRef = useRef<AbortController | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const cardRefs = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -551,11 +560,12 @@ export const SocialReelsView: React.FC<SocialReelsViewProps> = ({
       );
       return;
     }
+    setUploadCheckpoint(undefined);
     setReelFile(file);
   };
 
-  const handleUploadReel = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleUploadReel = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     if (!fbUser) {
       onRequestSignIn();
       return;
@@ -564,13 +574,31 @@ export const SocialReelsView: React.FC<SocialReelsViewProps> = ({
       setUploadError(isBn ? 'একটি ভিডিও নির্বাচন করুন।' : 'Please select a video file.');
       return;
     }
+    const controller = new AbortController();
+    reelAbortRef.current = controller;
+    let latestCp = uploadCheckpoint;
+
     setUploading(true);
     setUploadError(null);
     setUploadPct(5);
+    setUploadDetail({
+      pct: 5,
+      loadedBytes: 0,
+      totalBytes: reelFile.size,
+      transport: 'storage',
+      phase: 'preparing',
+    });
+
     try {
       const uploaded = await uploadSocialMedia(fbUser, reelFile, {
         preset: 'reel',
+        signal: controller.signal,
+        checkpoint: uploadCheckpoint,
+        onCheckpoint: (cp) => {
+          latestCp = cp;
+        },
         onProgress: setUploadPct,
+        onProgressDetail: setUploadDetail,
       });
       await onCreatePost({
         category: 'Study Motivation',
@@ -594,6 +622,7 @@ export const SocialReelsView: React.FC<SocialReelsViewProps> = ({
         hashtags: extractHashtags(`${reelTitle} ${reelCaption}`),
         mentions: extractMentions(`${reelTitle} ${reelCaption}`),
       });
+      setUploadCheckpoint(undefined);
       setReelFile(null);
       setReelAudioTrack(null);
       setReelTitle('');
@@ -602,9 +631,16 @@ export const SocialReelsView: React.FC<SocialReelsViewProps> = ({
       setUploadOpen(false);
       onStatusToast(isBn ? 'রিল প্রকাশিত হয়েছে!' : 'Reel published!');
     } catch (err) {
-      setUploadError(err instanceof Error ? err.message : 'Could not publish reel.');
+      setUploadCheckpoint(latestCp);
+      if (err instanceof UploadAbortedError) {
+        setUploadError(isBn ? 'রিল আপলোড বাতিল হয়েছে।' : 'Reel upload cancelled.');
+      } else {
+        setUploadError(err instanceof Error ? err.message : 'Could not publish reel.');
+      }
     } finally {
+      reelAbortRef.current = null;
       setUploading(false);
+      setUploadDetail(null);
     }
   };
 
@@ -888,22 +924,46 @@ export const SocialReelsView: React.FC<SocialReelsViewProps> = ({
 
               {uploading && (
                 <div className="space-y-1.5">
-                  <div className="flex justify-between text-[11px] tabular-nums" style={{ color: 'var(--fm-muted)' }}>
-                    <span>{isBn ? 'আপলোড হচ্ছে...' : 'Uploading...'}</span>
-                    <span>{uploadPct}%</span>
+                  <div className="flex justify-between items-center text-[11px] tabular-nums" style={{ color: 'var(--fm-muted)' }}>
+                    <span>
+                      {isBn ? 'আপলোড হচ্ছে...' : 'Uploading...'}
+                      {uploadDetail
+                        ? ` (${formatBytesCompact(uploadDetail.loadedBytes)} / ${formatBytesCompact(uploadDetail.totalBytes)})`
+                        : ''}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-cyan-300">{uploadPct}%</span>
+                      <button
+                        type="button"
+                        onClick={() => reelAbortRef.current?.abort()}
+                        className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 font-bold cursor-pointer"
+                      >
+                        {isBn ? 'বাতিল' : 'Cancel'}
+                      </button>
+                    </div>
                   </div>
                   <div className="h-1.5 rounded-full overflow-hidden" style={{ background: 'var(--fm-surface-2)' }}>
                     <div
                       className="h-full transition-all"
-                      style={{ width: `${uploadPct}%`, background: 'var(--fm-accent)' }}
+                      style={{ width: `${Math.max(4, uploadPct)}%`, background: 'var(--fm-accent)' }}
                     />
                   </div>
                 </div>
               )}
 
               {uploadError && (
-                <div className="text-xs font-medium" style={{ color: 'var(--fm-red)' }}>
-                  {uploadError}
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium" style={{ color: 'var(--fm-red)' }}>
+                  <span className="flex-1">{uploadError}</span>
+                  {!uploading && reelFile && (
+                    <button
+                      type="button"
+                      onClick={() => void handleUploadReel()}
+                      className="px-3 py-1 rounded-lg bg-cyan-600 text-white font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>{isBn ? 'পুনরায় চেষ্টা' : 'Retry'}</span>
+                    </button>
+                  )}
                 </div>
               )}
 

@@ -6,6 +6,7 @@ export type NavSection =
   | 'planner'
   | 'exam'
   | 'library'
+  | 'vocabulary'
   | 'life'
   | 'ai'
   | 'insights'
@@ -14,6 +15,9 @@ export type NavSection =
   | 'profile'
   | 'engine'
   | 'settings';
+
+export type PerformanceMode = 'auto' | 'high' | 'balanced' | 'low';
+export type ResolvedPerformanceTier = 'high' | 'balanced' | 'low';
 
 export type ThemeId =
   | 'midnight-blue'
@@ -555,6 +559,7 @@ export interface Settings {
   customAppName: string;
   customAccentHex: string | null;
   reducedMotion: boolean;
+  performanceMode?: PerformanceMode;
   highContrast: boolean;
   fontScale: 'normal' | 'large';
   autoSalahSky: boolean;
@@ -571,6 +576,20 @@ export interface Settings {
   snowThickness?: AnimationIntensity;
   snowIntensity?: AnimationIntensity;
   dashboardWidgets: DashboardWidgetPrefs;
+}
+
+export interface VocabularyProgressState {
+  savedIds: string[];
+  favouriteIds: string[];
+  difficultIds: string[];
+  learnedIds: string[];
+  recentIds: string[];
+  dailyTarget: number;
+  dailyCompletedDates: Record<string, string[]>;
+  practiceTotalAttempted: number;
+  practiceTotalCorrect: number;
+  lastPracticedDate: string;
+  streakDays: number;
 }
 
 export interface FocusmateState {
@@ -613,6 +632,7 @@ export interface FocusmateState {
   xp: number;
   unlockedAchievements: string[];
   bookmarkedReflections: string[];
+  vocabularyProgress?: VocabularyProgressState;
 }
 
 export interface MathChallenge {

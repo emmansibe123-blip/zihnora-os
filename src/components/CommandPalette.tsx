@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Award,
+  BookA,
   BookOpen,
   Calculator,
   CalendarClock,
@@ -155,6 +156,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       { id: 'nav-planner', title: isBn ? 'স্টাডি ও একাডেমিক হাব' : 'Study Planner & Academic Hub', subtitle: 'Tasks, Syllabus, Flashcards, Notes & Study Sheets', group: isBn ? 'নেভিগেশন' : 'Navigate', icon: <ListTodo className="w-4 h-4" />, action: () => onNavigate('planner') },
       { id: 'nav-exam', title: isBn ? 'লাইভ এক্সাম হল' : 'Live Exam Hall & Merit', subtitle: 'Live MCQ/CQ exams, OMR & real-time leaderboard', group: isBn ? 'নেভিগেশন' : 'Navigate', icon: <ClipboardCheck className="w-4 h-4" />, action: () => onNavigate('exam') },
       { id: 'nav-library', title: isBn ? 'বুক লাইব্রেরি (৬ষ্ঠ–১২শ)' : 'Smart Library (Class 6–12)', subtitle: 'Animated 3D bookshelf, PDFs & chapter notes', group: isBn ? 'নেভিগেশন' : 'Navigate', icon: <BookOpen className="w-4 h-4" />, action: () => onNavigate('library') },
+      { id: 'nav-vocab', title: isBn ? 'ভোকাবুলারি মাস্টার (A–Z)' : 'Vocabulary Master (A–Z)', subtitle: '750+ English-Bangla words, IPA & 7 practice modes', group: isBn ? 'নেভিগেশন' : 'Navigate', icon: <BookA className="w-4 h-4" />, action: () => onNavigate('vocabulary') },
       { id: 'nav-ai', title: isBn ? 'এআই স্টাডি টিউটর' : 'AI Study Tutor (Gemini)', subtitle: 'Explain concepts, lecture notes & MCQ generator', group: isBn ? 'নেভিগেশন' : 'Navigate', icon: <Sparkles className="w-4 h-4" />, action: () => onNavigate('ai') },
       { id: 'nav-community', title: isBn ? 'জিহনোরা সোশ্যাল' : 'ZIHNORA Social', subtitle: 'News Feed, Stories, Friends, Messenger, Groups & Q&A', group: isBn ? 'নেভিগেশন' : 'Navigate', icon: <Users className="w-4 h-4" />, action: () => onNavigate('community') },
       { id: 'nav-life', title: isBn ? 'জীবন, অভ্যাস ও বাজেট' : 'Life, Habits, Journal & Budget', subtitle: 'Habits, sleep, water, goals, books & expenses', group: isBn ? 'নেভিগেশন' : 'Navigate', icon: <HeartPulse className="w-4 h-4" />, action: () => onNavigate('life') },

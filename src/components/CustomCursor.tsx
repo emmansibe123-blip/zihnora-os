@@ -4,23 +4,21 @@ interface CustomCursorProps {
   enabled: boolean;
 }
 
-interface Burst {
-  id: number;
-  x: number;
-  y: number;
-}
-
 export const CustomCursor: React.FC<CustomCursorProps> = ({ enabled }) => {
-  const [visible, setVisible] = useState(false);
-  const [hoveringInteractive, setHoveringInteractive] = useState(false);
-  const [pressed, setPressed] = useState(false);
-  const [bursts, setBursts] = useState<Burst[]>([]);
-  const [isTouchDevice, setIsTouchDevice] = useState(false);
+  const [isTouchDevice, setIsTouchDevice] = useState(() => {
+    if (typeof window === 'undefined') return true;
+    return (
+      window.matchMedia('(pointer: coarse)').matches ||
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches ||
+      navigator.maxTouchPoints > 0 ||
+      window.innerWidth < 768
+    );
+  });
 
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const ringRef = useRef<HTMLDivElement | null>(null);
   const dotRef = useRef<HTMLDivElement | null>(null);
-  const targetPos = useRef({ x: -100, y: -100 });
-  const ringPos = useRef({ x: -100, y: -100 });
+  const burstRef = useRef<HTMLSpanElement | null>(null);
 
   useEffect(() => {
     const checkTouchOrMobile = () => {
@@ -34,7 +32,7 @@ export const CustomCursor: React.FC<CustomCursorProps> = ({ enabled }) => {
       setIsTouchDevice(isTouchOrSmall);
     };
     checkTouchOrMobile();
-    window.addEventListener('resize', checkTouchOrMobile);
+    window.addEventListener('resize', checkTouchOrMobile, { passive: true });
     return () => window.removeEventListener('resize', checkTouchOrMobile);
   }, []);
 
@@ -45,74 +43,151 @@ export const CustomCursor: React.FC<CustomCursorProps> = ({ enabled }) => {
     }
 
     document.documentElement.classList.add('zihnora-custom-cursor');
+
     let rafId = 0;
+    let visible = false;
+    let hovering = false;
+    let pressed = false;
+    let targetX = -120;
+    let targetY = -120;
+    let ringX = -120;
+    let ringY = -120;
+    let lastCheckedTarget: EventTarget | null = null;
+    let burstTimer = 0;
 
-    const onMove = (e: MouseEvent) => {
-      targetPos.current = { x: e.clientX, y: e.clientY };
-      if (!visible) setVisible(true);
-      if (dotRef.current) {
-        dotRef.current.style.transform = `translate3d(${e.clientX}px, ${e.clientY}px, 0) translate(-50%, -50%)`;
+    const applyRingVisuals = () => {
+      const ring = ringRef.current;
+      const dot = dotRef.current;
+      if (ring) {
+        const scale = pressed ? 0.82 : hovering ? 1.38 : 1;
+        ring.style.transform = `translate3d(${ringX.toFixed(1)}px, ${ringY.toFixed(1)}px, 0) translate(-50%, -50%) scale(${scale})`;
+        ring.style.borderColor = hovering ? 'var(--fm-cyan)' : 'var(--fm-accent)';
+        ring.style.background = hovering ? 'var(--fm-accent-soft)' : 'transparent';
       }
-      const el = e.target as HTMLElement | null;
-      const interactive = Boolean(
-        el?.closest('button, a, input, select, textarea, [role="button"], label')
-      );
-      setHoveringInteractive(interactive);
+      if (dot) {
+        dot.style.background = pressed ? 'var(--fm-gold)' : 'var(--fm-cyan)';
+      }
     };
-
-    const onDown = (e: MouseEvent) => {
-      setPressed(true);
-      const id = Date.now() + Math.random();
-      setBursts((prev) => [...prev.slice(-4), { id, x: e.clientX, y: e.clientY }]);
-      window.setTimeout(() => {
-        setBursts((prev) => prev.filter((b) => b.id !== id));
-      }, 480);
-    };
-
-    const onUp = () => setPressed(false);
-    const onLeave = () => setVisible(false);
 
     const tick = () => {
-      ringPos.current.x += (targetPos.current.x - ringPos.current.x) * 0.2;
-      ringPos.current.y += (targetPos.current.y - ringPos.current.y) * 0.2;
-      if (ringRef.current) {
-        ringRef.current.style.transform = `translate3d(${ringPos.current.x}px, ${ringPos.current.y}px, 0) translate(-50%, -50%) scale(${
-          pressed ? 0.8 : hoveringInteractive ? 1.45 : 1
-        })`;
+      rafId = 0;
+      const dx = targetX - ringX;
+      const dy = targetY - ringY;
+
+      if (Math.abs(dx) < 0.18 && Math.abs(dy) < 0.18) {
+        ringX = targetX;
+        ringY = targetY;
+        applyRingVisuals();
+        return; // Sleep RAF until next pointer movement
       }
-      rafId = requestAnimationFrame(tick);
+
+      ringX += dx * 0.28;
+      ringY += dy * 0.28;
+      applyRingVisuals();
+      rafId = window.requestAnimationFrame(tick);
     };
 
-    window.addEventListener('mousemove', onMove, { passive: true });
-    window.addEventListener('mousedown', onDown);
-    window.addEventListener('mouseup', onUp);
+    const wakeRaf = () => {
+      if (!rafId) {
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
+    const onMove = (e: PointerEvent) => {
+      if (e.pointerType && e.pointerType !== 'mouse' && e.pointerType !== 'pen') return;
+      targetX = e.clientX;
+      targetY = e.clientY;
+
+      if (!visible) {
+        visible = true;
+        ringX = targetX;
+        ringY = targetY;
+        if (containerRef.current) containerRef.current.style.opacity = '1';
+      }
+
+      if (dotRef.current) {
+        dotRef.current.style.transform = `translate3d(${targetX}px, ${targetY}px, 0) translate(-50%, -50%)`;
+      }
+
+      if (e.target !== lastCheckedTarget) {
+        lastCheckedTarget = e.target;
+        const el = e.target as HTMLElement | null;
+        const nextHover = Boolean(
+          el?.closest?.('button, a, input, select, textarea, [role="button"], label')
+        );
+        if (nextHover !== hovering) {
+          hovering = nextHover;
+        }
+      }
+
+      wakeRaf();
+    };
+
+    const onDown = (e: PointerEvent) => {
+      if (e.pointerType && e.pointerType !== 'mouse' && e.pointerType !== 'pen') return;
+      pressed = true;
+      wakeRaf();
+
+      const burst = burstRef.current;
+      if (burst) {
+        burst.style.transform = `translate3d(${e.clientX}px, ${e.clientY}px, 0) translate(-50%, -50%) scale(1)`;
+        burst.style.opacity = '0.85';
+        window.clearTimeout(burstTimer);
+        burstTimer = window.setTimeout(() => {
+          if (burstRef.current) {
+            burstRef.current.style.transform = `translate3d(${e.clientX}px, ${e.clientY}px, 0) translate(-50%, -50%) scale(1.9)`;
+            burstRef.current.style.opacity = '0';
+          }
+        }, 16);
+      }
+    };
+
+    const onUp = () => {
+      pressed = false;
+      wakeRaf();
+    };
+
+    const onLeave = () => {
+      visible = false;
+      lastCheckedTarget = null;
+      if (containerRef.current) containerRef.current.style.opacity = '0';
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    };
+
+    window.addEventListener('pointermove', onMove, { passive: true });
+    window.addEventListener('pointerdown', onDown, { passive: true });
+    window.addEventListener('pointerup', onUp, { passive: true });
     document.addEventListener('mouseleave', onLeave);
-    rafId = requestAnimationFrame(tick);
 
     return () => {
-      cancelAnimationFrame(rafId);
+      if (rafId) window.cancelAnimationFrame(rafId);
+      window.clearTimeout(burstTimer);
       document.documentElement.classList.remove('zihnora-custom-cursor');
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mousedown', onDown);
-      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('pointerup', onUp);
       document.removeEventListener('mouseleave', onLeave);
     };
-  }, [enabled, isTouchDevice, visible, hoveringInteractive, pressed]);
+  }, [enabled, isTouchDevice]);
 
-  if (!enabled || isTouchDevice || !visible) return null;
+  if (!enabled || isTouchDevice) return null;
 
   return (
-    <div className="no-print pointer-events-none fixed inset-0 z-[9999] overflow-hidden">
-      {/* Outer lagging orbital reticle */}
+    <div
+      ref={containerRef}
+      style={{ opacity: 0 }}
+      className="no-print pointer-events-none fixed inset-0 z-[9999] overflow-hidden transition-opacity duration-150"
+    >
       <div
         ref={ringRef}
-        className="fixed top-0 left-0 w-9 h-9 rounded-full border transition-[border-color,background-color] duration-150"
+        className="fixed top-0 left-0 w-9 h-9 rounded-full border will-change-transform"
         style={{
-          borderColor: hoveringInteractive ? 'var(--fm-cyan)' : 'var(--fm-accent)',
-          background: hoveringInteractive ? 'var(--fm-accent-soft)' : 'transparent',
-          boxShadow: hoveringInteractive
-            ? '0 0 22px var(--fm-accent-soft)'
-            : '0 0 10px var(--fm-accent-soft)',
+          borderColor: 'var(--fm-accent)',
+          background: 'transparent',
+          transform: 'translate3d(-120px, -120px, 0) translate(-50%, -50%)',
         }}
       >
         <span
@@ -125,31 +200,24 @@ export const CustomCursor: React.FC<CustomCursorProps> = ({ enabled }) => {
         />
       </div>
 
-      {/* Crisp center precision dot */}
       <div
         ref={dotRef}
-        className="fixed top-0 left-0 w-2 h-2 rounded-full"
+        className="fixed top-0 left-0 w-2 h-2 rounded-full will-change-transform"
         style={{
-          background: pressed ? 'var(--fm-gold)' : 'var(--fm-cyan)',
-          boxShadow: '0 0 12px var(--fm-cyan)',
+          background: 'var(--fm-cyan)',
+          transform: 'translate3d(-120px, -120px, 0) translate(-50%, -50%)',
         }}
       />
 
-      {/* Click ripple shockwaves */}
-      {bursts.map((b) => (
-        <span
-          key={b.id}
-          className="fixed rounded-full border pointer-events-none animate-ping"
-          style={{
-            left: b.x - 16,
-            top: b.y - 16,
-            width: 32,
-            height: 32,
-            borderColor: 'var(--fm-cyan)',
-            animationDuration: '450ms',
-          }}
-        />
-      ))}
+      <span
+        ref={burstRef}
+        className="fixed top-0 left-0 w-8 h-8 rounded-full border pointer-events-none will-change-transform transition-[transform,opacity] duration-300"
+        style={{
+          opacity: 0,
+          borderColor: 'var(--fm-cyan)',
+          transform: 'translate3d(-120px, -120px, 0) translate(-50%, -50%) scale(0.6)',
+        }}
+      />
     </div>
   );
 };

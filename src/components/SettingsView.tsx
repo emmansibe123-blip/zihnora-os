@@ -34,10 +34,12 @@ import type {
   ChallengeDifficulty,
   FocusModeType,
   FocusmateState,
+  PerformanceMode,
   Settings,
   SkyPhase,
   ThemeId,
 } from '../types';
+import { detectHardwareProfile, resolvePerformanceTier } from '../utils/performance';
 import {
   DARK_STUDY_DOODLE_URI,
   LIGHT_STUDY_DOODLE_URI,
@@ -1287,11 +1289,57 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
 
-          <div className="space-y-2">
+          <div className="space-y-3">
             <div className="text-xs font-bold flex items-center gap-1.5" style={{ color: 'var(--fm-muted)' }}>
               <Eye className="w-3.5 h-3.5" style={{ color: 'var(--fm-cyan)' }} />
-              <span>{isBn ? 'অ্যাক্সেসিবিলিটি ও লাইট পারফরম্যান্স' : 'Accessibility & Lite Mode'}</span>
+              <span>{isBn ? 'অ্যাক্সেসিবিলিটি ও হার্ডওয়্যার পারফরম্যান্স মোড' : 'Accessibility & Hardware Performance'}</span>
             </div>
+
+            {(() => {
+              const hw = detectHardwareProfile();
+              const activeMode: PerformanceMode = s.performanceMode ?? 'auto';
+              const effectiveTier = resolvePerformanceTier(activeMode, s.reducedMotion);
+              return (
+                <div className="p-3 rounded-xl border space-y-2" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <span className="font-bold" style={{ color: 'var(--fm-text)' }}>
+                      {isBn ? 'রেন্ডারিং পারফরম্যান্স' : 'GPU / Render Tier'}
+                    </span>
+                    <span className="font-mono-num" style={{ color: 'var(--fm-cyan)' }}>
+                      {hw.cores}T{hw.memoryGb ? ` · ${hw.memoryGb}GB` : ''} · {effectiveTier.toUpperCase()}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1">
+                    {(
+                      [
+                        { id: 'auto' as PerformanceMode, en: 'Auto', bn: 'অটো' },
+                        { id: 'high' as PerformanceMode, en: 'High', bn: 'হাই' },
+                        { id: 'balanced' as PerformanceMode, en: 'Balanced', bn: 'ব্যালেন্সড' },
+                        { id: 'low' as PerformanceMode, en: 'Lite', bn: 'লাইট' },
+                      ] as const
+                    ).map((opt) => {
+                      const active = activeMode === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => onUpdateSettings({ performanceMode: opt.id })}
+                          className="py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer"
+                          style={{
+                            background: active ? 'var(--fm-accent)' : 'var(--fm-surface)',
+                            borderColor: active ? 'var(--fm-accent)' : 'var(--fm-line)',
+                            color: active ? 'var(--fm-accent-text)' : 'var(--fm-muted)',
+                          }}
+                        >
+                          {isBn ? opt.bn : opt.en}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
+
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"

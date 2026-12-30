@@ -94,6 +94,7 @@ import {
   setActiveAuthUserId,
 } from './utils/storage';
 import { loadLiveStateFromIDB, saveLiveStateToIDB } from './utils/idb';
+import { applyPerformanceTierClasses, resolvePerformanceTier } from './utils/performance';
 import { applyTheme, THEMES } from './data/themes';
 import {
   ADHAN_STREAM_URL,
@@ -134,6 +135,7 @@ import { AppUpdatePopup, type AppUpdateNotificationPayload } from './components/
 import { CreatorContentPopup, markCreatorPackSeen } from './components/CreatorContentPopup';
 import { CreatorStudioModal } from './components/CreatorStudioModal';
 import { LibraryHub } from './components/LibraryHub';
+import { DEFAULT_VOCABULARY_PROGRESS, VocabularyHub } from './components/VocabularyHub';
 import { FloatingScroller } from './components/FloatingScroller';
 import { ScientificCalculator } from './components/ScientificCalculator';
 import { DigitalScholarIdCard } from './components/DigitalScholarIdCard';
@@ -325,32 +327,15 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [toggleDesktopSidebar]);
 
-  // 2026 Liquid Glass Cursor Spotlight CSS Variables (zero React re-renders, desktop fine-pointer only)
+  // Hardware-Adaptive Performance Tier (prevents backdrop-blur & full-page repaint lag on i5-4200U / Intel HD)
+  const performanceTier = useMemo(
+    () => resolvePerformanceTier(state.settings.performanceMode, state.settings.reducedMotion),
+    [state.settings.performanceMode, state.settings.reducedMotion]
+  );
+
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    if (!window.matchMedia('(pointer: fine)').matches) return;
-    if (state.settings.reducedMotion) return;
-    let rafId = 0;
-    let lastX = 0;
-    let lastY = 0;
-    const updateVars = () => {
-      rafId = 0;
-      document.documentElement.style.setProperty('--spotlight-x', `${lastX}px`);
-      document.documentElement.style.setProperty('--spotlight-y', `${lastY}px`);
-    };
-    const onMove = (e: MouseEvent) => {
-      lastX = e.clientX;
-      lastY = e.clientY;
-      if (!rafId) {
-        rafId = window.requestAnimationFrame(updateVars);
-      }
-    };
-    window.addEventListener('mousemove', onMove, { passive: true });
-    return () => {
-      window.removeEventListener('mousemove', onMove);
-      if (rafId) window.cancelAnimationFrame(rafId);
-    };
-  }, [state.settings.reducedMotion]);
+    applyPerformanceTierClasses(performanceTier);
+  }, [performanceTier]);
 
   const triggeredAdhanRef = useRef<Set<string>>(new Set());
 
@@ -1943,6 +1928,7 @@ export default function App() {
         snowCursorInteraction={state.settings.snowCursorInteraction !== false}
         snowThickness={state.settings.snowThickness ?? 'medium'}
         snowIntensity={state.settings.snowIntensity ?? 'medium'}
+        performanceTier={performanceTier}
       />
       <CustomCursor enabled={state.settings.customCursorEnabled} />
       <OfflineIndicator language={state.settings.language} />
@@ -2514,6 +2500,7 @@ export default function App() {
               planner: { en: 'Study Planner', bn: 'স্টাডি প্ল্যানার' },
               exam: { en: 'Exam Hall', bn: 'এক্সাম হল' },
               library: { en: 'Digital Library', bn: 'ডিজিটাল লাইব্রেরি' },
+              vocabulary: { en: 'Vocabulary Master', bn: 'ভোকাবুলারি মাস্টার' },
               ai: { en: 'AI Study Tutor', bn: 'এআই স্টাডি টিউটর' },
               life: { en: 'Life & Habits', bn: 'জীবন ও অভ্যাস' },
               challenges: { en: 'Practice & Quiz', bn: 'অনুশীলন ও কুইজ' },
@@ -2985,10 +2972,27 @@ export default function App() {
               language={state.settings.language}
               books={libraryBooks}
               isAdmin={isAdmin}
+              fbUser={fbUser}
+              onRequestSignIn={() => setAuthVisible(true)}
               onOpenCreatorLibraryUpload={() => {
                 setCreatorStudioInitialTab('library');
                 setCreatorStudioOpen(true);
               }}
+            />
+          )}
+
+          {activeNav === 'vocabulary' && (
+            <VocabularyHub
+              language={state.settings.language}
+              progress={state.vocabularyProgress}
+              onUpdateProgress={(updater) =>
+                setState((prev) => ({
+                  ...prev,
+                  vocabularyProgress: updater(
+                    prev.vocabularyProgress || DEFAULT_VOCABULARY_PROGRESS
+                  ),
+                }))
+              }
             />
           )}
 

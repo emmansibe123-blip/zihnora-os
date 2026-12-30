@@ -793,17 +793,43 @@ service cloud.firestore {
         && data.keys().hasOnly(['id', 'ownerUid', 'kind', 'mimeType', 'chunkCount', 'byteSize', 'createdAt'])
         && data.id is string && data.id == mediaId && isValidId(data.id)
         && data.ownerUid is string && data.ownerUid == request.auth.uid && isValidId(data.ownerUid)
-        && data.kind in ['image', 'video']
-        && data.mimeType in ['image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/webm']
-        && data.chunkCount is int && data.chunkCount >= 1 && data.chunkCount <= 12
-        && data.byteSize is int && data.byteSize >= 1 && data.byteSize <= 6000000
+        && data.kind in ['image', 'video', 'pdf', 'document']
+        && data.mimeType in [
+          'image/jpeg', 'image/png', 'image/webp',
+          'video/mp4', 'video/webm', 'application/pdf',
+          'text/plain', 'text/markdown', 'text/csv', 'application/json', 'application/octet-stream'
+        ]
+        && data.chunkCount is int && data.chunkCount >= 1 && data.chunkCount <= 45
+        && data.byteSize is int && data.byteSize >= 1 && data.byteSize <= 20000000
         && data.createdAt == request.time;
+    }
+
+    function isValidUserVaultFile(data, userId, fileId) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'name', 'category', 'mimeType',
+          'byteSize', 'storageUrl', 'transport', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'name', 'category', 'mimeType',
+          'byteSize', 'storageUrl', 'transport', 'pageCount', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == fileId && isValidId(data.id)
+        && data.ownerUid is string && data.ownerUid == userId && isValidId(data.ownerUid)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.category in ['pdf', 'image', 'video', 'document']
+        && data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 120
+        && data.byteSize is int && data.byteSize >= 1 && data.byteSize <= 250000000
+        && data.storageUrl is string && data.storageUrl.size() >= 4 && data.storageUrl.size() <= 2000
+        && data.transport in ['storage', 'firestore']
+        && (!('pageCount' in data) || (data.pageCount is int && data.pageCount >= 1 && data.pageCount <= 10000))
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
     }
 
     function isValidSocialMediaChunk(data) {
       return data.keys().hasAll(['index', 'payload'])
         && data.keys().hasOnly(['index', 'payload'])
-        && data.index is int && data.index >= 0 && data.index < 12
+        && data.index is int && data.index >= 0 && data.index < 45
         && data.payload is string && data.payload.size() >= 1 && data.payload.size() <= 750000;
     }
 
@@ -1104,6 +1130,30 @@ service cloud.firestore {
           );
 
         allow delete: if false;
+      }
+
+      // Personal Cloud File Vault (strictly owner-scoped)
+      match /vaultFiles/{fileId} {
+        allow get, list: if isValidId(fileId) && isOwner(userId);
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId) && isValidId(fileId)
+          && isOwner(userId)
+          && isValidUserVaultFile(incoming(), userId, fileId)
+          && incoming().createdAt == request.time;
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId) && isValidId(fileId)
+          && isOwner(userId)
+          && isValidUserVaultFile(incoming(), userId, fileId)
+          && incoming().id == existing().id
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'pageCount', 'updatedAt']);
+
+        allow delete: if isVerifiedUser()
+          && isValidId(userId) && isValidId(fileId)
+          && isOwner(userId);
       }
     }
 

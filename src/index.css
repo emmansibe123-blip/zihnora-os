@@ -25,8 +25,6 @@
   --fm-ring-inner: radial-gradient(circle at 50% 35%, #1A2A42, #101A2A 72%);
   --fm-overlay-bg: radial-gradient(ellipse at 50% 40%, #14253D, #0B1220 68%);
   --fm-shadow: 0 10px 30px rgba(3, 8, 18, 0.34);
-  --spotlight-x: 50%;
-  --spotlight-y: 30%;
   --fm-spring: cubic-bezier(0.22, 1, 0.36, 1);
   --fm-ease: cubic-bezier(0.16, 1, 0.3, 1);
 }
@@ -43,7 +41,6 @@ html {
 
 body {
   background:
-    radial-gradient(640px circle at var(--spotlight-x) var(--spotlight-y), var(--fm-spotlight-color, rgba(101, 214, 196, 0.07)), transparent 60%),
     radial-gradient(ellipse at 72% -8%, var(--fm-bg-glow-1) 0%, transparent 48%),
     radial-gradient(ellipse at 8% 68%, var(--fm-bg-glow-2) 0%, transparent 44%),
     radial-gradient(ellipse at 88% 85%, var(--fm-bg-glow-3, transparent) 0%, transparent 42%),
@@ -65,10 +62,9 @@ html[data-theme="cyber-matrix"] body {
   background-image:
     linear-gradient(rgba(16, 245, 160, 0.035) 1px, transparent 1px),
     linear-gradient(90deg, rgba(16, 245, 160, 0.035) 1px, transparent 1px),
-    radial-gradient(640px circle at var(--spotlight-x) var(--spotlight-y), var(--fm-spotlight-color, rgba(16, 245, 160, 0.09)), transparent 60%),
     radial-gradient(ellipse at 72% -8%, var(--fm-bg-glow-1) 0%, transparent 48%),
     radial-gradient(ellipse at 8% 68%, var(--fm-bg-glow-2) 0%, transparent 44%);
-  background-size: 48px 48px, 48px 48px, 100% 100%, 100% 100%, 100% 100%;
+  background-size: 48px 48px, 48px 48px, 100% 100%, 100% 100%;
 }
 
 html[data-theme="winter-atmosphere"] .fm-card,
@@ -82,10 +78,9 @@ html.fm-doodle-bg body {
   background-color: var(--fm-bg);
   background-image:
     var(--fm-doodle-pattern),
-    radial-gradient(640px circle at var(--spotlight-x) var(--spotlight-y), var(--fm-spotlight-color, rgba(101, 214, 196, 0.06)), transparent 62%),
     radial-gradient(ellipse at 70% -10%, var(--fm-bg-glow-1) 0%, transparent 42%);
-  background-size: 140px 140px, 100% 100%, 100% 100%;
-  background-repeat: repeat, no-repeat, no-repeat;
+  background-size: 140px 140px, 100% 100%;
+  background-repeat: repeat, no-repeat;
 }
 
 html.fm-doodle-bg .fm-overlay {
@@ -157,25 +152,12 @@ html.fm-doodle-bg .fm-input {
 
 .fm-spotlight-surface {
   position: relative;
-  overflow: hidden;
-}
-
-.fm-spotlight-surface::after {
-  content: "";
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 1;
-  background: radial-gradient(
-    480px circle at var(--spotlight-x) var(--spotlight-y),
-    var(--fm-spotlight-color, rgba(101, 214, 196, 0.06)),
-    transparent 65%
-  );
+  overflow-x: clip;
 }
 
 .fm-blur-panel {
-  backdrop-filter: blur(14px) saturate(115%);
-  -webkit-backdrop-filter: blur(14px) saturate(115%);
+  backdrop-filter: blur(12px) saturate(112%);
+  -webkit-backdrop-filter: blur(12px) saturate(112%);
 }
 
 /* Dynamic Floating Island Pill */
@@ -185,8 +167,35 @@ html.fm-doodle-bg .fm-input {
   box-shadow:
     inset 0 1px 0 var(--fm-specular, rgba(241, 245, 250, 0.08)),
     var(--fm-shadow, 0 12px 28px rgba(0, 0, 0, 0.36));
-  backdrop-filter: blur(14px) saturate(120%);
-  -webkit-backdrop-filter: blur(14px) saturate(120%);
+  backdrop-filter: blur(12px) saturate(115%);
+  -webkit-backdrop-filter: blur(12px) saturate(115%);
+}
+
+/* Adaptive Hardware Performance Tiers for Intel HD Graphics / Low-End Devices */
+html.zihnora-perf-balanced .fm-liquid-glass,
+html.zihnora-perf-balanced .fm-blur-panel,
+html.zihnora-perf-balanced .backdrop-blur-md,
+html.zihnora-perf-balanced .backdrop-blur-sm {
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+html.zihnora-perf-low .fm-liquid-glass,
+html.zihnora-perf-low .fm-blur-panel,
+html.zihnora-perf-low .fm-dynamic-pill,
+html.zihnora-perf-low .backdrop-blur-xs,
+html.zihnora-perf-low .backdrop-blur-sm,
+html.zihnora-perf-low .backdrop-blur-md {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html.zihnora-perf-low .fm-aurora-ribbon {
+  animation: none !important;
+}
+
+html.zihnora-perf-low .fm-kpi-card:hover {
+  transform: none;
 }
 
 @media (max-width: 768px) {
@@ -194,8 +203,8 @@ html.fm-doodle-bg .fm-input {
   .backdrop-blur-xs,
   .backdrop-blur-sm,
   .backdrop-blur-md {
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
   }
   button, input, select, textarea {
     touch-action: manipulation;
@@ -753,3 +762,39 @@ textarea:focus-visible {
     border-color: #cbd5e1 !important;
   }
 }
+
+/* pdf.js v5 TextLayer alignment & crisp text selection */
+.zihnora-pdf-textlayer {
+  position: absolute;
+  text-align: initial;
+  inset: 0;
+  overflow: hidden;
+  opacity: 1;
+  line-height: 1;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  z-index: 2;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.zihnora-pdf-textlayer :is(span, br) {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+}
+
+.zihnora-pdf-textlayer ::selection {
+  background: rgba(56, 189, 248, 0.35);
+  color: transparent;
+}
+
+.zihnora-pdf-textlayer .zihnora-pdf-match {
+  background: rgba(250, 204, 21, 0.45);
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.75);
+}
+

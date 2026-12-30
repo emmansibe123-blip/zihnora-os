@@ -1,8 +1,11 @@
 import 'dotenv/config';
 import crypto from 'crypto';
+import dns from 'dns/promises';
 import express, { type Request, type Response } from 'express';
 import fs from 'fs';
+import net from 'net';
 import path from 'path';
+import { Readable } from 'stream';
 import { fileURLToPath } from 'url';
 import {
   type AssistRequestBody,
@@ -231,6 +234,144 @@ async function startServer() {
     }
 
     res.status(502).json({ error: 'Failed to synthesize male Bengali audio' });
+  });
+
+  function isPrivateOrBlockedIp(ip: string): boolean {
+    if (!net.isIP(ip)) return true;
+    const normalized = ip.toLowerCase();
+    if (
+      normalized === '::1' ||
+      normalized === '::' ||
+      normalized.startsWith('fe80:') ||
+      normalized.startsWith('fc') ||
+      normalized.startsWith('fd')
+    ) {
+      return true;
+    }
+    const ipv4Match = normalized.startsWith('::ffff:') ? normalized.slice(7) : normalized;
+    const parts = ipv4Match.split('.').map(Number);
+    if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+      return net.isIPv6(normalized) ? false : true;
+    }
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    return false;
+  }
+
+  async function validateExternalPdfTarget(rawUrl: string): Promise<URL> {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error('Only HTTP/HTTPS PDF URLs are allowed.');
+    }
+    const host = parsed.hostname.toLowerCase();
+    if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) {
+      throw new Error('Blocked local hostname.');
+    }
+    if (net.isIP(host)) {
+      if (isPrivateOrBlockedIp(host)) throw new Error('Blocked private IP.');
+    } else {
+      const resolved = await dns.lookup(host, { all: true });
+      if (!resolved.length || resolved.some((r) => isPrivateOrBlockedIp(r.address))) {
+        throw new Error('Blocked private DNS target.');
+      }
+    }
+    return parsed;
+  }
+
+  app.get('/api/proxy/pdf', async (req: Request, res: Response) => {
+    const rawParam = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    if (!rawParam || rawParam.length > 2000) {
+      res.status(400).json({ error: 'INVALID_URL' });
+      return;
+    }
+
+    let targetUrlStr = rawParam;
+    const driveMatch = rawParam.match(
+      /drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?(?:export=download&)?id=)([^/?&#]+)/i
+    );
+    if (driveMatch?.[1]) {
+      targetUrlStr = `https://drive.google.com/uc?export=download&id=${driveMatch[1]}`;
+    }
+
+    try {
+      let currentUrl = await validateExternalPdfTarget(targetUrlStr);
+      let upstream: globalThis.Response | null = null;
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 35_000);
+
+      try {
+        for (let hop = 0; hop < 5; hop += 1) {
+          const resp = await fetch(currentUrl.toString(), {
+            method: 'GET',
+            redirect: 'manual',
+            signal: controller.signal,
+            headers: {
+              'User-Agent':
+                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+              Accept: 'application/pdf,application/octet-stream,*/*;q=0.8',
+            },
+          });
+
+          if (resp.status >= 300 && resp.status < 400) {
+            const loc = resp.headers.get('location');
+            if (!loc) {
+              upstream = resp;
+              break;
+            }
+            const nextUrl = new URL(loc, currentUrl);
+            currentUrl = await validateExternalPdfTarget(nextUrl.toString());
+            continue;
+          }
+
+          upstream = resp;
+          break;
+        }
+      } finally {
+        clearTimeout(timeoutId);
+      }
+
+      if (!upstream || !upstream.ok || !upstream.body) {
+        res.status(422).json({ error: 'UPSTREAM_UNAVAILABLE', status: upstream?.status || 502 });
+        return;
+      }
+
+      const contentType = (upstream.headers.get('content-type') || '').toLowerCase();
+      const contentLen = Number(upstream.headers.get('content-length') || '0');
+      if (contentLen > 60 * 1024 * 1024) {
+        res.status(413).json({ error: 'PDF_TOO_LARGE' });
+        return;
+      }
+
+      if (contentType.includes('text/html')) {
+        res.status(422).json({ error: 'HTML_RESPONSE_NOT_PDF' });
+        return;
+      }
+
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', 'inline; filename="document.pdf"');
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      if (contentLen > 0) {
+        res.setHeader('Content-Length', String(contentLen));
+      }
+
+      const nodeStream = Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]);
+      nodeStream.on('error', () => {
+        if (!res.headersSent) res.status(502).end();
+        else res.end();
+      });
+      nodeStream.pipe(res);
+    } catch (err) {
+      if (!res.headersSent) {
+        res.status(422).json({
+          error: 'PROXY_FETCH_FAILED',
+          message: err instanceof Error ? err.message : 'Unable to fetch PDF.',
+        });
+      }
+    }
   });
 
   app.all('/api/*', (_req: Request, res: Response) => {

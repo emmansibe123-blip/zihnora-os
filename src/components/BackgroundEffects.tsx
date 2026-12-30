@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import type { AnimationIntensity, BackgroundEffectType, ThemeId } from '../types';
+import type { AnimationIntensity, BackgroundEffectType, ResolvedPerformanceTier, ThemeId } from '../types';
 import { resolveThemeDefinition } from '../data/themes';
 
 export const SNOW_ACCUM_STORAGE_KEY = 'zihnora_snow_accum_v2';
@@ -268,6 +268,7 @@ interface BackgroundEffectsProps {
   snowCursorInteraction?: boolean;
   snowThickness?: AnimationIntensity;
   snowIntensity?: AnimationIntensity;
+  performanceTier?: ResolvedPerformanceTier;
 }
 
 function hexToRgb(
@@ -368,7 +369,11 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
   snowCursorInteraction = true,
   snowThickness = 'medium',
   snowIntensity = 'medium',
+  performanceTier = 'balanced',
 }) => {
+  const perfDensityScale = performanceTier === 'low' ? 0.45 : performanceTier === 'balanced' ? 0.72 : 1.0;
+  const minFrameMs = performanceTier === 'low' ? 32 : performanceTier === 'balanced' ? 20 : 0;
+  const maxCanvasDpr = performanceTier === 'low' ? 1 : performanceTier === 'balanced' ? 1.25 : 1.5;
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const pointerRef = useRef<{
     x: number;
@@ -444,7 +449,7 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
       width = window.innerWidth;
       height = window.innerHeight;
       isMobile = width < 768;
-      const dpr = Math.min(window.devicePixelRatio || 1, isMobile ? 1.25 : 1.5);
+      const dpr = Math.min(window.devicePixelRatio || 1, isMobile ? Math.min(maxCanvasDpr, 1.25) : maxCanvasDpr);
       canvas.width = Math.floor(width * dpr);
       canvas.height = Math.floor(height * dpr);
       canvas.style.width = `${width}px`;
@@ -466,7 +471,12 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
     let lastStatsEmit = 0;
     let relaxCounter = 0;
     let surfaceIdCounter = 0;
-    let maxSurfaces = isMobile ? 12 : 28;
+    let maxSurfaces =
+      performanceTier === 'low'
+        ? isMobile ? 6 : 12
+        : performanceTier === 'balanced'
+          ? isMobile ? 8 : 16
+          : isMobile ? 12 : 28;
     const VOID_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT', 'IMG', 'BR', 'HR']);
 
     const detachSurfaceHost = (el: HTMLElement, entry?: SurfaceSnow) => {
@@ -641,6 +651,20 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
       hCtx.fillRect(0, 0, 32, 32);
     }
 
+    const pelletSprite = document.createElement('canvas');
+    pelletSprite.width = 24;
+    pelletSprite.height = 24;
+    const pCtx = pelletSprite.getContext('2d');
+    if (pCtx) {
+      const pg = pCtx.createRadialGradient(9, 9, 0, 12, 12, 11);
+      pg.addColorStop(0, theme.isLight ? 'rgba(255,255,255,0.98)' : 'rgba(255,255,255,0.95)');
+      pg.addColorStop(1, theme.isLight ? 'rgba(176,198,224,0.82)' : 'rgba(182,210,240,0.72)');
+      pCtx.beginPath();
+      pCtx.arc(12, 12, 11, 0, Math.PI * 2);
+      pCtx.fillStyle = pg;
+      pCtx.fill();
+    }
+
     const createSurfaceSnow = (
       el: HTMLElement,
       rect: DOMRect,
@@ -753,7 +777,12 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
 
     const scanSurfaces = () => {
       scanScheduled = false;
-      maxSurfaces = isMobile ? 12 : 28;
+      maxSurfaces =
+        performanceTier === 'low'
+          ? isMobile ? 6 : 12
+          : performanceTier === 'balanced'
+            ? isMobile ? 8 : 16
+            : isMobile ? 12 : 28;
       const modalOverlay = document.querySelector('.fixed.inset-0.z-\\[180\\]');
       canvas.style.zIndex = modalOverlay ? '185' : '45';
 
@@ -1194,10 +1223,16 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
     };
 
     let lastTime = performance.now();
+    let lastDrawTime = 0;
 
     const tick = (now: number) => {
       rafId = 0;
       if (paused) return;
+      if (minFrameMs > 0 && now - lastDrawTime < minFrameMs) {
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
+      lastDrawTime = now;
       const dt = Math.min(0.05, Math.max(0.008, (now - lastTime) / 1000));
       lastTime = now;
       const step = dt * 60 * clampedSpeed;
@@ -1322,22 +1357,10 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
         ctx.translate(c.x, c.y);
         ctx.rotate(c.rot);
         ctx.globalAlpha = c.alpha * fade;
-        // Soft clump shading
+        // Soft clump shading via pre-rendered sprite (zero per-frame gradient allocations)
         for (const pel of c.pellets) {
-          const g = ctx.createRadialGradient(
-            pel.ox - pel.r * 0.28,
-            pel.oy - pel.r * 0.28,
-            0,
-            pel.ox,
-            pel.oy,
-            pel.r
-          );
-          g.addColorStop(0, theme.isLight ? 'rgba(255,255,255,0.98)' : 'rgba(255,255,255,0.95)');
-          g.addColorStop(1, theme.isLight ? 'rgba(176,198,224,0.82)' : 'rgba(182,210,240,0.72)');
-          ctx.beginPath();
-          ctx.arc(pel.ox, pel.oy, pel.r, 0, Math.PI * 2);
-          ctx.fillStyle = g;
-          ctx.fill();
+          const diam = pel.r * 2;
+          ctx.drawImage(pelletSprite, pel.ox - pel.r, pel.oy - pel.r, diam, diam);
         }
         ctx.restore();
       }
@@ -1430,7 +1453,7 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
       width = window.innerWidth;
       height = window.innerHeight;
       isMobile = width < 768;
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      const dpr = Math.min(window.devicePixelRatio || 1, maxCanvasDpr);
       canvas.width = Math.floor(width * dpr);
       canvas.height = Math.floor(height * dpr);
       canvas.style.width = `${width}px`;
@@ -1440,7 +1463,7 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
     resize();
 
     const scaleFactor =
-      (clampedDensity / 60) * intensityMultiplier * (isMobile ? 0.52 : 1.0);
+      (clampedDensity / 60) * intensityMultiplier * perfDensityScale * (isMobile ? 0.52 : 1.0);
     const baseAlpha = theme.isLight ? 0.52 : 0.78;
 
     const countMap: Record<Exclude<BackgroundEffectType, 'auto' | 'none' | 'aurora' | 'snowfall'>, number> = {
@@ -1454,9 +1477,28 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
     };
 
     const targetCount = Math.max(
-      12,
+      8,
       Math.min(110, Math.round(countMap[resolvedEffect] * scaleFactor))
     );
+
+    const makeGlowSprite = (rgb: string): HTMLCanvasElement => {
+      const c = document.createElement('canvas');
+      c.width = 32;
+      c.height = 32;
+      const gctx = c.getContext('2d');
+      if (gctx) {
+        const g = gctx.createRadialGradient(16, 16, 0, 16, 16, 16);
+        g.addColorStop(0, `rgba(${rgb}, 0.95)`);
+        g.addColorStop(0.45, `rgba(${rgb}, 0.35)`);
+        g.addColorStop(1, `rgba(${rgb}, 0)`);
+        gctx.fillStyle = g;
+        gctx.fillRect(0, 0, 32, 32);
+      }
+      return c;
+    };
+    const [initAr, initAg, initAb] = accentRgb;
+    const fireflyAccentSprite = makeGlowSprite(`${initAr}, ${initAg}, ${initAb}`);
+    const fireflyGoldSprite = makeGlowSprite('246, 214, 122');
 
     const particles: GenericParticle[] = Array.from({ length: targetCount }, (_, idx) => ({
       x: Math.random() * width,
@@ -1530,10 +1572,16 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
     document.addEventListener('visibilitychange', onVisibility);
 
     let lastTime = performance.now();
+    let lastDrawTime = 0;
 
     const tick = (now: number) => {
       rafId = 0;
       if (paused) return;
+      if (minFrameMs > 0 && now - lastDrawTime < minFrameMs) {
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
+      lastDrawTime = now;
       const dt = Math.min(0.05, Math.max(0.008, (now - lastTime) / 1000));
       lastTime = now;
       const step = dt * 60 * clampedSpeed;
@@ -1687,14 +1735,11 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
 
           const glow = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(p.phase));
           const rad = p.r * 3.4;
-          const grad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, rad);
-          const col = p.shape === 0 ? `${ar}, ${ag}, ${ab}` : '246, 214, 122';
-          grad.addColorStop(0, `rgba(${col}, ${(glow * baseAlpha * 0.85).toFixed(3)})`);
-          grad.addColorStop(1, `rgba(${col}, 0)`);
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, rad, 0, Math.PI * 2);
-          ctx.fillStyle = grad;
-          ctx.fill();
+          const diam = rad * 2;
+          const sprite = p.shape === 0 ? fireflyAccentSprite : fireflyGoldSprite;
+          ctx.globalAlpha = glow * baseAlpha * 0.85;
+          ctx.drawImage(sprite, p.x - rad, p.y - rad, diam, diam);
+          ctx.globalAlpha = 1;
         }
       } else if (resolvedEffect === 'cursor-glow') {
         for (const p of particles) {
@@ -1758,6 +1803,9 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
     accentRgb,
     secondaryRgb,
     theme.isLight,
+    perfDensityScale,
+    minFrameMs,
+    maxCanvasDpr,
   ]);
 
   if (!shouldRender) return null;

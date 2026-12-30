@@ -86,6 +86,8 @@ import {
   detectSubjectFromText,
   getNctbSubjectsForGrade,
 } from '../data/nctbSubjects';
+import { uploadLibraryPdf, formatBytesCompact } from '../socialMedia';
+import { saveResourceFileToIDB } from '../utils/idb';
 
 function downloadUtf8Csv(filename: string, headers: string[], rows: Array<Array<string | number>>) {
   const escapeCell = (val: string | number) => {
@@ -1026,6 +1028,8 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
   const [libFileUrl, setLibFileUrl] = useState('');
   const [libFileDataUrl, setLibFileDataUrl] = useState<string | undefined>(undefined);
   const [libFileName, setLibFileName] = useState('');
+  const [libUploadPct, setLibUploadPct] = useState<number | null>(null);
+  const [libPendingIdbId, setLibPendingIdbId] = useState<string | null>(null);
   const [libSummary, setLibSummary] = useState('');
   const [libNotes, setLibNotes] = useState('');
   const [libSearch, setLibSearch] = useState('');
@@ -2273,28 +2277,83 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
       return;
     }
 
-    if (file.size > 480 * 1024) {
-      setStatusMsg({
-        text: isBn
-          ? '৪৮০ KB-এর বড় PDF সরাসরি ক্লাউডে রাখা যাবে না — অনুগ্রহ করে Google Drive / PDF লিংক দিন অথবা .txt/.md ফাইল দিন।'
-          : 'PDFs over 480KB cannot be stored directly in Firestore. Paste a Google Drive / PDF URL or upload a .txt/.md chapter file.',
-        type: 'error',
-      });
+    if (file.size <= 480 * 1024) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = String(reader.result || '');
+        if (result.length <= 680_000) {
+          setLibFileDataUrl(result);
+          setLibPendingIdbId(null);
+          setStatusMsg({
+            text: isBn ? `${file.name} সরাসরি ক্লাউড আপলোডের জন্য প্রস্তুত!` : `${file.name} ready for direct cloud publish!`,
+            type: 'success',
+          });
+        }
+      };
+      reader.readAsDataURL(file);
       return;
     }
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = String(reader.result || '');
-      if (result.length <= 680_000) {
-        setLibFileDataUrl(result);
+    // Large PDF (up to 50 MB via Firebase Storage or 16.5 MB via Chunked Firestore)
+    setLibFileDataUrl(undefined);
+    setLibPendingIdbId(null);
+
+    if (creatorUser) {
+      setLibUploadPct(5);
+      setStatusMsg({
+        text: isBn
+          ? `${file.name} (${formatBytesCompact(file.size)}) ক্লাউডে আপলোড হচ্ছে...`
+          : `Uploading ${file.name} (${formatBytesCompact(file.size)}) to cloud...`,
+        type: 'success',
+      });
+      try {
+        const uploaded = await uploadLibraryPdf(creatorUser, file, (pct) => {
+          setLibUploadPct(pct);
+        });
+        setLibFileUrl(uploaded.url);
+        setLibUploadPct(null);
         setStatusMsg({
-          text: isBn ? `${file.name} সরাসরি ক্লাউড আপলোডের জন্য প্রস্তুত!` : `${file.name} ready for direct cloud publish!`,
+          text: isBn
+            ? `✓ ${file.name} (${uploaded.sizeMb} MB) ক্লাউডে আপলোড সম্পন্ন! নিচে "ক্লাউডে বই পাবলিশ" চাপুন।`
+            : `✓ ${file.name} (${uploaded.sizeMb} MB) uploaded to cloud! Click Publish below.`,
           type: 'success',
         });
+        return;
+      } catch (err) {
+        setLibUploadPct(null);
+        // Save locally to IndexedDB so user can still attach & read their 362+ page PDF offline
+        try {
+          const saved = await saveResourceFileToIDB(file);
+          if (saved) setLibPendingIdbId(saved.id);
+        } catch {
+          // ignore IDB error
+        }
+        const msg = err instanceof Error ? err.message : String(err || '');
+        setStatusMsg({
+          text: isBn
+            ? `${file.name} (${formatBytesCompact(file.size)}): ${msg.includes('16.5 MB') ? 'ফাইলটি ১৬.৫ MB-এর বেশি এবং Firebase Storage অ্যাক্টিভ নেই — ফাইলটি আপনার ডিভাইসে সেভ করা হয়েছে! অন্যদের জন্য নিচে Google Drive লিংক দিন।' : 'ক্লাউড আপলোড ব্যর্থ হয়েছে — আপনার ডিভাইসে সেভ করা হয়েছে; নিচে Google Drive লিংকও দিতে পারেন।'}`
+            : `${file.name} (${formatBytesCompact(file.size)}): Saved locally to device. Paste a Google Drive link to share with all students.`,
+          type: 'error',
+        });
+        return;
       }
-    };
-    reader.readAsDataURL(file);
+    }
+
+    try {
+      const saved = await saveResourceFileToIDB(file);
+      if (saved) setLibPendingIdbId(saved.id);
+      setStatusMsg({
+        text: isBn
+          ? `${file.name} (${formatBytesCompact(file.size)}) ডিভাইসে লোড হয়েছে! সবার জন্য শেয়ার করতে সাইন-ইন করুন অথবা Google Drive লিংক দিন।`
+          : `${file.name} loaded locally! Sign in or paste a Google Drive link to share online.`,
+        type: 'success',
+      });
+    } catch {
+      setStatusMsg({
+        text: isBn ? 'ফাইল লোড করা যায়নি। Google Drive লিংক ব্যবহার করুন।' : 'Could not load file. Please paste a Google Drive link.',
+        type: 'error',
+      });
+    }
   };
 
   const handlePublishLibraryBook = () => {
@@ -2306,11 +2365,11 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
       });
       return;
     }
-    if (!libFileUrl.trim() && !libFileDataUrl && !libNotes.trim()) {
+    if (!libFileUrl.trim() && !libFileDataUrl && !libNotes.trim() && !libPendingIdbId) {
       setStatusMsg({
         text: isBn
-          ? 'PDF/Drive লিংক, ফাইল আপলোড অথবা পড়ার টেক্সট দিন।'
-          : 'Provide a PDF/Drive link, upload a small PDF, or add readable text.',
+          ? 'PDF ফাইল আপলোড, Google Drive / PDF লিংক অথবা পড়ার টেক্সট দিন।'
+          : 'Upload a PDF file, provide a PDF/Drive link, or add readable text.',
         type: 'error',
       });
       return;
@@ -2321,8 +2380,16 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
       : detectClassGradeFromText(combinedMeta) || libGrade;
     const resolvedSubject = libSubject.trim() || detectSubjectFromText(combinedMeta, resolvedGrade) || 'General';
     const nowMs = Date.now();
+    const bookId = libBookId || `lib-${nowMs}`;
+    if (libPendingIdbId) {
+      try {
+        localStorage.setItem(`zihnora_book_res_${bookId}`, libPendingIdbId);
+      } catch {
+        // ignore
+      }
+    }
     const book: LibraryBook = {
-      id: libBookId || `lib-${nowMs}`,
+      id: bookId,
       title: libTitle.trim(),
       author: libAuthor.trim() || 'NCTB / ZIHNORA',
       classGrade: resolvedGrade,
@@ -2347,6 +2414,7 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
     setLibTitle('');
     setLibFileUrl('');
     setLibFileDataUrl(undefined);
+    setLibPendingIdbId(null);
     setLibFileName('');
     setLibSummary('');
     setLibNotes('');
@@ -3926,15 +3994,33 @@ export const CreatorStudioModal: React.FC<CreatorStudioModalProps> = ({
                 </div>
                 <label className="fm-btn-secondary px-3 py-1.5 text-[11px] font-bold flex items-center gap-1.5 cursor-pointer">
                   <Upload className="w-3.5 h-3.5" style={{ color: 'var(--fm-cyan)' }} />
-                  <span>{isBn ? 'PDF (<=480KB) / .txt/.md আপলোড' : 'Upload PDF / .txt / .md'}</span>
+                  <span>
+                    {libUploadPct !== null
+                      ? isBn
+                        ? `আপলোড হচ্ছে ${libUploadPct}%`
+                        : `Uploading ${libUploadPct}%`
+                      : isBn
+                      ? 'PDF (<=50MB) / .txt আপলোড'
+                      : 'Upload PDF (<=50MB) / .txt'}
+                  </span>
                   <input
                     type="file"
                     accept=".pdf,.txt,.md"
                     onChange={handleLibraryFileSelect}
+                    disabled={libUploadPct !== null}
                     className="hidden"
                   />
                 </label>
               </div>
+
+              {libUploadPct !== null && (
+                <div className="w-full h-1.5 rounded-full overflow-hidden bg-white/10">
+                  <div
+                    className="h-full bg-cyan-400 transition-all duration-300"
+                    style={{ width: `${Math.max(5, libUploadPct)}%` }}
+                  />
+                </div>
+              )}
 
               {libFileName && (
                 <div className="text-[11px] font-semibold" style={{ color: 'var(--fm-green)' }}>
