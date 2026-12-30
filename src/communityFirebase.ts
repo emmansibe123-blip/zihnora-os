@@ -898,10 +898,22 @@ export async function createCommunityPost(
   const cleanHashtags = (payload.hashtags || []).map((h) => h.trim().slice(0, 48)).filter(Boolean).slice(0, 12);
   const cleanMentions = (payload.mentions || []).map((m) => m.trim().slice(0, 48)).filter(Boolean).slice(0, 12);
 
-  const hasVideoMedia = payload.postType === 'video' || cleanMedia.some((m) => m.kind === 'video');
-  if (hasVideoMedia && cleanAudio) {
+  // Prohibit secular instrumental music/DJ songs while 100% allowing halal Nasheed, Gojol, Tilawat & Ahat
+  const prohibitedMusicPatterns = [
+    /\bdj\s*remix\b/i,
+    /\bpop\s*music\b/i,
+    /\brock\s*music\b/i,
+    /\bitem\s*song\b/i,
+    /\bdance\s*track\b/i,
+    /\bdisco\b/i,
+    /\bclub\s*remix\b/i,
+    /\bparty\s*song\b/i,
+    /\bband\s*music\b/i,
+  ];
+  const postCombinedText = `${payload.title} ${payload.content} ${cleanAudio?.title || ''}`;
+  if (prohibitedMusicPatterns.some((pattern) => pattern.test(postCombinedText))) {
     throw new Error(
-      'Copyright Policy Violation: Video posts with attached music are automatically blocked.'
+      'ইসলামিক প্ল্যাটফর্মে বাদ্যযন্ত্র ও অপসংস্কৃতির মিউজিক নিষিদ্ধ। শুধুমাত্র নাশিদ, গজল ও কুরআন তিলাওয়াত অনুমোদিত।'
     );
   }
 
