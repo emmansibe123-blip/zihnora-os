@@ -8,6 +8,7 @@ import {
   Copy,
   History,
   Sigma,
+  Trash2,
   X,
 } from 'lucide-react';
 import type { Language } from '../types';
@@ -368,6 +369,7 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
   const [showHistory, setShowHistory] = useState(false);
   const [copied, setCopied] = useState(false);
   const [isSecond, setIsSecond] = useState(false);
+  const [historyCursor, setHistoryCursor] = useState<number>(-1);
 
   const [history, setHistory] = useState<CalcHistoryItem[]>(() => {
     try {
@@ -422,6 +424,7 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
     setExprInput('');
     setDisplay('0');
     setErrorMsg(null);
+    setHistoryCursor(-1);
   };
 
   const handleToggleSign = () => {
@@ -515,8 +518,35 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
   useEffect(() => {
     if (!isOpen || tab !== 'sci') return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+        return;
+      }
       const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      const inInput = Boolean(target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA'));
+      if (e.key === 'ArrowUp' && history.length > 0) {
+        e.preventDefault();
+        const nextIdx = Math.min(history.length - 1, historyCursor + 1);
+        setHistoryCursor(nextIdx);
+        setExprInput(history[nextIdx].expression);
+        setErrorMsg(null);
+        return;
+      }
+      if (e.key === 'ArrowDown' && history.length > 0) {
+        e.preventDefault();
+        if (historyCursor <= 0) {
+          setHistoryCursor(-1);
+          setExprInput('');
+        } else {
+          const nextIdx = historyCursor - 1;
+          setHistoryCursor(nextIdx);
+          setExprInput(history[nextIdx].expression);
+        }
+        setErrorMsg(null);
+        return;
+      }
+      if (inInput) return;
       if ((e.key >= '0' && e.key <= '9') || '+-*/().^%'.includes(e.key)) {
         appendToken(e.key === '*' ? '×' : e.key === '/' ? '÷' : e.key);
       } else if (e.key === 'Enter' || e.key === '=') {
@@ -525,8 +555,9 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
       } else if (e.key === 'Backspace') {
         setErrorMsg(null);
         setExprInput((p) => p.slice(0, -1));
-      } else if (e.key === 'Escape') {
-        onClose();
+      } else if (e.key === 'Delete') {
+        e.preventDefault();
+        handleClearAll();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -703,22 +734,36 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
               </div>
             ) : (
               history.map((h) => (
-                <button
+                <div
                   key={h.id}
-                  type="button"
-                  onClick={() => {
-                    setExprInput(h.result);
-                    setDisplay(h.result);
-                    setErrorMsg(null);
-                    setShowHistory(false);
-                    setTab('sci');
-                  }}
-                  className="w-full p-3 rounded-xl border text-right cursor-pointer block transition-colors hover:border-[var(--fm-accent)]"
+                  className="w-full p-2.5 rounded-xl border flex items-center justify-between gap-2 transition-colors hover:border-[var(--fm-accent)]"
                   style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}
                 >
-                  <div className="text-[11px] font-mono-num" style={{ color: 'var(--fm-muted)' }}>{h.expression}</div>
-                  <div className="text-sm font-extrabold font-mono-num" style={{ color: 'var(--fm-accent)' }}>= {h.result}</div>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => setHistory((prev) => prev.filter((item) => item.id !== h.id))}
+                    className="p-1.5 rounded-lg cursor-pointer shrink-0 hover:opacity-80"
+                    style={{ color: 'var(--fm-muted)' }}
+                    title={isBn ? 'হিস্ট্রি থেকে মুছুন' : 'Delete entry'}
+                    aria-label="Delete calculation entry"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExprInput(h.expression);
+                      setDisplay(h.result);
+                      setErrorMsg(null);
+                      setShowHistory(false);
+                      setTab('sci');
+                    }}
+                    className="flex-1 text-right cursor-pointer min-w-0"
+                  >
+                    <div className="text-[11px] font-mono-num truncate" style={{ color: 'var(--fm-muted)' }}>{h.expression}</div>
+                    <div className="text-sm font-extrabold font-mono-num" style={{ color: 'var(--fm-accent)' }}>= {h.result}</div>
+                  </button>
+                </div>
               ))
             )}
           </div>
@@ -944,6 +989,10 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
                 </div>
               </div>
             )}
+            <div className="hidden sm:flex items-center justify-between text-[10px] pt-1 px-0.5" style={{ color: 'var(--fm-muted)' }}>
+              <span>{isBn ? 'কীবোর্ড: 0–9 + − × ÷ · Enter: হিসাব · Del: AC' : 'Keyboard: 0–9 + − * / · Enter: = · Del: Clear'}</span>
+              <span>{isBn ? '↑/↓: হিস্ট্রি · Esc: বন্ধ' : '↑/↓: History · Esc: Close'}</span>
+            </div>
           </div>
         ) : tab === 'base' ? (
           <div className="p-4 space-y-3">

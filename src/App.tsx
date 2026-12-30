@@ -5,6 +5,7 @@ import {
   Award,
   Bell,
   BookOpen,
+  Calculator,
   CheckCheck,
   ClipboardCheck,
   Command,
@@ -135,6 +136,7 @@ import { LibraryHub } from './components/LibraryHub';
 import { FloatingScroller } from './components/FloatingScroller';
 import { ScientificCalculator } from './components/ScientificCalculator';
 import { DigitalScholarIdCard } from './components/DigitalScholarIdCard';
+import { BackgroundEffects } from './components/BackgroundEffects';
 import { triggerCelebrateConfetti } from './utils/confetti';
 import { onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
 import {
@@ -1910,7 +1912,17 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col md:flex-row">
+    <div className="min-h-screen flex flex-col md:flex-row relative">
+      <BackgroundEffects
+        themeId={state.settings.theme}
+        enabled={state.settings.bgAnimationEnabled !== false && state.settings.animationsEnabled !== false}
+        effect={state.settings.bgAnimationEffect ?? 'auto'}
+        intensity={state.settings.bgAnimationIntensity ?? 'medium'}
+        density={state.settings.bgParticleDensity ?? 60}
+        speed={state.settings.bgAnimationSpeed ?? 1}
+        reducedMotion={Boolean(state.settings.reducedMotion)}
+        customAccentHex={state.settings.customAccentHex}
+      />
       <CustomCursor enabled={state.settings.customCursorEnabled} />
       <OfflineIndicator language={state.settings.language} />
 
@@ -2100,8 +2112,8 @@ export default function App() {
         onCloseDesktop={() => setDesktopSidebarOpen(false)}
       />
 
-      <div className="flex-1 min-w-0 flex flex-col">
-        {/* Desktop Top Utility Bar (always accessible for Sidebar toggle, Live Updates & Notifications) */}
+      <div className="relative z-10 flex-1 min-w-0 flex flex-col">
+        {/* Desktop Top Utility Bar (always accessible for Sidebar toggle, Calculator, Theme Studio & Notifications) */}
         <div
           className="no-print hidden md:flex items-center justify-between gap-3 px-6 py-2.5 border-b backdrop-blur-md sticky top-0 z-20"
           style={{
@@ -2129,7 +2141,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => window.dispatchEvent(new CustomEvent('zihnora:open-whats-new'))}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer transition-colors hover:opacity-90 whitespace-nowrap"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer transition-colors hover:border-[var(--fm-accent)] whitespace-nowrap"
               style={{
                 background: 'var(--fm-input)',
                 borderColor: 'var(--fm-line)',
@@ -2164,6 +2176,20 @@ export default function App() {
                 </span>
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => setCalcOpen(true)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer transition-colors hover:border-[var(--fm-accent)] whitespace-nowrap"
+              style={{
+                background: 'var(--fm-surface-2)',
+                borderColor: 'var(--fm-line)',
+                color: 'var(--fm-cyan)',
+              }}
+              title={isBn ? 'স্মার্ট ক্যালকুলেটর খুলুন' : 'Open Calculator'}
+            >
+              <Calculator className="w-3.5 h-3.5" />
+              <span>{isBn ? 'ক্যালকুলেটর' : 'Calculator'}</span>
+            </button>
             <button
               type="button"
               onClick={() => setNotifDrawerOpen(true)}
@@ -2231,6 +2257,16 @@ export default function App() {
                   {unreadNotifCount}
                 </span>
               )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setCalcOpen(true)}
+              className="fm-btn-secondary p-2 cursor-pointer"
+              style={{ color: 'var(--fm-cyan)' }}
+              aria-label="Calculator"
+              title={isBn ? 'ক্যালকুলেটর' : 'Calculator'}
+            >
+              <Calculator className="w-4 h-4" />
             </button>
             <button
               type="button"

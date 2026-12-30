@@ -16,22 +16,34 @@ export type NavSection =
   | 'settings';
 
 export type ThemeId =
+  | 'midnight-blue'
+  | 'aurora-dreams'
+  | 'winter-atmosphere'
+  | 'cosmic-universe'
+  | 'cyber-matrix'
+  | 'enchanted-forest'
+  | 'neural-network'
   | 'doodle-cream'
   | 'doodle-charcoal'
-  | 'obsidian-graphite'
-  | 'nordic-slate'
-  | 'matcha-botanical'
-  | 'royal-madinah'
-  | 'espresso-leather'
-  | 'arctic-mist'
-  | 'midnight-blue'
   | 'apple-light'
-  | 'aurora-purple'
-  | 'emerald-focus'
-  | 'warm-sunset'
-  | 'cyber-neon'
-  | 'ocean-glass'
-  | 'warm-paper';
+  | 'royal-madinah'
+  | 'obsidian-graphite'
+  | 'ocean-glass';
+
+export type BackgroundEffectType =
+  | 'auto'
+  | 'none'
+  | 'snowfall'
+  | 'aurora'
+  | 'cosmic'
+  | 'neural'
+  | 'geometric'
+  | 'rain'
+  | 'fireflies'
+  | 'shooting-stars'
+  | 'cursor-glow';
+
+export type AnimationIntensity = 'low' | 'medium' | 'high';
 
 export type ChallengeCategory = 'Random' | 'Mathematics' | 'English' | 'IQ';
 export type ChallengeDifficulty = 'Easy' | 'Medium' | 'Advanced' | 'Very Hard' | 'Expert';
@@ -549,6 +561,11 @@ export interface Settings {
   skyPhaseOverride: SkyPhase;
   doodlePattern?: boolean;
   doodleOpacity?: number;
+  bgAnimationEnabled?: boolean;
+  bgAnimationEffect?: BackgroundEffectType;
+  bgAnimationIntensity?: AnimationIntensity;
+  bgParticleDensity?: number;
+  bgAnimationSpeed?: number;
   dashboardWidgets: DashboardWidgetPrefs;
 }
 

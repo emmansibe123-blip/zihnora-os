@@ -413,6 +413,38 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     <button
                       type="button"
                       onClick={() => {
+                        onSelectTheme('midnight-blue');
+                        setThemePopoverOpen(false);
+                      }}
+                      className="px-2 py-2 rounded-xl border text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all"
+                      style={{
+                        background: currentTheme === 'midnight-blue' ? 'var(--fm-accent-soft)' : 'var(--fm-input)',
+                        borderColor: currentTheme === 'midnight-blue' ? 'var(--fm-accent)' : 'var(--fm-line)',
+                        color: currentTheme === 'midnight-blue' ? 'var(--fm-accent)' : 'var(--fm-text)',
+                      }}
+                    >
+                      <Moon className="w-3.5 h-3.5" />
+                      <span>{isBn ? 'মিডনাইট' : 'Midnight'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelectTheme('aurora-dreams');
+                        setThemePopoverOpen(false);
+                      }}
+                      className="px-2 py-2 rounded-xl border text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all"
+                      style={{
+                        background: currentTheme === 'aurora-dreams' ? 'var(--fm-accent-soft)' : 'var(--fm-input)',
+                        borderColor: currentTheme === 'aurora-dreams' ? 'var(--fm-accent)' : 'var(--fm-line)',
+                        color: currentTheme === 'aurora-dreams' ? 'var(--fm-accent)' : 'var(--fm-text)',
+                      }}
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>{isBn ? 'অরোরা' : 'Aurora'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
                         onSelectTheme('doodle-cream');
                         if (!doodlePattern && onToggleDoodlePattern) onToggleDoodlePattern();
                         setThemePopoverOpen(false);
@@ -442,7 +474,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       }}
                     >
                       <Moon className="w-3.5 h-3.5" />
-                      <span>{isBn ? 'চারকোল ডার্ক' : 'Dark'}</span>
+                      <span>{isBn ? 'চারকোল' : 'Charcoal'}</span>
                     </button>
                   </div>
                 )}

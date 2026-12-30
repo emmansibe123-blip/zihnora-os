@@ -925,8 +925,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
 
       {/* Organized 2-Zone Bento Hero: Focus Cockpit (Left) · Salah, Weather, Live Exam & Quick Actions (Right) */}
-      <section className="fm-hero p-4 sm:p-6">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-stretch">
+      <section className="fm-hero p-5 sm:p-7">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-stretch">
           {/* Left Zone: Greeting, ZIHNORA Title & Primary Daily Focus Ring */}
           <div className="lg:col-span-7 flex flex-col justify-between gap-4">
             <div className="space-y-1.5">
@@ -947,7 +947,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               </div>
 
               <h1
-                className={`font-display text-xl sm:text-2xl font-extrabold leading-snug ${isBn ? 'tracking-normal' : 'tracking-tight'}`}
+                className={`font-display text-xl sm:text-[26px] font-extrabold leading-snug ${isBn ? 'tracking-normal' : 'tracking-tight'}`}
                 style={{ color: 'var(--fm-text)' }}
               >
                 <span style={{ color: 'var(--fm-cyan)' }}>ZIHNORA</span>
@@ -983,8 +983,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
             {/* Circular Conic Progress Ring + Focus Action */}
             <div
-              className="p-4 sm:p-5 rounded-2xl border flex flex-col sm:flex-row items-center gap-4"
-              style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}
+              className="p-4 sm:p-5 rounded-2xl border flex flex-col sm:flex-row items-center gap-4 shadow-sm"
+              style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
             >
               <div className="flex items-center gap-4 w-full sm:w-auto">
                 <div
@@ -1244,7 +1244,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
             </div>
 
             {/* Uniform Quick Shortcuts Row */}
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => onNavigate('library')}
@@ -1260,6 +1260,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
               >
                 <Sparkles className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--fm-accent)' }} />
                 <span>{isBn ? 'এআই টিউটর' : 'AI Tutor'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('settings')}
+                className="fm-btn-secondary flex-1 py-2 px-2.5 text-xs flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                title={isBn ? 'থিম স্টুডিও ও ব্যাকগ্রাউন্ড ইফেক্ট' : 'Theme Studio & Effects'}
+              >
+                <Layers className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--fm-gold)' }} />
+                <span>{isBn ? 'থিম স্টুডিও' : 'Themes'}</span>
               </button>
               {isAdmin && onOpenCreatorStudio && (
                 <button
@@ -1344,12 +1353,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
       {/* 4 KPI Cards (Uniform Row Height on Desktop & Mobile) */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="fm-card fm-kpi-card p-3.5 sm:p-5 flex flex-col justify-between min-h-[108px] sm:min-h-[124px]">
-          <div className="flex items-center justify-between text-[11px] sm:text-xs font-semibold gap-1.5" style={{ color: 'var(--fm-muted)' }}>
+        <div className="fm-card fm-kpi-card p-4 sm:p-5 flex flex-col justify-between min-h-[116px] sm:min-h-[128px]">
+          <div className="flex items-center justify-between text-[11px] sm:text-xs font-semibold gap-2" style={{ color: 'var(--fm-muted)' }}>
             <span className="truncate">{isBn ? 'আজকের ফোকাস' : "Today's Focus"}</span>
-            <Clock className="w-4 h-4 shrink-0" style={{ color: 'var(--fm-accent)' }} />
+            <span className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0" style={{ background: 'var(--fm-accent-soft)', color: 'var(--fm-accent)' }}>
+              <Clock className="w-3.5 h-3.5" />
+            </span>
           </div>
-          <div className="mt-2 font-mono-num text-xl sm:text-3xl font-extrabold">
+          <div className="mt-2 font-mono-num tabular-nums text-xl sm:text-3xl font-extrabold">
             {formatFocusDuration(todayStats.focusMinutes, isBn)}
           </div>
           <div className="mt-2.5 h-1.5 w-full rounded-full overflow-hidden" style={{ background: 'var(--fm-line)' }}>
@@ -1357,25 +1368,29 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </div>
         </div>
 
-        <div className="fm-card fm-kpi-card p-3.5 sm:p-5 flex flex-col justify-between min-h-[108px] sm:min-h-[124px]">
-          <div className="flex items-center justify-between text-[11px] sm:text-xs font-semibold gap-1.5" style={{ color: 'var(--fm-muted)' }}>
+        <div className="fm-card fm-kpi-card p-4 sm:p-5 flex flex-col justify-between min-h-[116px] sm:min-h-[128px]">
+          <div className="flex items-center justify-between text-[11px] sm:text-xs font-semibold gap-2" style={{ color: 'var(--fm-muted)' }}>
             <span className="truncate">{isBn ? 'ধারাবাহিক স্ট্রিক' : 'Study Streak'}</span>
-            <Flame className="w-4 h-4 shrink-0" style={{ color: 'var(--fm-gold)' }} />
+            <span className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0" style={{ background: 'rgba(232, 201, 138, 0.14)', color: 'var(--fm-gold)' }}>
+              <Flame className="w-3.5 h-3.5" />
+            </span>
           </div>
-          <div className="mt-2 font-mono-num text-xl sm:text-3xl font-extrabold">
+          <div className="mt-2 font-mono-num tabular-nums text-xl sm:text-3xl font-extrabold">
             {streak} <span className="text-xs sm:text-sm font-semibold" style={{ color: 'var(--fm-muted)' }}>{isBn ? 'দিন' : 'days'}</span>
           </div>
-          <div className="mt-1.5 text-[11px] sm:text-xs font-mono-num truncate" style={{ color: 'var(--fm-muted)' }}>
+          <div className="mt-1.5 text-[11px] sm:text-xs font-mono-num tabular-nums truncate" style={{ color: 'var(--fm-muted)' }}>
             {isBn ? `${todayStats.cycles}টি পূর্ণ সাইকেল` : `${todayStats.cycles} cycles today`}
           </div>
         </div>
 
-        <div className="fm-card fm-kpi-card p-3.5 sm:p-5 flex flex-col justify-between min-h-[108px] sm:min-h-[124px]">
-          <div className="flex items-center justify-between text-[11px] sm:text-xs font-semibold gap-1.5" style={{ color: 'var(--fm-muted)' }}>
+        <div className="fm-card fm-kpi-card p-4 sm:p-5 flex flex-col justify-between min-h-[116px] sm:min-h-[128px]">
+          <div className="flex items-center justify-between text-[11px] sm:text-xs font-semibold gap-2" style={{ color: 'var(--fm-muted)' }}>
             <span className="truncate">{isBn ? 'আজকের সালাত' : "Today's Salah"}</span>
-            <MoonStar className="w-4 h-4 shrink-0" style={{ color: 'var(--fm-green)' }} />
+            <span className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0" style={{ background: 'rgba(90, 216, 166, 0.14)', color: 'var(--fm-green)' }}>
+              <MoonStar className="w-3.5 h-3.5" />
+            </span>
           </div>
-          <div className="mt-2 font-mono-num text-xl sm:text-3xl font-extrabold">
+          <div className="mt-2 font-mono-num tabular-nums text-xl sm:text-3xl font-extrabold">
             {completedSalahCount}<span className="text-base sm:text-lg" style={{ color: 'var(--fm-muted)' }}>/5</span>
           </div>
           <button
@@ -1389,14 +1404,16 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </button>
         </div>
 
-        <div className="fm-card fm-kpi-card p-3.5 sm:p-5 flex flex-col justify-between min-h-[108px] sm:min-h-[124px]">
-          <div className="flex items-center justify-between text-[11px] sm:text-xs font-semibold gap-1.5" style={{ color: 'var(--fm-muted)' }}>
+        <div className="fm-card fm-kpi-card p-4 sm:p-5 flex flex-col justify-between min-h-[116px] sm:min-h-[128px]">
+          <div className="flex items-center justify-between text-[11px] sm:text-xs font-semibold gap-2" style={{ color: 'var(--fm-muted)' }}>
             <span className="truncate">{isBn ? 'আসন্ন পরীক্ষা' : 'Nearest Exam'}</span>
-            <CalendarClock className="w-4 h-4 shrink-0" style={{ color: 'var(--fm-cyan)' }} />
+            <span className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0" style={{ background: 'rgba(142, 169, 255, 0.14)', color: 'var(--fm-cyan)' }}>
+              <CalendarClock className="w-3.5 h-3.5" />
+            </span>
           </div>
           {nearestExam ? (
             <>
-              <div className="mt-2 font-mono-num text-xl sm:text-3xl font-extrabold">
+              <div className="mt-2 font-mono-num tabular-nums text-xl sm:text-3xl font-extrabold">
                 {daysUntilDate(nearestExam.examDate)} <span className="text-xs sm:text-sm font-semibold" style={{ color: 'var(--fm-muted)' }}>{isBn ? 'দিন' : 'days'}</span>
               </div>
               <div className="mt-1.5 text-[11px] sm:text-xs truncate" style={{ color: 'var(--fm-muted)' }}>

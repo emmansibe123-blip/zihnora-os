@@ -295,6 +295,11 @@ export const DEFAULT_SETTINGS: Settings = {
   skyPhaseOverride: 'auto',
   doodlePattern: true,
   doodleOpacity: 0.22,
+  bgAnimationEnabled: true,
+  bgAnimationEffect: 'auto',
+  bgAnimationIntensity: 'medium',
+  bgParticleDensity: 60,
+  bgAnimationSpeed: 1,
   dashboardWidgets: { ...DEFAULT_DASHBOARD_WIDGETS },
 };
 
@@ -553,9 +558,41 @@ export function mergeWithDefaults(parsed: Partial<FocusmateState>): FocusmateSta
     ? existingSchedules
     : [createAutoFajrSchedule(salahSettings), ...existingSchedules];
 
+  const rawTheme = String(parsed.settings?.theme ?? DEFAULT_SETTINGS.theme);
+  const LEGACY_THEME_MAP: Record<string, Settings['theme']> = {
+    'nordic-slate': 'apple-light',
+    'warm-paper': 'doodle-cream',
+    'matcha-botanical': 'enchanted-forest',
+    'emerald-focus': 'enchanted-forest',
+    'espresso-leather': 'royal-madinah',
+    'warm-sunset': 'royal-madinah',
+    'arctic-mist': 'winter-atmosphere',
+    'aurora-purple': 'aurora-dreams',
+    'cyber-neon': 'cyber-matrix',
+  };
+  const VALID_THEME_SET = new Set<string>([
+    'midnight-blue',
+    'aurora-dreams',
+    'winter-atmosphere',
+    'cosmic-universe',
+    'cyber-matrix',
+    'enchanted-forest',
+    'neural-network',
+    'doodle-cream',
+    'doodle-charcoal',
+    'apple-light',
+    'royal-madinah',
+    'obsidian-graphite',
+    'ocean-glass',
+  ]);
+  const resolvedTheme: Settings['theme'] = VALID_THEME_SET.has(rawTheme)
+    ? (rawTheme as Settings['theme'])
+    : LEGACY_THEME_MAP[rawTheme] ?? 'midnight-blue';
+
   const mergedSettings: Settings = {
     ...DEFAULT_SETTINGS,
     ...(parsed.settings ?? {}),
+    theme: resolvedTheme,
     unlockedBatches: Array.isArray(parsed.settings?.unlockedBatches)
       ? parsed.settings.unlockedBatches.filter(
           (code) => String(code).trim().toUpperCase() !== 'ZHN-ACS26'

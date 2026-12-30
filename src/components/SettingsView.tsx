@@ -27,6 +27,8 @@ import { motion } from 'motion/react';
 import type {
   AcademicLevel,
   AcademicMode,
+  AnimationIntensity,
+  BackgroundEffectType,
   ChallengeCategory,
   ChallengeDifficulty,
   FocusModeType,
@@ -40,7 +42,9 @@ import {
   LIGHT_STUDY_DOODLE_URI,
   THEMES,
   resolveSalahSkyPhase,
+  resolveThemeDefinition,
 } from '../data/themes';
+import { BACKGROUND_EFFECT_OPTIONS } from './BackgroundEffects';
 import { BATCH_CATALOG, getAllBatches, hashPasscode, matchBatchCode, setActiveAuthUserId } from '../utils/storage';
 import { ZIHNORA_VERSION } from '../data/version';
 import { playChime, requestNotificationPermission, showBrowserNotification } from '../utils/audio';
@@ -111,16 +115,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [notifPerm, setNotifPerm] = useState<string>(() =>
     typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported'
   );
-  const [themeFilter, setThemeFilter] = useState<'all' | 'realistic' | 'light' | 'dark'>('all');
+  const [themeFilter, setThemeFilter] = useState<'all' | 'studio' | 'classic' | 'light' | 'dark'>('all');
 
   const activeSky = resolveSalahSkyPhase(new Date(), state.salahSettings, s.skyPhaseOverride ?? 'auto');
-  const activeTheme = THEMES.find((t) => t.id === s.theme) ?? THEMES.find((t) => t.id === 'midnight-blue') ?? THEMES[0];
+  const activeTheme = resolveThemeDefinition(s.theme);
   const filteredThemes = THEMES.filter((theme) => {
-    if (themeFilter === 'realistic') return theme.category === 'realistic';
+    if (themeFilter === 'studio') return theme.category === 'studio';
+    if (themeFilter === 'classic') return theme.category === 'classic';
     if (themeFilter === 'light') return theme.isLight;
     if (themeFilter === 'dark') return !theme.isLight;
     return true;
   });
+  const bgAnimEnabled = s.bgAnimationEnabled !== false && s.animationsEnabled !== false;
+  const bgEffect = s.bgAnimationEffect ?? 'auto';
+  const resolvedEffectId = bgEffect === 'auto' ? activeTheme.defaultEffect : bgEffect;
+  const bgIntensity: AnimationIntensity = s.bgAnimationIntensity ?? 'medium';
+  const bgDensity = typeof s.bgParticleDensity === 'number' ? s.bgParticleDensity : 60;
+  const bgSpeed = typeof s.bgAnimationSpeed === 'number' ? s.bgAnimationSpeed : 1;
   const brandTitle = 'ZIHNORA';
 
   React.useEffect(() => {
@@ -302,11 +313,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </h2>
             <p className="text-xs mt-0.5" style={{ color: 'var(--fm-muted)' }}>
               {isBn
-                ? `${THEMES.length}টি থিম (স্টাডি ডুডল ও ৬টি রিয়ালিস্টিক ম্যাটেরিয়াল থিমসহ) ও লাইভ প্রিভিউ`
-                : `${THEMES.length} themes including Study & Productivity Doodle & realistic material themes`}
+                ? `থিম স্টুডিও (৭টি প্রিমিয়াম থিম + ৬টি জনপ্রিয় ক্লাসিক থিম) ও লাইভ ব্যাকগ্রাউন্ড ইফেক্ট`
+                : `Theme Studio (7 Signature Themes + 6 Curated Classics) with Live Background Effects`}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateSettings({
+                  theme: 'midnight-blue',
+                  customAccentHex: null,
+                  bgAnimationEnabled: true,
+                  bgAnimationEffect: 'auto',
+                  bgAnimationIntensity: 'medium',
+                  bgParticleDensity: 60,
+                  bgAnimationSpeed: 1,
+                })
+              }
+              className="fm-btn-secondary px-3 py-2 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              title={isBn ? 'ডিফল্ট মিডনাইট প্রিমিয়াম থিমে ফিরুন' : 'Reset to Midnight Premium default'}
+            >
+              <RotateCcw className="w-3.5 h-3.5" style={{ color: 'var(--fm-accent)' }} />
+              <span>{isBn ? 'ডিফল্ট থিম' : 'Reset Default'}</span>
+            </button>
             <button
               type="button"
               onClick={() => onUpdateSettings({ doodlePattern: !(s.doodlePattern !== false) })}
@@ -529,10 +559,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           >
             {(
               [
-                { id: 'all' as const, labelBn: `সব থিম (${THEMES.length})`, labelEn: `All (${THEMES.length})` },
-                { id: 'realistic' as const, labelBn: 'ডুডল ও রিয়ালিস্টিক', labelEn: 'Doodle & Studio' },
-                { id: 'light' as const, labelBn: 'ডে-লাইট ও ক্রিম', labelEn: 'Daylight & Cream' },
-                { id: 'dark' as const, labelBn: 'ডার্ক ও চারকোল', labelEn: 'Nocturnal Dark' },
+                { id: 'all' as const, labelBn: `সব (${THEMES.length})`, labelEn: `All (${THEMES.length})` },
+                { id: 'studio' as const, labelBn: 'থিম স্টুডিও (৭)', labelEn: 'Theme Studio (7)' },
+                { id: 'classic' as const, labelBn: 'জনপ্রিয় ক্লাসিক (৬)', labelEn: 'Curated Classics (6)' },
+                { id: 'dark' as const, labelBn: 'ডার্ক', labelEn: 'Dark' },
+                { id: 'light' as const, labelBn: 'লাইট', labelEn: 'Light' },
               ]
             ).map((tab) => {
               const active = themeFilter === tab.id;
@@ -561,7 +592,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {/* Realistic UI Preview Theme Grid */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
           {filteredThemes.map((theme) => {
-            const active = s.theme === theme.id;
+            const active = activeTheme.id === theme.id;
             const tv = theme.vars;
             return (
               <button
@@ -581,7 +612,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   style={{
                     backgroundColor: tv['--fm-bg'],
                     backgroundImage:
-                      theme.hasDoodle || s.doodlePattern !== false
+                      theme.hasDoodle
                         ? theme.isLight
                           ? LIGHT_STUDY_DOODLE_URI
                           : DARK_STUDY_DOODLE_URI
@@ -649,18 +680,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <div className="min-w-0">
                     <div className="font-display text-sm font-extrabold flex items-center gap-1.5 truncate">
                       <span className="truncate">{isBn ? theme.nameBn : theme.name}</span>
-                      {theme.category === 'realistic' && (
-                        <span
-                          className="text-[10px] font-bold px-1.5 py-0.5 rounded border shrink-0"
-                          style={{
-                            borderColor: 'var(--fm-line)',
-                            background: 'var(--fm-surface)',
-                            color: 'var(--fm-cyan)',
-                          }}
-                        >
-                          {isBn ? 'রিয়ালিস্টিক' : 'Studio'}
-                        </span>
-                      )}
+                      <span
+                        className="text-[10px] font-bold px-1.5 py-0.5 rounded border shrink-0"
+                        style={{
+                          borderColor: 'var(--fm-line)',
+                          background: 'var(--fm-surface)',
+                          color: theme.category === 'studio' ? 'var(--fm-accent)' : 'var(--fm-cyan)',
+                        }}
+                      >
+                        {theme.category === 'studio'
+                          ? isBn ? 'স্টুডিও' : 'Studio'
+                          : isBn ? 'ক্লাসিক' : 'Classic'}
+                      </span>
                     </div>
                     <p className="text-[11px] mt-1 line-clamp-2 leading-snug" style={{ color: 'var(--fm-muted)' }}>
                       {isBn ? theme.descriptionBn : theme.description}
@@ -680,6 +711,132 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </button>
             );
           })}
+        </div>
+
+        {/* Background Animations & Atmospheric Effects Controls */}
+        <div
+          className="p-4 sm:p-5 rounded-2xl border space-y-4"
+          style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="text-sm font-display font-extrabold flex items-center gap-2" style={{ color: 'var(--fm-accent)' }}>
+                <Sparkles className="w-4 h-4" />
+                <span>{isBn ? 'ব্যাকগ্রাউন্ড অ্যানিমেশন ও ইফেক্ট কন্ট্রোল' : 'Background Animations & Effects'}</span>
+              </div>
+              <p className="text-[11px] mt-0.5" style={{ color: 'var(--fm-muted)' }}>
+                {isBn
+                  ? `সক্রিয় ইফেক্ট: ${BACKGROUND_EFFECT_OPTIONS.find((o) => o.id === resolvedEffectId)?.labelBn ?? resolvedEffectId} · ট্যাব লুকালে স্বয়ংক্রিয়ভাবে পজ হয়`
+                  : `Active Effect: ${BACKGROUND_EFFECT_OPTIONS.find((o) => o.id === resolvedEffectId)?.labelEn ?? resolvedEffectId} · Auto-pauses when tab is hidden`}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateSettings({
+                  bgAnimationEnabled: !bgAnimEnabled,
+                  animationsEnabled: !bgAnimEnabled ? true : s.animationsEnabled,
+                })
+              }
+              className="px-3.5 py-1.5 rounded-xl border text-xs font-bold cursor-pointer shrink-0 transition-colors"
+              style={{
+                background: bgAnimEnabled ? 'var(--fm-accent)' : 'var(--fm-surface)',
+                borderColor: bgAnimEnabled ? 'var(--fm-accent)' : 'var(--fm-line)',
+                color: bgAnimEnabled ? 'var(--fm-accent-text)' : 'var(--fm-muted)',
+              }}
+            >
+              {bgAnimEnabled ? (isBn ? 'অ্যানিমেশন চালু (ON)' : 'Animations: ON') : (isBn ? 'অ্যানিমেশন বন্ধ (OFF)' : 'Animations: OFF')}
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
+            {BACKGROUND_EFFECT_OPTIONS.map((opt) => {
+              const selected = bgEffect === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() =>
+                    onUpdateSettings({
+                      bgAnimationEffect: opt.id as BackgroundEffectType,
+                      bgAnimationEnabled: opt.id === 'none' ? false : true,
+                    })
+                  }
+                  className="p-2.5 rounded-xl border text-left cursor-pointer transition-all"
+                  style={{
+                    background: selected ? 'var(--fm-accent-soft)' : 'var(--fm-surface)',
+                    borderColor: selected ? 'var(--fm-accent)' : 'var(--fm-line)',
+                    color: selected ? 'var(--fm-accent)' : 'var(--fm-text)',
+                  }}
+                >
+                  <div className="text-xs font-bold truncate">{isBn ? opt.labelBn : opt.labelEn}</div>
+                  <div className="text-[10px] mt-0.5 line-clamp-1" style={{ color: 'var(--fm-muted)' }}>
+                    {isBn ? opt.descBn : opt.descEn}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
+            <div className="p-3 rounded-xl border space-y-2" style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}>
+              <div className="text-[11px] font-bold" style={{ color: 'var(--fm-muted)' }}>
+                {isBn ? 'তীব্রতা (Intensity)' : 'Animation Intensity'}
+              </div>
+              <div className="grid grid-cols-3 gap-1">
+                {(['low', 'medium', 'high'] as const).map((level) => {
+                  const active = bgIntensity === level;
+                  return (
+                    <button
+                      key={level}
+                      type="button"
+                      onClick={() => onUpdateSettings({ bgAnimationIntensity: level })}
+                      className="py-1.5 rounded-lg border text-[11px] font-bold capitalize cursor-pointer"
+                      style={{
+                        background: active ? 'var(--fm-accent)' : 'var(--fm-input)',
+                        borderColor: active ? 'var(--fm-accent)' : 'var(--fm-line)',
+                        color: active ? 'var(--fm-accent-text)' : 'var(--fm-muted)',
+                      }}
+                    >
+                      {level === 'low' ? (isBn ? 'কম' : 'Low') : level === 'high' ? (isBn ? 'বেশি' : 'High') : (isBn ? 'মাঝারি' : 'Medium')}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="p-3 rounded-xl border space-y-2" style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}>
+              <div className="flex items-center justify-between text-[11px] font-bold">
+                <span style={{ color: 'var(--fm-muted)' }}>{isBn ? 'পার্টিকেল ঘনত্ব' : 'Particle Density'}</span>
+                <span className="font-mono-num" style={{ color: 'var(--fm-accent)' }}>{bgDensity}%</span>
+              </div>
+              <input
+                type="range"
+                min={20}
+                max={100}
+                step={5}
+                value={bgDensity}
+                onChange={(e) => onUpdateSettings({ bgParticleDensity: Number(e.target.value) })}
+                className="w-full accent-[var(--fm-accent)] cursor-pointer"
+              />
+            </div>
+
+            <div className="p-3 rounded-xl border space-y-2" style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}>
+              <div className="flex items-center justify-between text-[11px] font-bold">
+                <span style={{ color: 'var(--fm-muted)' }}>{isBn ? 'গতি (Speed)' : 'Animation Speed'}</span>
+                <span className="font-mono-num" style={{ color: 'var(--fm-cyan)' }}>{bgSpeed.toFixed(1)}x</span>
+              </div>
+              <input
+                type="range"
+                min={0.4}
+                max={2.0}
+                step={0.1}
+                value={bgSpeed}
+                onChange={(e) => onUpdateSettings({ bgAnimationSpeed: Number(e.target.value) })}
+                className="w-full accent-[var(--fm-accent)] cursor-pointer"
+              />
+            </div>
+          </div>
         </div>
 
         {/* Automatic Salah-Time Dynamic Sky Gradients */}
