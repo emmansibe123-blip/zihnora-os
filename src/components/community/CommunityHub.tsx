@@ -2168,6 +2168,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                   onCreateGroupQuestion={handleCreateQuestion}
                   onNavigateToQA={() => handleSelectNavTab('qa')}
                   onOpenAuthorProfile={handleOpenAuthorProfile}
+                  onToggleFollow={handleToggleFollow}
                 />
               )}
 

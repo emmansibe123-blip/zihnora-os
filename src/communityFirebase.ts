@@ -1442,23 +1442,42 @@ export async function toggleFollowUser(
   const followId = `${user.uid}_${targetUid}`;
   const path = `socialFollows/${followId}`;
   try {
+    const ref = doc(db, 'socialFollows', followId);
     if (currentlyFollowing) {
-      await deleteDoc(doc(db, 'socialFollows', followId));
+      try {
+        await deleteDoc(ref);
+      } catch (delErr: unknown) {
+        const code = (delErr as { code?: string })?.code;
+        if (code !== 'not-found') throw delErr;
+      }
     } else {
-      await setDoc(doc(db, 'socialFollows', followId), {
+      const payload = {
         id: followId,
         followerUid: user.uid,
         followingUid: targetUid,
         createdAt: serverTimestamp(),
-      });
-      void sendCommunityNotification(user, followerName, {
-        recipientUid: targetUid,
-        kind: 'follow',
-        title: `${followerName} started following you`,
-        body: 'View their profile in Friends & Explore.',
-        targetSection: 'friends',
-        targetId: user.uid,
-      });
+      };
+      const snap = await getDoc(ref);
+      if (!snap.exists()) {
+        try {
+          await setDoc(ref, payload);
+        } catch (setErr: unknown) {
+          const code = (setErr as { code?: string })?.code;
+          if (code !== 'already-exists') throw setErr;
+        }
+      }
+      try {
+        await sendCommunityNotification(user, followerName, {
+          recipientUid: targetUid,
+          kind: 'follow',
+          title: `${followerName} started following you`,
+          body: 'View their profile in Friends & Explore.',
+          targetSection: 'friends',
+          targetId: user.uid,
+        });
+      } catch {
+        // non-blocking notification failure
+      }
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);

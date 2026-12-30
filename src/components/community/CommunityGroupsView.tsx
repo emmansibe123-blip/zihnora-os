@@ -129,6 +129,7 @@ interface CommunityGroupsViewProps {
   }) => Promise<void>;
   onNavigateToQA: () => void;
   onOpenAuthorProfile: (uid: string, fallbackName: string) => void;
+  onToggleFollow?: (targetUid: string, currentlyFollowing: boolean) => Promise<void>;
 }
 
 export const CommunityGroupsView: React.FC<CommunityGroupsViewProps> = ({
