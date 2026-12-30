@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { User } from 'firebase/auth';
 import {
   Bookmark,
@@ -237,6 +238,10 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
     excerpt: string;
   } | null>(null);
   const [reportReason, setReportReason] = useState('');
+  const [submittingCommentPostId, setSubmittingCommentPostId] = useState<string | null>(null);
+  const [submittingShare, setSubmittingShare] = useState(false);
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [submittingReport, setSubmittingReport] = useState(false);
 
   const lookupSource = allPostsForShareLookup || posts;
   const postsById = useMemo(() => {
@@ -259,7 +264,12 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
         if (p.groupId !== fixedGroupId) return false;
       } else if (p.groupId !== 'none' && feedFilter === 'Connections') {
         // Allow connected posts in feed
-      } else if (p.groupId !== 'none' && !groups.some((g) => g.id === p.groupId)) {
+      } else if (
+        p.groupId !== 'none' &&
+        p.postType !== 'shared' &&
+        groups.length > 0 &&
+        !groups.some((g) => g.id === p.groupId)
+      ) {
         // Subject group posts stay inside Study Groups unless user explicitly searches/views group
         return false;
       }
@@ -349,17 +359,26 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
 
   const handleSavePostEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingPost) return;
-    await onUpdatePost(editingPost.id, {
-      title: editTitle,
-      content: editContent,
-      audience: editAudience,
-      feeling: editingPost.feeling,
-      hashtags: extractHashtags(`${editTitle} ${editContent}`),
-      mentions: extractMentions(`${editTitle} ${editContent}`),
-    });
-    setEditingPost(null);
-    onStatusToast(isBn ? 'পোস্ট আপডেট হয়েছে।' : 'Post updated.');
+    if (!editingPost || savingEdit) return;
+    setSavingEdit(true);
+    try {
+      await onUpdatePost(editingPost.id, {
+        title: editTitle,
+        content: editContent,
+        audience: editAudience,
+        feeling: editingPost.feeling,
+        hashtags: extractHashtags(`${editTitle} ${editContent}`),
+        mentions: extractMentions(`${editTitle} ${editContent}`),
+      });
+      setEditingPost(null);
+      onStatusToast(isBn ? 'পোস্ট আপডেট হয়েছে।' : 'Post updated.');
+    } catch (err) {
+      onStatusToast(
+        err instanceof Error ? err.message : isBn ? 'পোস্ট আপডেট করা যায়নি।' : 'Could not update post.'
+      );
+    } finally {
+      setSavingEdit(false);
+    }
   };
 
   const handleSubmitComment = async (post: CommunityPost) => {
@@ -367,6 +386,7 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
       onRequestSignIn();
       return;
     }
+    if (submittingCommentPostId === post.id) return;
     const draft = (commentDrafts[post.id] || '').trim();
     const check = validateCommunitySubmission(draft, 2, lastCommentAt, 4000, isBn);
     if (!check.ok) {
@@ -375,42 +395,60 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
     }
     const parentId =
       replyingTo && replyingTo.postId === post.id ? replyingTo.commentId : '';
-    await onCreateComment(post, parentId, draft);
-    setCommentDrafts((prev) => ({ ...prev, [post.id]: '' }));
-    setReplyingTo(null);
-    setLastCommentAt(Date.now());
+    setSubmittingCommentPostId(post.id);
+    try {
+      await onCreateComment(post, parentId, draft);
+      setCommentDrafts((prev) => ({ ...prev, [post.id]: '' }));
+      setReplyingTo(null);
+      setLastCommentAt(Date.now());
+    } catch (err) {
+      onStatusToast(
+        err instanceof Error ? err.message : isBn ? 'কমেন্ট পাঠানো যায়নি।' : 'Could not post comment.'
+      );
+    } finally {
+      setSubmittingCommentPostId(null);
+    }
   };
 
   const handleShareToTimelineOrGroup = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!sharingPost) return;
+    if (!sharingPost || submittingShare) return;
     if (!isSignedIn) {
       onRequestSignIn();
       return;
     }
     const targetGroup = groups.find((g) => g.id === shareGroupId);
-    await onCreatePost({
-      category: sharingPost.category,
-      subject: sharingPost.subject || 'General',
-      groupId: shareGroupId,
-      postType: 'shared',
-      audience: 'public',
-      title: '',
-      content:
-        shareCaption.trim() ||
-        (targetGroup
-          ? `Shared to ${targetGroup.name}`
-          : isBn
-            ? 'এই পোস্টটি শেয়ার করেছেন'
-            : 'Shared a post'),
-      sharedPostId: sharingPost.sharedPostId || sharingPost.id,
-      hashtags: extractHashtags(shareCaption),
-      mentions: extractMentions(shareCaption),
-    });
-    setSharingPost(null);
-    setShareCaption('');
-    setShareGroupId('none');
-    onStatusToast(isBn ? 'পোস্ট শেয়ার করা হয়েছে!' : 'Post shared!');
+    setSubmittingShare(true);
+    try {
+      await onCreatePost({
+        category: sharingPost.category,
+        subject: sharingPost.subject || 'General',
+        groupId: shareGroupId,
+        postType: 'shared',
+        audience: 'public',
+        title: '',
+        content:
+          shareCaption.trim() ||
+          (targetGroup
+            ? `Shared to ${targetGroup.name}`
+            : isBn
+              ? 'এই পোস্টটি শেয়ার করেছেন'
+              : 'Shared a post'),
+        sharedPostId: sharingPost.sharedPostId || sharingPost.id,
+        hashtags: extractHashtags(shareCaption),
+        mentions: extractMentions(shareCaption),
+      });
+      setSharingPost(null);
+      setShareCaption('');
+      setShareGroupId('none');
+      onStatusToast(isBn ? 'পোস্ট শেয়ার করা হয়েছে!' : 'Post shared!');
+    } catch (err) {
+      onStatusToast(
+        err instanceof Error ? err.message : isBn ? 'শেয়ার করা যায়নি।' : 'Could not share post.'
+      );
+    } finally {
+      setSubmittingShare(false);
+    }
   };
 
   const handleCopyPostLink = async (post: CommunityPost) => {
@@ -427,16 +465,25 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
 
   const handleSubmitReport = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!reportingTarget || reportReason.trim().length < 3) return;
-    await onReportItem(
-      reportingTarget.type,
-      reportingTarget.id,
-      reportingTarget.authorUid,
-      reportingTarget.excerpt,
-      reportReason.trim()
-    );
-    setReportingTarget(null);
-    setReportReason('');
+    if (!reportingTarget || reportReason.trim().length < 3 || submittingReport) return;
+    setSubmittingReport(true);
+    try {
+      await onReportItem(
+        reportingTarget.type,
+        reportingTarget.id,
+        reportingTarget.authorUid,
+        reportingTarget.excerpt,
+        reportReason.trim()
+      );
+      setReportingTarget(null);
+      setReportReason('');
+    } catch (err) {
+      onStatusToast(
+        err instanceof Error ? err.message : isBn ? 'রিপোর্ট জমা দেওয়া যায়নি।' : 'Could not submit report.'
+      );
+    } finally {
+      setSubmittingReport(false);
+    }
   };
 
   const renderAudienceIcon = (aud?: SocialPostAudience) => {
@@ -1555,206 +1602,217 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
       )}
 
       {/* Edit Post Modal */}
-      {editingPost && (
-        <div
-          className="fixed inset-0 z-[120] bg-black/65 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => setEditingPost(null)}
-        >
-          <form
-            onSubmit={handleSavePostEdit}
-            className="fm-card w-full max-w-md p-5 space-y-3"
-            onClick={(e) => e.stopPropagation()}
+      {editingPost &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[220] bg-black/70 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => !savingEdit && setEditingPost(null)}
           >
-            <div className="flex items-center justify-between">
-              <h3 className="font-display text-base font-bold" style={{ color: 'var(--fm-text)' }}>
-                {isBn ? 'পোস্ট এডিট করুন' : 'Edit Post'}
-              </h3>
-              <button type="button" onClick={() => setEditingPost(null)} className="cursor-pointer">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <select
-              value={editAudience}
-              onChange={(e) => setEditAudience(e.target.value as SocialPostAudience)}
-              className="fm-input px-3 py-1.5 text-xs font-semibold"
+            <form
+              onSubmit={handleSavePostEdit}
+              className="fm-card w-full max-w-md p-5 space-y-3"
+              onClick={(e) => e.stopPropagation()}
             >
-              <option value="public">{isBn ? 'পাবলিক' : 'Public'}</option>
-              <option value="friends">{isBn ? 'বন্ধুরা' : 'Friends'}</option>
-              <option value="followers">{isBn ? 'ফলোয়াররা' : 'Followers'}</option>
-              <option value="only_me">{isBn ? 'শুধু আমি' : 'Only Me'}</option>
-            </select>
+              <div className="flex items-center justify-between">
+                <h3 className="font-display text-base font-bold" style={{ color: 'var(--fm-text)' }}>
+                  {isBn ? 'পোস্ট এডিট করুন' : 'Edit Post'}
+                </h3>
+                <button type="button" onClick={() => setEditingPost(null)} className="cursor-pointer">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
 
-            <input
-              type="text"
-              value={editTitle}
-              onChange={(e) => setEditTitle(e.target.value)}
-              maxLength={160}
-              placeholder={isBn ? 'শিরোনাম' : 'Headline'}
-              className="fm-input w-full px-3 py-2 text-sm"
-            />
-            <textarea
-              value={editContent}
-              onChange={(e) => setEditContent(e.target.value)}
-              rows={4}
-              maxLength={4800}
-              className="fm-input w-full px-3 py-2 text-sm resize-y"
-            />
-            <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setEditingPost(null)} className="fm-btn-secondary px-4 py-2 text-xs cursor-pointer">
-                {isBn ? 'বাতিল' : 'Cancel'}
-              </button>
-              <button type="submit" className="fm-btn-primary px-4 py-2 text-xs font-bold cursor-pointer">
-                {isBn ? 'সেভ করুন' : 'Save Changes'}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+              <select
+                value={editAudience}
+                onChange={(e) => setEditAudience(e.target.value as SocialPostAudience)}
+                className="fm-input px-3 py-1.5 text-xs font-semibold"
+              >
+                <option value="public">{isBn ? 'পাবলিক' : 'Public'}</option>
+                <option value="friends">{isBn ? 'বন্ধুরা' : 'Friends'}</option>
+                <option value="followers">{isBn ? 'ফলোয়াররা' : 'Followers'}</option>
+                <option value="only_me">{isBn ? 'শুধু আমি' : 'Only Me'}</option>
+              </select>
+
+              <input
+                type="text"
+                value={editTitle}
+                onChange={(e) => setEditTitle(e.target.value)}
+                maxLength={160}
+                placeholder={isBn ? 'শিরোনাম' : 'Headline'}
+                className="fm-input w-full px-3 py-2 text-sm"
+              />
+              <textarea
+                value={editContent}
+                onChange={(e) => setEditContent(e.target.value)}
+                rows={4}
+                maxLength={4800}
+                className="fm-input w-full px-3 py-2 text-sm resize-y"
+              />
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setEditingPost(null)} className="fm-btn-secondary px-4 py-2 text-xs cursor-pointer">
+                  {isBn ? 'বাতিল' : 'Cancel'}
+                </button>
+                <button type="submit" disabled={savingEdit} className="fm-btn-primary px-4 py-2 text-xs font-bold cursor-pointer disabled:opacity-50">
+                  {savingEdit ? (isBn ? 'সেভ হচ্ছে...' : 'Saving...') : isBn ? 'সেভ করুন' : 'Save Changes'}
+                </button>
+              </div>
+            </form>
+          </div>,
+          document.body
+        )}
 
       {/* Share Modal */}
-      {sharingPost && (
-        <div
-          className="fixed inset-0 z-[120] bg-black/65 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => setSharingPost(null)}
-        >
-          <form
-            onSubmit={handleShareToTimelineOrGroup}
-            className="fm-card w-full max-w-md p-5 space-y-4"
-            onClick={(e) => e.stopPropagation()}
+      {sharingPost &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[220] bg-black/70 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => !submittingShare && setSharingPost(null)}
           >
-            <div className="flex items-center justify-between">
-              <h3 className="font-display text-base font-bold" style={{ color: 'var(--fm-text)' }}>
-                {isBn ? 'পোস্ট শেয়ার করুন' : 'Share Post'}
-              </h3>
-              <button type="button" onClick={() => setSharingPost(null)} className="cursor-pointer">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <textarea
-              value={shareCaption}
-              onChange={(e) => setShareCaption(e.target.value)}
-              rows={2}
-              maxLength={500}
-              placeholder={isBn ? 'আপনার কিছু কথা লিখুন (ঐচ্ছিক)...' : 'Say something about this post (optional)...'}
-              className="fm-input w-full px-3 py-2 text-sm resize-none"
-            />
-
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold" style={{ color: 'var(--fm-muted)' }}>
-                {isBn ? 'কোথায় শেয়ার করবেন:' : 'Share destination:'}
-              </label>
-              <select
-                value={shareGroupId}
-                onChange={(e) => setShareGroupId(e.target.value)}
-                className="fm-input w-full px-3 py-2 text-xs font-semibold"
-              >
-                <option value="none">{isBn ? 'আমার টাইমলাইনে শেয়ার করুন' : 'Share to my timeline'}</option>
-                {groups.map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {isBn ? `গ্রুপ: ${g.name}` : `Share to group: ${g.name}`}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <button
-              type="submit"
-              className="fm-btn-primary w-full py-2.5 text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+            <form
+              onSubmit={handleShareToTimelineOrGroup}
+              className="fm-card w-full max-w-md p-5 space-y-4"
+              onClick={(e) => e.stopPropagation()}
             >
-              <Share2 className="w-3.5 h-3.5" />
-              <span>{isBn ? 'এখনই শেয়ার করুন' : 'Share Now'}</span>
-            </button>
+              <div className="flex items-center justify-between">
+                <h3 className="font-display text-base font-bold" style={{ color: 'var(--fm-text)' }}>
+                  {isBn ? 'পোস্ট শেয়ার করুন' : 'Share Post'}
+                </h3>
+                <button type="button" onClick={() => setSharingPost(null)} className="cursor-pointer">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
 
-            <div className="grid grid-cols-2 gap-2 pt-2 border-t" style={{ borderColor: 'var(--fm-line)' }}>
-              <button
-                type="button"
-                onClick={() => void handleCopyPostLink(sharingPost)}
-                className="fm-btn-secondary py-2 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                {copiedId === sharingPost.id ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                <span>{copiedId === sharingPost.id ? (isBn ? 'কপি হয়েছে' : 'Copied!') : (isBn ? 'লিংক কপি' : 'Copy Link')}</span>
-              </button>
+              <textarea
+                value={shareCaption}
+                onChange={(e) => setShareCaption(e.target.value)}
+                rows={2}
+                maxLength={500}
+                placeholder={isBn ? 'আপনার কিছু কথা লিখুন (ঐচ্ছিক)...' : 'Say something about this post (optional)...'}
+                className="fm-input w-full px-3 py-2 text-sm resize-none"
+              />
 
-              <button
-                type="button"
-                onClick={async () => {
-                  const shareUrl = `${window.location.origin}${window.location.pathname}#social-post-${sharingPost.id}`;
-                  if (navigator.share) {
-                    try {
-                      await navigator.share({
-                        title: sharingPost.title || `${sharingPost.authorName} on ZIHNORA Social`,
-                        text: sharingPost.content.slice(0, 140),
-                        url: shareUrl,
-                      });
-                    } catch {
-                      // user dismissed share sheet
-                    }
-                  } else {
-                    void handleCopyPostLink(sharingPost);
-                  }
-                }}
-                className="fm-btn-secondary py-2 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-                <span>{isBn ? 'এক্সটার্নাল শেয়ার' : 'External Share'}</span>
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold" style={{ color: 'var(--fm-muted)' }}>
+                  {isBn ? 'কোথায় শেয়ার করবেন:' : 'Share destination:'}
+                </label>
+                <select
+                  value={shareGroupId}
+                  onChange={(e) => setShareGroupId(e.target.value)}
+                  className="fm-input w-full px-3 py-2 text-xs font-semibold"
+                >
+                  <option value="none">{isBn ? 'আমার টাইমলাইনে শেয়ার করুন' : 'Share to my timeline'}</option>
+                  {groups.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {isBn ? `গ্রুপ: ${g.name}` : `Share to group: ${g.name}`}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-      {/* Report Modal */}
-      {reportingTarget && (
-        <div
-          className="fixed inset-0 z-[120] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => setReportingTarget(null)}
-        >
-          <form
-            onSubmit={handleSubmitReport}
-            className="fm-card w-full max-w-md p-5 space-y-4"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center gap-2">
-              <ShieldAlert className="w-5 h-5" style={{ color: 'var(--fm-red)' }} />
-              <h3 className="font-display text-base font-bold" style={{ color: 'var(--fm-text)' }}>
-                {isBn ? 'কনটেন্ট রিপোর্ট করুন' : 'Report Content'}
-              </h3>
-            </div>
-            <p className="text-xs italic line-clamp-2" style={{ color: 'var(--fm-muted)' }}>
-              “{reportingTarget.excerpt}”
-            </p>
-            <textarea
-              value={reportReason}
-              onChange={(e) => setReportReason(e.target.value)}
-              rows={3}
-              required
-              minLength={3}
-              maxLength={350}
-              placeholder={
-                isBn ? 'রিপোর্ট করার কারণ উল্লেখ করুন...' : 'Explain why this should be reviewed...'
-              }
-              className="fm-input w-full px-3 py-2 text-sm resize-none"
-            />
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setReportingTarget(null)}
-                className="fm-btn-secondary px-4 py-2 text-xs cursor-pointer"
-              >
-                {isBn ? 'বাতিল' : 'Cancel'}
-              </button>
               <button
                 type="submit"
-                className="fm-btn-primary px-4 py-2 text-xs font-bold cursor-pointer"
+                disabled={submittingShare}
+                className="fm-btn-primary w-full py-2.5 text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
               >
-                {isBn ? 'জমা দিন' : 'Submit Report'}
+                <Share2 className="w-3.5 h-3.5" />
+                <span>{submittingShare ? (isBn ? 'শেয়ার হচ্ছে...' : 'Sharing...') : isBn ? 'এখনই শেয়ার করুন' : 'Share Now'}</span>
               </button>
-            </div>
-          </form>
-        </div>
-      )}
+
+              <div className="grid grid-cols-2 gap-2 pt-2 border-t" style={{ borderColor: 'var(--fm-line)' }}>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyPostLink(sharingPost)}
+                  className="fm-btn-secondary py-2 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  {copiedId === sharingPost.id ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copiedId === sharingPost.id ? (isBn ? 'কপি হয়েছে' : 'Copied!') : (isBn ? 'লিংক কপি' : 'Copy Link')}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const shareUrl = `${window.location.origin}${window.location.pathname}#social-post-${sharingPost.id}`;
+                    if (navigator.share) {
+                      try {
+                        await navigator.share({
+                          title: sharingPost.title || `${sharingPost.authorName} on ZIHNORA Social`,
+                          text: sharingPost.content.slice(0, 140),
+                          url: shareUrl,
+                        });
+                      } catch {
+                        // user dismissed share sheet
+                      }
+                    } else {
+                      void handleCopyPostLink(sharingPost);
+                    }
+                  }}
+                  className="fm-btn-secondary py-2 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>{isBn ? 'এক্সটার্নাল শেয়ার' : 'External Share'}</span>
+                </button>
+              </div>
+            </form>
+          </div>,
+          document.body
+        )}
+
+      {/* Report Modal */}
+      {reportingTarget &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[220] bg-black/70 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => !submittingReport && setReportingTarget(null)}
+          >
+            <form
+              onSubmit={handleSubmitReport}
+              className="fm-card w-full max-w-md p-5 space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center gap-2">
+                <ShieldAlert className="w-5 h-5" style={{ color: 'var(--fm-red)' }} />
+                <h3 className="font-display text-base font-bold" style={{ color: 'var(--fm-text)' }}>
+                  {isBn ? 'কনটেন্ট রিপোর্ট করুন' : 'Report Content'}
+                </h3>
+              </div>
+              <p className="text-xs italic line-clamp-2" style={{ color: 'var(--fm-muted)' }}>
+                “{reportingTarget.excerpt}”
+              </p>
+              <textarea
+                value={reportReason}
+                onChange={(e) => setReportReason(e.target.value)}
+                rows={3}
+                required
+                minLength={3}
+                maxLength={350}
+                placeholder={
+                  isBn ? 'রিপোর্ট করার কারণ উল্লেখ করুন...' : 'Explain why this should be reviewed...'
+                }
+                className="fm-input w-full px-3 py-2 text-sm resize-none"
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setReportingTarget(null)}
+                  className="fm-btn-secondary px-4 py-2 text-xs cursor-pointer"
+                >
+                  {isBn ? 'বাতিল' : 'Cancel'}
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingReport}
+                  className="fm-btn-primary px-4 py-2 text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {submittingReport ? (isBn ? 'জমা হচ্ছে...' : 'Submitting...') : isBn ? 'জমা দিন' : 'Submit Report'}
+                </button>
+              </div>
+            </form>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

@@ -18,13 +18,63 @@ import {
 import { auth, db } from './firebase';
 
 export const ACCEPTED_PHOTO_MIMES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
-export const ACCEPTED_VIDEO_MIMES = new Set(['video/mp4', 'video/webm']);
+export const ACCEPTED_VIDEO_MIMES = new Set([
+  'video/mp4',
+  'video/webm',
+  'video/quicktime',
+  'video/x-m4v',
+]);
+export const ACCEPTED_AUDIO_MIMES = new Set([
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/mp4',
+  'audio/x-m4a',
+  'audio/ogg',
+  'audio/wav',
+]);
 
-const MAX_VIDEO_BYTES = 4_200_000; // Fits safely within <= 12 Firestore chunks (~4.2MB raw -> ~5.6MB base64) if Storage is unavailable
+export const MAX_VIDEO_BYTES = 30 * 1024 * 1024; // 30 MB via Firebase Storage
+export const MAX_VIDEO_MB_LABEL = '30 MB';
+export const MAX_AUDIO_BYTES = 30 * 1024 * 1024; // 30 MB via Firebase Storage
+const MAX_FIRESTORE_FALLBACK_BYTES = 4_200_000; // <= 12 Firestore chunks (~4.2MB raw -> ~5.6MB base64)
 const MAX_CHUNK_BASE64_LEN = 520_000; // Well under Firestore 1 MiB doc cap & 750k rule cap
 
 const resolvedUrlCache = new Map<string, string>();
 const inFlightResolutions = new Map<string, Promise<string>>();
+
+export function normalizeVideoMime(rawMime: string, fileName = ''): 'video/mp4' | 'video/webm' {
+  const lower = (rawMime || '').toLowerCase();
+  const ext = fileName.toLowerCase();
+  if (lower === 'video/webm' || ext.endsWith('.webm')) return 'video/webm';
+  return 'video/mp4';
+}
+
+export function isSupportedVideoFile(file: File): boolean {
+  const lower = (file.type || '').toLowerCase();
+  if (ACCEPTED_VIDEO_MIMES.has(lower)) return true;
+  const name = (file.name || '').toLowerCase();
+  return /\.(mp4|webm|mov|m4v)$/.test(name);
+}
+
+export function isSupportedPhotoFile(file: File): boolean {
+  const lower = (file.type || '').toLowerCase();
+  if (ACCEPTED_PHOTO_MIMES.has(lower) || lower === 'image/jpg') return true;
+  const name = (file.name || '').toLowerCase();
+  return /\.(jpe?g|png|webp)$/.test(name);
+}
+
+export function isSupportedAudioFile(file: File): boolean {
+  const lower = (file.type || '').toLowerCase();
+  if (ACCEPTED_AUDIO_MIMES.has(lower)) return true;
+  const name = (file.name || '').toLowerCase();
+  return /\.(mp3|m4a|ogg|wav)$/.test(name);
+}
+
+export function formatBytesCompact(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 export function makeMediaId(): string {
   const rand = Math.random().toString(36).slice(2, 9);
@@ -124,7 +174,7 @@ export async function generateVideoThumbnailBlob(file: File): Promise<Blob | nul
     video.src = objUrl;
 
     await new Promise<void>((resolve, reject) => {
-      const timer = window.setTimeout(() => reject(new Error('timeout')), 4500);
+      const timer = window.setTimeout(() => reject(new Error('timeout')), 6500);
       video.onloadeddata = () => {
         window.clearTimeout(timer);
         resolve();
@@ -136,9 +186,9 @@ export async function generateVideoThumbnailBlob(file: File): Promise<Blob | nul
     });
 
     if (video.duration && Number.isFinite(video.duration)) {
-      video.currentTime = Math.min(0.6, Math.max(0.05, video.duration * 0.1));
+      video.currentTime = Math.min(0.8, Math.max(0.05, video.duration * 0.1));
       await new Promise<void>((resolve) => {
-        const timer = window.setTimeout(() => resolve(), 1200);
+        const timer = window.setTimeout(() => resolve(), 1500);
         video.onseeked = () => {
           window.clearTimeout(timer);
           resolve();
@@ -174,11 +224,12 @@ async function tryUploadToFirebaseStorage(
   mimeType: string,
   folder: string,
   mediaId: string,
-  onProgress?: (pct: number) => void
-): Promise<string | null> {
+  onProgress?: (pct: number) => void,
+  timeoutMs = 180_000
+): Promise<{ url: string | null; errorCode?: string; errorMessage?: string }> {
   try {
     const storage = getStorage(db.app);
-    const ext = mimeType.split('/')[1] || 'bin';
+    const ext = mimeType.split('/')[1]?.replace('mpeg', 'mp3').replace('quicktime', 'mp4') || 'bin';
     const fileRef = storageRef(storage, `social/${user.uid}/${folder}/${mediaId}.${ext}`);
     const task = uploadBytesResumable(fileRef, blob, { contentType: mimeType });
 
@@ -189,14 +240,14 @@ async function tryUploadToFirebaseStorage(
         } catch {
           // ignore
         }
-        reject(new Error('Storage upload timeout'));
-      }, 15_000);
+        reject(new Error('Storage upload timed out. Please check your internet speed and try again.'));
+      }, timeoutMs);
 
       task.on(
         'state_changed',
         (snap) => {
           if (snap.totalBytes > 0 && onProgress) {
-            const pct = Math.min(92, Math.round((snap.bytesTransferred / snap.totalBytes) * 90));
+            const pct = Math.min(95, Math.max(5, Math.round((snap.bytesTransferred / snap.totalBytes) * 95)));
             onProgress(pct);
           }
         },
@@ -215,9 +266,15 @@ async function tryUploadToFirebaseStorage(
         }
       );
     });
-    return downloadUrl;
-  } catch {
-    return null;
+    return { url: downloadUrl };
+  } catch (err: unknown) {
+    const e = err as { code?: string; message?: string };
+    console.warn('Firebase Storage upload unavailable/failed:', e?.code || '', e?.message || err);
+    return {
+      url: null,
+      errorCode: e?.code,
+      errorMessage: e?.message || 'Firebase Storage upload failed.',
+    };
   }
 }
 
@@ -242,7 +299,7 @@ async function uploadToChunkedFirestoreMedia(
     chunks.push(base64Body.slice(i, i + MAX_CHUNK_BASE64_LEN));
   }
   if (chunks.length > 12) {
-    throw new Error('Media exceeds maximum supported size (4.2 MB). Please trim or compress the video.');
+    throw new Error('Fallback upload supports up to 4.2 MB. Enable Firebase Storage rules for up to 30 MB videos.');
   }
 
   onProgress?.(35);
@@ -290,20 +347,58 @@ export interface UploadedSocialMediaResult {
   name: string;
 }
 
+export async function uploadSocialAudio(
+  user: User,
+  file: File,
+  onProgress?: (pct: number) => void
+): Promise<{ id: string; url: string; mimeType: string; name: string }> {
+  if (!isSupportedAudioFile(file)) {
+    throw new Error('Supported audio formats: MP3, M4A, OGG, WAV.');
+  }
+  if (file.size > MAX_AUDIO_BYTES) {
+    throw new Error(`Audio exceeds ${MAX_VIDEO_MB_LABEL} limit. Selected: ${formatBytesCompact(file.size)}.`);
+  }
+  const mediaId = makeMediaId();
+  const mimeType = file.type && file.type.startsWith('audio/') ? file.type : 'audio/mpeg';
+  onProgress?.(6);
+  const result = await tryUploadToFirebaseStorage(
+    user,
+    file,
+    mimeType,
+    'nasheed',
+    mediaId,
+    onProgress,
+    180_000
+  );
+  if (!result.url) {
+    throw new Error(
+      result.errorCode === 'storage/unauthorized'
+        ? 'Firebase Storage permission denied for audio upload. Please allow authenticated uploads in Storage Rules or paste a direct HTTPS MP3 link.'
+        : result.errorMessage || 'Could not upload audio file. You can also paste a direct HTTPS MP3 URL.'
+    );
+  }
+  onProgress?.(100);
+  return {
+    id: mediaId,
+    url: result.url,
+    mimeType,
+    name: file.name.slice(0, 80) || 'nasheed.mp3',
+  };
+}
+
 export async function uploadSocialMedia(
   user: User,
   file: File,
   options?: {
-    preset?: 'post' | 'avatar' | 'cover' | 'story' | 'chat';
+    preset?: 'post' | 'avatar' | 'cover' | 'story' | 'chat' | 'reel';
     onProgress?: (pct: number) => void;
   }
 ): Promise<UploadedSocialMediaResult> {
-  const mimeLower = (file.type || '').toLowerCase();
-  const isPhoto = ACCEPTED_PHOTO_MIMES.has(mimeLower) || mimeLower === 'image/jpg';
-  const isVideo = ACCEPTED_VIDEO_MIMES.has(mimeLower);
+  const isPhoto = isSupportedPhotoFile(file);
+  const isVideo = isSupportedVideoFile(file);
 
   if (!isPhoto && !isVideo) {
-    throw new Error('Supported formats: JPG, JPEG, PNG, WEBP photos and MP4, WebM videos.');
+    throw new Error('Supported formats: JPG, JPEG, PNG, WEBP photos and MP4, WebM, MOV videos.');
   }
 
   const preset = options?.preset || 'post';
@@ -317,9 +412,17 @@ export async function uploadSocialMedia(
     const { blob, mimeType } = await compressImageBlob(file, maxW, maxH, preset === 'avatar' ? 0.82 : 0.84);
     onProgress?.(22);
 
-    const storageUrl = await tryUploadToFirebaseStorage(user, blob, mimeType, preset, mediaId, onProgress);
+    const storageRes = await tryUploadToFirebaseStorage(
+      user,
+      blob,
+      mimeType,
+      preset,
+      mediaId,
+      onProgress,
+      45_000
+    );
     const finalUrl =
-      storageUrl ||
+      storageRes.url ||
       (await uploadToChunkedFirestoreMedia(user, blob, 'image', mimeType, mediaId, onProgress));
 
     onProgress?.(100);
@@ -332,51 +435,67 @@ export async function uploadSocialMedia(
     };
   }
 
-  // Video handling (MP4 / WebM)
+  // Video handling (MP4 / WebM / MOV up to 30 MB)
   if (file.size > MAX_VIDEO_BYTES) {
     throw new Error(
-      'Video is larger than 4.2 MB. Please upload a shorter or compressed MP4/WebM clip (under 4.2 MB).'
+      `Video is ${formatBytesCompact(file.size)}, which exceeds the ${MAX_VIDEO_MB_LABEL} limit. Please trim or compress it under ${MAX_VIDEO_MB_LABEL}.`
     );
   }
-  const normalizedVideoMime: 'video/mp4' | 'video/webm' =
-    mimeLower === 'video/webm' ? 'video/webm' : 'video/mp4';
+  const normalizedVideoMime = normalizeVideoMime(file.type, file.name);
 
-  onProgress?.(10);
+  onProgress?.(6);
   const thumbBlob = await generateVideoThumbnailBlob(file);
   let thumbUrl: string | undefined;
   if (thumbBlob) {
     const thumbId = `${mediaId}_th`;
-    const thumbStorageUrl = await tryUploadToFirebaseStorage(
+    const thumbStorageRes = await tryUploadToFirebaseStorage(
       user,
       thumbBlob,
       'image/jpeg',
       `${preset}_thumbs`,
-      thumbId
+      thumbId,
+      undefined,
+      20_000
     );
     thumbUrl =
-      thumbStorageUrl ||
+      thumbStorageRes.url ||
       (await uploadToChunkedFirestoreMedia(user, thumbBlob, 'image', 'image/jpeg', thumbId));
   }
 
-  onProgress?.(25);
-  const storageVideoUrl = await tryUploadToFirebaseStorage(
+  onProgress?.(15);
+  const storageVideoRes = await tryUploadToFirebaseStorage(
     user,
     file,
     normalizedVideoMime,
     preset,
     mediaId,
-    onProgress
+    onProgress,
+    180_000
   );
-  const finalVideoUrl =
-    storageVideoUrl ||
-    (await uploadToChunkedFirestoreMedia(
-      user,
-      file,
-      'video',
-      normalizedVideoMime,
-      mediaId,
-      onProgress
-    ));
+
+  let finalVideoUrl = storageVideoRes.url;
+  if (!finalVideoUrl) {
+    if (file.size <= MAX_FIRESTORE_FALLBACK_BYTES) {
+      finalVideoUrl = await uploadToChunkedFirestoreMedia(
+        user,
+        file,
+        'video',
+        normalizedVideoMime,
+        mediaId,
+        onProgress
+      );
+    } else {
+      const code = storageVideoRes.errorCode || '';
+      if (code === 'storage/unauthorized') {
+        throw new Error(
+          `Video (${formatBytesCompact(file.size)}) requires Firebase Storage permission. Enable authenticated write in Firebase Storage Rules, or upload a clip under 4.2 MB.`
+        );
+      }
+      throw new Error(
+        `Large video upload (${formatBytesCompact(file.size)}) failed because Firebase Storage is unavailable (${code || storageVideoRes.errorMessage || 'network/config error'}). Enable Firebase Storage in your project or upload a clip under 4.2 MB.`
+      );
+    }
+  }
 
   onProgress?.(100);
   return {

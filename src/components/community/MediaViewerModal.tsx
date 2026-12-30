@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, RotateCcw, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { SocialMediaAttachment } from '../../types';
 import { useResolvedMediaUrl } from '../../socialMedia';
@@ -23,6 +24,8 @@ export const MediaViewerModal: React.FC<MediaViewerModalProps> = ({
   const resolvedThumb = useResolvedMediaUrl(current?.thumbUrl);
 
   useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
       if (e.key === 'ArrowRight' && items.length > 1) {
@@ -35,14 +38,17 @@ export const MediaViewerModal: React.FC<MediaViewerModalProps> = ({
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, [items.length, onClose]);
 
   if (!current) return null;
 
-  return (
+  const modal = (
     <div
-      className="fixed inset-0 z-[130] bg-black/92 backdrop-blur-sm flex flex-col"
+      className="fixed inset-0 w-screen h-[100dvh] z-[220] bg-black/95 backdrop-blur-sm flex flex-col"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -167,4 +173,6 @@ export const MediaViewerModal: React.FC<MediaViewerModalProps> = ({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal;
 };

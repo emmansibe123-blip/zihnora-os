@@ -4,6 +4,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  increment,
   limit,
   onSnapshot,
   query,
@@ -32,12 +33,18 @@ import type {
   CommunityReport,
   CommunitySectionTab,
   CommunitySubjectGroupId,
+  NasheedCategory,
+  NasheedTrack,
   SocialChatMessage,
   SocialChatThread,
   SocialFollow,
   SocialFriendRequest,
   SocialGroup,
   SocialGroupMember,
+  SocialLiveMessage,
+  SocialLiveMode,
+  SocialLiveSession,
+  SocialLiveViewer,
   SocialMediaAttachment,
   SocialPollOption,
   SocialPollVote,
@@ -365,6 +372,24 @@ export async function saveCommunityProfile(
   }
 }
 
+export async function ensureCommunityProfileDoc(
+  user: User,
+  profile: CommunityProfile,
+  streakDays = 0
+): Promise<boolean> {
+  if (!user?.uid || auth.currentUser?.uid !== user.uid) return false;
+  try {
+    const ref = doc(db, 'communityProfiles', user.uid);
+    const snap = await getDoc(ref);
+    if (snap.exists()) return true;
+    await saveCommunityProfile(user, profile, streakDays);
+    return true;
+  } catch (err) {
+    console.warn('Could not ensure community profile doc:', err);
+    return false;
+  }
+}
+
 export async function updateSocialPresence(user: User | null): Promise<void> {
   if (!user?.uid || auth.currentUser?.uid !== user.uid) return;
   try {
@@ -531,7 +556,7 @@ export function subscribeSocialFeedPosts(
           buckets.set(key, map);
           emitMerged();
         },
-        () => {}
+        (err) => console.warn('Friends feed subscription warning:', err)
       )
     );
   }
@@ -557,7 +582,7 @@ export function subscribeSocialFeedPosts(
           buckets.set(key, map);
           emitMerged();
         },
-        () => {}
+        (err) => console.warn('Followers feed subscription warning:', err)
       )
     );
   }
@@ -1059,24 +1084,23 @@ export async function setSocialReaction(
   user: User,
   targetType: 'post' | 'comment' | 'answer' | 'story',
   targetId: string,
-  nextReaction: SocialReactionKind | null
+  nextReaction: SocialReactionKind | null,
+  hasExistingHint?: boolean
 ): Promise<void> {
   const reactionId = `${targetType}_${targetId}_${user.uid}`;
   const path = `communityReactions/${reactionId}`;
   const ref = doc(db, 'communityReactions', reactionId);
   try {
-    const snap = await getDoc(ref);
     if (!nextReaction) {
-      if (snap.exists()) {
-        try {
-          await deleteDoc(ref);
-        } catch (delErr: unknown) {
-          const code = (delErr as { code?: string })?.code;
-          if (code !== 'not-found') throw delErr;
-        }
+      try {
+        await deleteDoc(ref);
+      } catch (delErr: unknown) {
+        const code = (delErr as { code?: string })?.code;
+        if (code !== 'not-found') throw delErr;
       }
       return;
     }
+
     const payload = {
       id: reactionId,
       targetType,
@@ -1085,19 +1109,15 @@ export async function setSocialReaction(
       reactionType: nextReaction,
       createdAt: serverTimestamp(),
     };
+
+    if (hasExistingHint === false) {
+      await setDoc(ref, payload);
+      return;
+    }
+
+    const snap = await getDoc(ref);
     if (snap.exists()) {
-      try {
-        await updateDoc(ref, {
-          reactionType: nextReaction,
-        });
-      } catch (updErr: unknown) {
-        const code = (updErr as { code?: string })?.code;
-        if (code === 'not-found') {
-          await setDoc(ref, payload);
-        } else {
-          throw updErr;
-        }
-      }
+      await updateDoc(ref, { reactionType: nextReaction });
     } else {
       await setDoc(ref, payload);
     }
@@ -1215,7 +1235,7 @@ export function subscribeSocialFriendRequests(
         buckets.set('accepted', m);
         emit();
       },
-      () => {}
+      (err) => console.warn('Accepted friends subscription warning:', err)
     )
   );
 
@@ -1229,7 +1249,7 @@ export function subscribeSocialFriendRequests(
         buckets.set('from', m);
         emit();
       },
-      () => {}
+      (err) => console.warn('Outgoing friend requests subscription warning:', err)
     )
   );
 
@@ -1243,7 +1263,7 @@ export function subscribeSocialFriendRequests(
         buckets.set('to', m);
         emit();
       },
-      () => {}
+      (err) => console.warn('Incoming friend requests subscription warning:', err)
     )
   );
 
@@ -1254,11 +1274,30 @@ export async function sendFriendRequest(
   user: User,
   senderName: string,
   targetUid: string
-): Promise<void> {
-  if (!targetUid || targetUid === user.uid) return;
+): Promise<'requested' | 'auto_accepted'> {
+  if (!targetUid || targetUid === user.uid) return 'requested';
   const reqId = `${user.uid}_${targetUid}`;
+  const reverseReqId = `${targetUid}_${user.uid}`;
   const path = `socialFriendRequests/${reqId}`;
   try {
+    // If the other user already sent a pending request, accept it cleanly instead of creating duplicates
+    const reverseSnap = await getDoc(doc(db, 'socialFriendRequests', reverseReqId));
+    if (reverseSnap.exists() && reverseSnap.data()?.status === 'pending') {
+      await updateDoc(doc(db, 'socialFriendRequests', reverseReqId), {
+        status: 'accepted',
+        updatedAt: serverTimestamp(),
+      });
+      void sendCommunityNotification(user, senderName, {
+        recipientUid: targetUid,
+        kind: 'friend_accepted',
+        title: `${senderName} accepted your friend request`,
+        body: 'You are now connected as friends on ZIHNORA Social.',
+        targetSection: 'friends',
+        targetId: user.uid,
+      });
+      return 'auto_accepted';
+    }
+
     await setDoc(doc(db, 'socialFriendRequests', reqId), {
       id: reqId,
       fromUid: user.uid,
@@ -1275,6 +1314,7 @@ export async function sendFriendRequest(
       targetSection: 'friends',
       targetId: user.uid,
     });
+    return 'requested';
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
@@ -1430,15 +1470,15 @@ export function subscribeSocialStories(
         where('audience', '==', 'public'),
         limit(80)
       ),
-      (snap) => {
-        const m = new Map<string, SocialStory>();
-        snap.forEach((d) => m.set(d.id, parse(d.id, d.data() as Record<string, unknown>)));
-        buckets.set('public', m);
-        emit();
-      },
-      () => {}
-    )
-  );
+        (snap) => {
+          const m = new Map<string, SocialStory>();
+          snap.forEach((d) => m.set(d.id, parse(d.id, d.data() as Record<string, unknown>)));
+          buckets.set('public', m);
+          emit();
+        },
+        (err) => console.warn('Public stories subscription warning:', err)
+      )
+    );
 
   if (currentUid) {
     unsubs.push(
@@ -1450,7 +1490,7 @@ export function subscribeSocialStories(
           buckets.set('own', m);
           emit();
         },
-        () => {}
+        (err) => console.warn('Own stories subscription warning:', err)
       )
     );
   }
@@ -1474,7 +1514,7 @@ export function subscribeSocialStories(
           buckets.set(key, m);
           emit();
         },
-        () => {}
+        (err) => console.warn('Friends stories subscription warning:', err)
       )
     );
   }
@@ -2154,3 +2194,292 @@ export async function saveSocialGuidelines(en: string[], bn: string[]): Promise<
     updatedAt: serverTimestamp(),
   });
 }
+
+// ============================================================
+// LIVE ROOMS (Real-time Firestore status, heartbeats, chat & reactions)
+// ============================================================
+export function subscribeSocialLives(
+  onUpdate: (lives: SocialLiveSession[]) => void
+): () => void {
+  const q = query(collection(db, 'socialLives'), limit(60));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items: SocialLiveSession[] = [];
+      snap.forEach((d) => {
+        const raw = d.data();
+        const mode: SocialLiveMode =
+          raw.mode === 'audio' || raw.mode === 'screen' ? raw.mode : 'camera';
+        items.push({
+          id: String(raw.id || d.id),
+          hostUid: String(raw.hostUid || ''),
+          hostName: String(raw.hostName || 'Scholar'),
+          hostAvatar: String(raw.hostAvatar || ''),
+          title: String(raw.title || 'Live Session'),
+          description: String(raw.description || ''),
+          topic: String(raw.topic || 'General'),
+          mode,
+          status: raw.status === 'ended' ? 'ended' : 'live',
+          reactionsCount: Math.max(0, Number(raw.reactionsCount) || 0),
+          peakViewers: Math.max(0, Number(raw.peakViewers) || 0),
+          moderationStatus: (raw.moderationStatus as CommunityModerationStatus) || 'active',
+          startedAt: toMillis(raw.startedAt),
+          endedAt: raw.endedAt ? toMillis(raw.endedAt) : 0,
+          updatedAt: toMillis(raw.updatedAt || raw.startedAt),
+        });
+      });
+      items.sort((a, b) => {
+        if (a.status !== b.status) return a.status === 'live' ? -1 : 1;
+        return b.startedAt - a.startedAt;
+      });
+      onUpdate(items);
+    },
+    (err) => console.warn('Social lives subscription warning:', err)
+  );
+}
+
+export async function createSocialLive(
+  user: User,
+  profile: CommunityProfile,
+  payload: { title: string; description?: string; topic: string; mode: SocialLiveMode }
+): Promise<string> {
+  const id = makeSafeDocId('live');
+  const path = `socialLives/${id}`;
+  try {
+    await setDoc(doc(db, 'socialLives', id), {
+      id,
+      hostUid: user.uid,
+      hostName: profile.username.trim().slice(0, 80) || 'Scholar',
+      hostAvatar: (profile.avatarUrl || '').trim().slice(0, 1200),
+      title: payload.title.trim().slice(0, 120),
+      description: (payload.description || '').trim().slice(0, 500),
+      topic: payload.topic.trim().slice(0, 48) || 'Study',
+      mode: payload.mode,
+      status: 'live',
+      reactionsCount: 0,
+      peakViewers: 1,
+      moderationStatus: 'active',
+      startedAt: serverTimestamp(),
+      endedAt: 0,
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function endSocialLive(liveId: string): Promise<void> {
+  const path = `socialLives/${liveId}`;
+  try {
+    await updateDoc(doc(db, 'socialLives', liveId), {
+      status: 'ended',
+      endedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteSocialLive(liveId: string): Promise<void> {
+  const path = `socialLives/${liveId}`;
+  try {
+    await deleteDoc(doc(db, 'socialLives', liveId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function bumpLiveReactionCount(liveId: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'socialLives', liveId), {
+      reactionsCount: increment(1),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    console.warn('Could not bump live reaction:', err);
+  }
+}
+
+export function subscribeLiveMessages(
+  liveId: string,
+  onUpdate: (messages: SocialLiveMessage[]) => void
+): () => void {
+  return onSnapshot(
+    query(collection(db, 'socialLives', liveId, 'messages'), limit(150)),
+    (snap) => {
+      const items: SocialLiveMessage[] = [];
+      snap.forEach((d) => {
+        const raw = d.data();
+        items.push({
+          id: String(raw.id || d.id),
+          liveId: String(raw.liveId || liveId),
+          senderUid: String(raw.senderUid || ''),
+          senderName: String(raw.senderName || 'Scholar'),
+          senderAvatar: String(raw.senderAvatar || ''),
+          text: String(raw.text || ''),
+          reactionEmoji:
+            typeof raw.reactionEmoji === 'string' && raw.reactionEmoji
+              ? raw.reactionEmoji
+              : undefined,
+          createdAt: toMillis(raw.createdAt),
+        });
+      });
+      items.sort((a, b) => a.createdAt - b.createdAt);
+      onUpdate(items);
+    },
+    (err) => console.warn('Live messages subscription warning:', err)
+  );
+}
+
+export async function sendLiveMessage(
+  user: User,
+  profile: CommunityProfile,
+  liveId: string,
+  payload: { text: string; reactionEmoji?: string }
+): Promise<string> {
+  const msgId = makeSafeDocId('lmsg');
+  const path = `socialLives/${liveId}/messages/${msgId}`;
+  try {
+    await setDoc(doc(db, 'socialLives', liveId, 'messages', msgId), {
+      id: msgId,
+      liveId,
+      senderUid: user.uid,
+      senderName: profile.username.trim().slice(0, 80) || 'Scholar',
+      senderAvatar: (profile.avatarUrl || '').trim().slice(0, 1200),
+      text: payload.text.trim().slice(0, 400),
+      ...(payload.reactionEmoji ? { reactionEmoji: payload.reactionEmoji.slice(0, 12) } : {}),
+      createdAt: serverTimestamp(),
+    });
+    return msgId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function sendLiveViewerHeartbeat(
+  user: User,
+  profile: CommunityProfile,
+  liveId: string
+): Promise<void> {
+  try {
+    await setDoc(doc(db, 'socialLives', liveId, 'viewers', user.uid), {
+      uid: user.uid,
+      displayName: profile.username.trim().slice(0, 80) || 'Scholar',
+      avatarUrl: (profile.avatarUrl || '').trim().slice(0, 1200),
+      lastHeartbeatAt: Date.now(),
+    });
+  } catch {
+    // Non-critical live heartbeat
+  }
+}
+
+export function subscribeLiveViewers(
+  liveId: string,
+  onUpdate: (viewers: SocialLiveViewer[]) => void
+): () => void {
+  return onSnapshot(
+    query(collection(db, 'socialLives', liveId, 'viewers'), limit(120)),
+    (snap) => {
+      const items: SocialLiveViewer[] = [];
+      snap.forEach((d) => {
+        const raw = d.data();
+        items.push({
+          uid: String(raw.uid || d.id),
+          displayName: String(raw.displayName || 'Scholar'),
+          avatarUrl: String(raw.avatarUrl || ''),
+          lastHeartbeatAt: Number(raw.lastHeartbeatAt) || 0,
+        });
+      });
+      onUpdate(items);
+    },
+    (err) => console.warn('Live viewers subscription warning:', err)
+  );
+}
+
+// ============================================================
+// SHARED COMMUNITY NASHEEDS (Firestore + Built-in verified catalog)
+// ============================================================
+export function subscribeSocialNasheeds(
+  onUpdate: (tracks: NasheedTrack[]) => void
+): () => void {
+  const q = query(collection(db, 'socialNasheeds'), limit(100));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items: NasheedTrack[] = [];
+      snap.forEach((d) => {
+        const raw = d.data();
+        const cat: NasheedCategory =
+          raw.category === 'arabic' || raw.category === 'tilawat' || raw.category === 'community'
+            ? raw.category
+            : 'bangla';
+        items.push({
+          id: String(raw.id || d.id),
+          title: String(raw.title || 'Nasheed'),
+          artist: String(raw.artist || 'Community'),
+          category: cat,
+          audioUrl: String(raw.audioUrl || ''),
+          durationSec:
+            typeof raw.durationSec === 'number' && Number.isFinite(raw.durationSec)
+              ? raw.durationSec
+              : undefined,
+          description: typeof raw.description === 'string' ? raw.description : undefined,
+          addedByUid: typeof raw.addedByUid === 'string' ? raw.addedByUid : undefined,
+          addedByName: typeof raw.addedByName === 'string' ? raw.addedByName : undefined,
+          isBuiltIn: false,
+          createdAt: toMillis(raw.createdAt),
+        });
+      });
+      items.sort((a, b) => b.createdAt - a.createdAt);
+      onUpdate(items);
+    },
+    (err) => console.warn('Social nasheeds subscription warning:', err)
+  );
+}
+
+export async function createSocialNasheed(
+  user: User,
+  profile: CommunityProfile,
+  payload: {
+    title: string;
+    artist: string;
+    category: NasheedCategory;
+    audioUrl: string;
+    description?: string;
+    durationSec?: number;
+  }
+): Promise<string> {
+  const id = makeSafeDocId('nsh');
+  const path = `socialNasheeds/${id}`;
+  try {
+    await setDoc(doc(db, 'socialNasheeds', id), {
+      id,
+      title: payload.title.trim().slice(0, 120),
+      artist: payload.artist.trim().slice(0, 80) || profile.username.trim().slice(0, 80),
+      category: payload.category,
+      audioUrl: payload.audioUrl.trim().slice(0, 1200),
+      description: (payload.description || '').trim().slice(0, 300),
+      ...(typeof payload.durationSec === 'number' && Number.isFinite(payload.durationSec)
+        ? { durationSec: Math.max(0, Math.round(payload.durationSec)) }
+        : {}),
+      addedByUid: user.uid,
+      addedByName: profile.username.trim().slice(0, 80) || 'Scholar',
+      createdAt: serverTimestamp(),
+    });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteSocialNasheed(trackId: string): Promise<void> {
+  const path = `socialNasheeds/${trackId}`;
+  try {
+    await deleteDoc(doc(db, 'socialNasheeds', trackId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+

@@ -504,7 +504,7 @@ service cloud.firestore {
     }
 
     function isValidSocialPostType(t) {
-      return t in ['text', 'photo', 'photos', 'video', 'link', 'poll', 'shared'];
+      return t in ['text', 'photo', 'photos', 'video', 'reel', 'link', 'poll', 'shared'];
     }
 
     function isValidSafeHttpUrl(u) {
@@ -936,6 +936,82 @@ service cloud.firestore {
         && data.mediaKind in ['none', 'image', 'video']
         && isValidMediaUrlOrId(data.mediaUrl)
         && (data.text.size() >= 1 || data.mediaUrl != '')
+        && data.createdAt == request.time;
+    }
+
+    function isValidSocialLive(data, liveId) {
+      return data.keys().hasAll([
+          'id', 'hostUid', 'hostName', 'hostAvatar', 'title', 'description',
+          'topic', 'mode', 'status', 'reactionsCount', 'peakViewers',
+          'moderationStatus', 'startedAt', 'endedAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'hostUid', 'hostName', 'hostAvatar', 'title', 'description',
+          'topic', 'mode', 'status', 'reactionsCount', 'peakViewers',
+          'moderationStatus', 'startedAt', 'endedAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == liveId && isValidId(data.id)
+        && data.hostUid is string && isValidId(data.hostUid)
+        && data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 80
+        && data.hostAvatar is string && data.hostAvatar.size() <= 1200
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.description is string && data.description.size() <= 500
+        && data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 48
+        && data.mode in ['camera', 'audio', 'screen']
+        && data.status in ['live', 'ended']
+        && data.reactionsCount is int && data.reactionsCount >= 0
+        && data.peakViewers is int && data.peakViewers >= 0
+        && isValidModerationStatus(data.moderationStatus)
+        && data.startedAt is timestamp
+        && (data.endedAt == 0 || data.endedAt is timestamp)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSocialLiveMessage(data, liveId, msgId) {
+      return data.keys().hasAll([
+          'id', 'liveId', 'senderUid', 'senderName', 'senderAvatar', 'text', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'liveId', 'senderUid', 'senderName', 'senderAvatar', 'text', 'reactionEmoji', 'createdAt'
+        ])
+        && data.id is string && data.id == msgId && isValidId(data.id)
+        && data.liveId is string && data.liveId == liveId && isValidId(data.liveId)
+        && data.senderUid is string && data.senderUid == request.auth.uid && isValidId(data.senderUid)
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80
+        && data.senderAvatar is string && data.senderAvatar.size() <= 1200
+        && data.text is string && data.text.size() <= 400
+        && (!('reactionEmoji' in data) || (data.reactionEmoji is string && data.reactionEmoji.size() <= 12))
+        && (data.text.size() >= 1 || ('reactionEmoji' in data && data.reactionEmoji.size() >= 1))
+        && data.createdAt == request.time;
+    }
+
+    function isValidSocialLiveViewer(data, viewerUid) {
+      return data.keys().hasAll(['uid', 'displayName', 'avatarUrl', 'lastHeartbeatAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'avatarUrl', 'lastHeartbeatAt'])
+        && data.uid is string && data.uid == viewerUid && data.uid == request.auth.uid && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.avatarUrl is string && data.avatarUrl.size() <= 1200
+        && data.lastHeartbeatAt is int && data.lastHeartbeatAt > 0;
+    }
+
+    function isValidSocialNasheed(data, trackId) {
+      return data.keys().hasAll([
+          'id', 'title', 'artist', 'category', 'audioUrl', 'description',
+          'addedByUid', 'addedByName', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'artist', 'category', 'audioUrl', 'description',
+          'durationSec', 'addedByUid', 'addedByName', 'createdAt'
+        ])
+        && data.id is string && data.id == trackId && isValidId(data.id)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.artist is string && data.artist.size() >= 1 && data.artist.size() <= 80
+        && data.category in ['bangla', 'arabic', 'tilawat', 'community']
+        && isValidMediaUrlOrId(data.audioUrl) && data.audioUrl != ''
+        && data.description is string && data.description.size() <= 300
+        && (!('durationSec' in data) || (data.durationSec is int && data.durationSec >= 0))
+        && data.addedByUid is string && data.addedByUid == request.auth.uid && isValidId(data.addedByUid)
+        && data.addedByName is string && data.addedByName.size() >= 1 && data.addedByName.size() <= 80
         && data.createdAt == request.time;
     }
 
@@ -1443,7 +1519,7 @@ service cloud.firestore {
     }
 
     match /communityReactions/{reactionId} {
-      allow get: if isValidId(reactionId) && existing().uid is string;
+      allow get: if isValidId(reactionId) && (resource == null || existing().uid is string);
       allow list: if existing().uid is string;
 
       allow create: if isVerifiedUser()
@@ -1520,7 +1596,7 @@ service cloud.firestore {
     }
 
     match /socialMedia/{mediaId} {
-      allow get: if isValidId(mediaId) && existing().ownerUid is string;
+      allow get: if isValidId(mediaId) && (resource == null || existing().ownerUid is string);
       allow list: if isSignedIn() && existing().ownerUid == request.auth.uid;
 
       allow create: if isVerifiedUser()
@@ -1554,6 +1630,7 @@ service cloud.firestore {
 
     match /socialFriendRequests/{reqId} {
       allow get: if isValidId(reqId) && isSignedIn() && (
+        resource == null ||
         existing().fromUid == request.auth.uid ||
         existing().toUid == request.auth.uid ||
         existing().status == 'accepted' ||
@@ -1592,7 +1669,7 @@ service cloud.firestore {
     }
 
     match /socialFollows/{followId} {
-      allow get: if isValidId(followId) && existing().followerUid is string;
+      allow get: if isValidId(followId) && (resource == null || existing().followerUid is string);
       allow list: if existing().followerUid is string;
 
       allow create: if isVerifiedUser()
@@ -1607,7 +1684,7 @@ service cloud.firestore {
     }
 
     match /socialPollVotes/{voteId} {
-      allow get: if isValidId(voteId) && existing().uid is string;
+      allow get: if isValidId(voteId) && (resource == null || existing().uid is string);
       allow list: if existing().uid is string;
 
       allow create: if isVerifiedUser()
@@ -1782,7 +1859,9 @@ service cloud.firestore {
 
     match /socialChats/{chatId} {
       allow get: if isValidId(chatId) && isSignedIn() && (
-        request.auth.uid in existing().participantUids || isAdmin()
+        resource == null ||
+        request.auth.uid in existing().participantUids ||
+        isAdmin()
       );
       allow list: if isSignedIn() && (
         request.auth.uid in existing().participantUids || isAdmin()
@@ -1829,6 +1908,103 @@ service cloud.firestore {
           existing().senderUid == request.auth.uid || isAdmin()
         );
       }
+    }
+
+    match /socialLives/{liveId} {
+      allow get: if isValidId(liveId) && (
+        resource == null ||
+        existing().moderationStatus == 'active' ||
+        isAdmin() ||
+        (isSignedIn() && existing().hostUid == request.auth.uid)
+      );
+      allow list: if existing().moderationStatus == 'active' ||
+        isAdmin() ||
+        (isSignedIn() && existing().hostUid == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidId(liveId)
+        && isValidSocialLive(incoming(), liveId)
+        && incoming().hostUid == request.auth.uid
+        && incoming().status == 'live'
+        && incoming().reactionsCount == 0
+        && incoming().moderationStatus == 'active'
+        && incoming().startedAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(liveId)
+        && isValidSocialLive(incoming(), liveId)
+        && incoming().id == existing().id
+        && incoming().hostUid == existing().hostUid
+        && incoming().startedAt == existing().startedAt
+        && (
+          isAdmin() ||
+          (
+            existing().hostUid == request.auth.uid &&
+            incoming().moderationStatus == existing().moderationStatus &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'endedAt', 'title', 'description', 'peakViewers', 'updatedAt'
+            ])
+          ) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['reactionsCount', 'updatedAt']) &&
+            incoming().reactionsCount == existing().reactionsCount + 1
+          )
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(liveId) && (
+        existing().hostUid == request.auth.uid || isAdmin()
+      );
+
+      match /messages/{msgId} {
+        allow get: if isValidId(liveId) && isValidId(msgId)
+          && exists(/databases/$(database)/documents/socialLives/$(liveId));
+        allow list: if isValidId(liveId)
+          && exists(/databases/$(database)/documents/socialLives/$(liveId));
+
+        allow create: if isVerifiedUser()
+          && isValidId(liveId) && isValidId(msgId)
+          && exists(/databases/$(database)/documents/socialLives/$(liveId))
+          && isValidSocialLiveMessage(incoming(), liveId, msgId);
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser() && isValidId(liveId) && isValidId(msgId) && (
+          existing().senderUid == request.auth.uid || isAdmin()
+        );
+      }
+
+      match /viewers/{viewerUid} {
+        allow get: if isValidId(liveId) && isValidId(viewerUid)
+          && exists(/databases/$(database)/documents/socialLives/$(liveId));
+        allow list: if isValidId(liveId)
+          && exists(/databases/$(database)/documents/socialLives/$(liveId));
+
+        allow create, update: if isVerifiedUser()
+          && isValidId(liveId) && isValidId(viewerUid)
+          && isOwner(viewerUid)
+          && exists(/databases/$(database)/documents/socialLives/$(liveId))
+          && isValidSocialLiveViewer(incoming(), viewerUid);
+
+        allow delete: if isVerifiedUser() && isValidId(liveId) && isValidId(viewerUid) && (
+          isOwner(viewerUid) || isAdmin()
+        );
+      }
+    }
+
+    match /socialNasheeds/{trackId} {
+      allow get: if isValidId(trackId) && (resource == null || existing().audioUrl is string);
+      allow list: if existing().audioUrl is string;
+
+      allow create: if isVerifiedUser()
+        && isValidId(trackId)
+        && isValidSocialNasheed(incoming(), trackId);
+
+      allow update: if false;
+
+      allow delete: if isVerifiedUser() && isValidId(trackId) && (
+        existing().addedByUid == request.auth.uid || isAdmin()
+      );
     }
   }
 }

@@ -1,9 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { User } from 'firebase/auth';
 import {
   Award,
   Bell,
   BellOff,
+  Clapperboard,
   Compass,
   Flame,
   Hash,
@@ -12,9 +14,14 @@ import {
   LogIn,
   MessageCircle,
   MessageSquare,
+  Music2,
+  Pause,
+  Play,
+  Radio,
   Search,
   ShieldAlert,
   ShieldCheck,
+  SkipForward,
   Target,
   Trophy,
   User as UserIcon,
@@ -41,11 +48,13 @@ import type {
   CommunitySectionTab,
   CommunitySubjectGroupId,
   Language,
+  NasheedTrack,
   ScholarLeaderboardEntry,
   SocialChatThread,
   SocialFollow,
   SocialFriendRequest,
   SocialGroup,
+  SocialLiveSession,
   SocialMediaAttachment,
   SocialPollOption,
   SocialPollVote,
@@ -78,6 +87,7 @@ import {
   deleteCommunityComment,
   deleteCommunityPost,
   editCommunityComment,
+  ensureCommunityProfileDoc,
   getOrCreateDirectChat,
   markAllCommunityNotificationsRead,
   markAnswerMostHelpful,
@@ -106,6 +116,8 @@ import {
   subscribeSocialFriendRequests,
   subscribeSocialGroups,
   subscribeSocialGuidelines,
+  subscribeSocialLives,
+  subscribeSocialNasheeds,
   subscribeSocialPollVotes,
   subscribeSocialStories,
   toggleCommunityReaction,
@@ -116,8 +128,9 @@ import {
   updateSocialPresence,
   type SocialGuidelinesDoc,
 } from '../../communityFirebase';
-import { SocialMediaImage } from '../../socialMedia';
+import { BUILT_IN_NASHEED_TRACKS } from '../../data/nasheedCatalog';
 import { getDateKey } from '../../utils/storage';
+import { SocialMediaImage } from '../../socialMedia';
 import { CommunityHomeView } from './CommunityHomeView';
 import { CommunityFeedView } from './CommunityFeedView';
 import { CommunityGroupsView } from './CommunityGroupsView';
@@ -130,8 +143,12 @@ import { CommunityModerationView } from './CommunityModerationView';
 import { SocialFriendsView } from './SocialFriendsView';
 import { SocialMessengerView } from './SocialMessengerView';
 import { SocialExploreView } from './SocialExploreView';
+import { SocialReelsView } from './SocialReelsView';
+import { SocialLiveView } from './SocialLiveView';
+import { SocialNasheedView } from './SocialNasheedView';
 
 const LOCAL_PREFS_KEY = 'zihnora_community_local_prefs_v1';
+const NASHEED_FAVS_KEY = 'zihnora_nasheed_favs_v1';
 
 interface CommunityHubProps {
   language: Language;
@@ -207,6 +224,8 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   const [follows, setFollows] = useState<SocialFollow[]>([]);
   const [stories, setStories] = useState<SocialStory[]>([]);
   const [socialGroups, setSocialGroups] = useState<SocialGroup[]>([]);
+  const [lives, setLives] = useState<SocialLiveSession[]>([]);
+  const [communityNasheeds, setCommunityNasheeds] = useState<NasheedTrack[]>([]);
   const [chats, setChats] = useState<SocialChatThread[]>([]);
   const [notifications, setNotifications] = useState<CommunityNotification[]>([]);
   const [reports, setReports] = useState<CommunityReport[]>([]);
@@ -216,10 +235,49 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     updatedAt: 0,
   });
 
+  const [optimisticFollows, setOptimisticFollows] = useState<Record<string, boolean>>({});
+  const ensuredProfileUidRef = useRef<string | null>(null);
+
+  // Persistent Nasheed Player State (keeps playing across Community tabs)
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [nasheedTrackId, setNasheedTrackId] = useState<string | null>(null);
+  const [nasheedPlaying, setNasheedPlaying] = useState(false);
+  const [nasheedTime, setNasheedTime] = useState(0);
+  const [nasheedDuration, setNasheedDuration] = useState(0);
+  const [nasheedVolume, setNasheedVolume] = useState(0.8);
+  const [nasheedMuted, setNasheedMuted] = useState(false);
+  const [nasheedLoop, setNasheedLoop] = useState(false);
+  const [nasheedShuffle, setNasheedShuffle] = useState(false);
+  const [nasheedError, setNasheedError] = useState<string | null>(null);
+  const [nasheedFavIds, setNasheedFavIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(NASHEED_FAVS_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.map(String) : [];
+    } catch {
+      return [];
+    }
+  });
+
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [errorNotice, setErrorNotice] = useState<string | null>(null);
 
-  // Derive accepted friends & following UIDs
+  const allNasheedTracks = useMemo(
+    () => [...communityNasheeds, ...BUILT_IN_NASHEED_TRACKS],
+    [communityNasheeds]
+  );
+
+  const currentNasheed = useMemo(
+    () => allNasheedTracks.find((t) => t.id === nasheedTrackId) || null,
+    [allNasheedTracks, nasheedTrackId]
+  );
+
+  const liveActiveCount = useMemo(
+    () => lives.filter((l) => l.status === 'live').length,
+    [lives]
+  );
+
+  // Derive accepted friends & following UIDs (with optimistic follows)
   const friendUids = useMemo(() => {
     if (!currentUid) return [];
     const set = new Set<string>();
@@ -231,14 +289,30 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     return Array.from(set);
   }, [friendRequests, currentUid]);
 
+  const effectiveFollows = useMemo(() => {
+    const entries = Object.entries(optimisticFollows);
+    if (!currentUid || entries.length === 0) return follows;
+    const map = new Map<string, SocialFollow>();
+    follows.forEach((f) => map.set(f.id, f));
+    entries.forEach(([targetUid, active]) => {
+      const id = `${currentUid}_${targetUid}`;
+      if (active) {
+        map.set(id, { id, followerUid: currentUid, followingUid: targetUid, createdAt: Date.now() });
+      } else {
+        map.delete(id);
+      }
+    });
+    return Array.from(map.values());
+  }, [follows, optimisticFollows, currentUid]);
+
   const followingUids = useMemo(() => {
     if (!currentUid) return [];
     const set = new Set<string>();
-    follows.forEach((f) => {
+    effectiveFollows.forEach((f) => {
       if (f.followerUid === currentUid) set.add(f.followingUid);
     });
     return Array.from(set);
-  }, [follows, currentUid]);
+  }, [effectiveFollows, currentUid]);
 
   // Serialize dependency keys so scoped queries only resubscribe when actual lists change
   const friendKey = friendUids.slice().sort().join(',');
@@ -254,6 +328,8 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     const unsubPollVotes = subscribeSocialPollVotes(setPollVotes);
     const unsubFollows = subscribeSocialFollows(setFollows);
     const unsubGroups = subscribeSocialGroups(isAdmin, setSocialGroups);
+    const unsubLives = subscribeSocialLives(setLives);
+    const unsubNasheeds = subscribeSocialNasheeds(setCommunityNasheeds);
     const unsubGuidelines = subscribeSocialGuidelines(setGuidelines);
 
     return () => {
@@ -265,6 +341,8 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
       unsubPollVotes();
       unsubFollows();
       unsubGroups();
+      unsubLives();
+      unsubNasheeds();
       unsubGuidelines();
     };
   }, [isAdmin]);
@@ -334,6 +412,146 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
       favouriteSubjects
     );
   }, [ownProfileDoc, currentUid, fbUser, ownerName, avatarUrl, academicLevel, favouriteSubjects]);
+
+  // Automatically create communityProfiles/{uid} once per signed-in user so they appear in Friends/Search/Online
+  useEffect(() => {
+    if (!fbUser?.uid) {
+      ensuredProfileUidRef.current = null;
+      return;
+    }
+    if (ensuredProfileUidRef.current === fbUser.uid) return;
+    ensuredProfileUidRef.current = fbUser.uid;
+    const starter = createDefaultCommunityProfile(
+      fbUser.uid,
+      fbUser.displayName || ownerName || 'ZIHNORA Scholar',
+      avatarUrl || fbUser.photoURL || null,
+      academicLevel,
+      favouriteSubjects
+    );
+    void ensureCommunityProfileDoc(fbUser, starter, streakDays);
+  }, [fbUser, ownerName, avatarUrl, academicLevel, favouriteSubjects, streakDays]);
+
+  // Clear optimistic reaction entries once Firestore snapshot reflects the same state
+  useEffect(() => {
+    if (!currentUid || Object.keys(optimisticReactions).length === 0) return;
+    setOptimisticReactions((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      Object.entries(prev).forEach(([optKey, desired]) => {
+        const sep = optKey.indexOf(':');
+        if (sep <= 0) return;
+        const tType = optKey.slice(0, sep);
+        const tId = optKey.slice(sep + 1);
+        const docId = `${tType}_${tId}_${currentUid}`;
+        const live = reactions.find((r) => r.id === docId);
+        const matches = desired === null ? !live : live?.reactionType === desired;
+        if (matches) {
+          delete next[optKey];
+          changed = true;
+        }
+      });
+      return changed ? next : prev;
+    });
+  }, [reactions, currentUid]);
+
+  // Clear optimistic follow entries once Firestore snapshot reflects the same state
+  useEffect(() => {
+    if (!currentUid || Object.keys(optimisticFollows).length === 0) return;
+    setOptimisticFollows((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      Object.entries(prev).forEach(([targetUid, desired]) => {
+        const live = follows.some(
+          (f) => f.followerUid === currentUid && f.followingUid === targetUid
+        );
+        if (live === desired) {
+          delete next[targetUid];
+          changed = true;
+        }
+      });
+      return changed ? next : prev;
+    });
+  }, [follows, currentUid]);
+
+  // Persistent HTML5 Audio controller for Nasheed library
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio || !currentNasheed) return;
+    if (audio.src !== currentNasheed.audioUrl) {
+      audio.src = currentNasheed.audioUrl;
+      audio.load();
+      setNasheedTime(0);
+      setNasheedDuration(0);
+      setNasheedError(null);
+    }
+    audio.volume = nasheedMuted ? 0 : nasheedVolume;
+    audio.loop = nasheedLoop;
+    if (nasheedPlaying) {
+      audio.play().catch(() => {
+        setNasheedPlaying(false);
+        setNasheedError(
+          isBn
+            ? 'এই অডিও ট্র্যাকটি প্লে করা যায়নি — অন্য একটি ট্র্যাক চেষ্টা করুন।'
+            : 'Could not play this audio stream. Please try another track.'
+        );
+      });
+    } else {
+      audio.pause();
+    }
+  }, [currentNasheed, nasheedPlaying, nasheedVolume, nasheedMuted, nasheedLoop, isBn]);
+
+  const handleSelectNasheed = (track: NasheedTrack) => {
+    setNasheedError(null);
+    if (nasheedTrackId === track.id) {
+      setNasheedPlaying((p) => !p);
+    } else {
+      setNasheedTrackId(track.id);
+      setNasheedPlaying(true);
+    }
+  };
+
+  const handleNextNasheed = () => {
+    if (allNasheedTracks.length === 0) return;
+    if (nasheedShuffle && allNasheedTracks.length > 1) {
+      const others = allNasheedTracks.filter((t) => t.id !== nasheedTrackId);
+      const pick = others[Math.floor(Math.random() * others.length)];
+      if (pick) {
+        setNasheedTrackId(pick.id);
+        setNasheedPlaying(true);
+      }
+      return;
+    }
+    const idx = allNasheedTracks.findIndex((t) => t.id === nasheedTrackId);
+    const next = allNasheedTracks[(idx + 1) % allNasheedTracks.length];
+    if (next) {
+      setNasheedTrackId(next.id);
+      setNasheedPlaying(true);
+    }
+  };
+
+  const handlePrevNasheed = () => {
+    if (allNasheedTracks.length === 0) return;
+    const idx = allNasheedTracks.findIndex((t) => t.id === nasheedTrackId);
+    const prev = allNasheedTracks[(idx - 1 + allNasheedTracks.length) % allNasheedTracks.length];
+    if (prev) {
+      setNasheedTrackId(prev.id);
+      setNasheedPlaying(true);
+    }
+  };
+
+  const handleToggleNasheedFav = (trackId: string) => {
+    setNasheedFavIds((prev) => {
+      const next = prev.includes(trackId)
+        ? prev.filter((id) => id !== trackId)
+        : [trackId, ...prev];
+      try {
+        localStorage.setItem(NASHEED_FAVS_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+  };
 
   // Merge live Firestore reactions with instant optimistic user reactions
   const effectiveReactions = useMemo(() => {
@@ -659,7 +877,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
       ...myProfile,
       postsCount: myProfile.postsCount + 1,
     };
-    await persistOwnProfile(updatedProfile);
+    void persistOwnProfile(updatedProfile).catch(() => {});
 
     const newBadges = computeEarnedBadges(updatedProfile, streakDays);
     const unlockedNow = newBadges.find((b) => !prevBadges.has(b));
@@ -764,10 +982,12 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
       return;
     }
     const optKey = `${targetType}:${targetId}`;
+    const docId = `${targetType}_${targetId}_${fbUser.uid}`;
+    const hadExisting = reactions.some((r) => r.id === docId);
     setOptimisticReactions((prev) => ({ ...prev, [optKey]: nextReaction }));
     setErrorNotice(null);
     try {
-      await setSocialReaction(fbUser, targetType, targetId, nextReaction);
+      await setSocialReaction(fbUser, targetType, targetId, nextReaction, hadExisting);
       if (nextReaction && targetAuthorUid && targetAuthorUid !== fbUser.uid) {
         void sendCommunityNotification(fbUser, myProfile.username, {
           recipientUid: targetAuthorUid,
@@ -780,20 +1000,28 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
           targetId,
         });
       }
+      // Safety fallback: clear optimistic slot after 6s if snapshot was somehow delayed
+      window.setTimeout(() => {
+        setOptimisticReactions((prev) => {
+          if (!(optKey in prev) || prev[optKey] !== nextReaction) return prev;
+          const next = { ...prev };
+          delete next[optKey];
+          return next;
+        });
+      }, 6000);
     } catch (err) {
       console.error('Reaction failed:', err);
-      setErrorNotice(
-        isBn
-          ? 'রিঅ্যাকশন সেভ করা যায়নি — অনুগ্রহ করে ইন্টারনেট সংযোগ পরীক্ষা করুন বা আবার চেষ্টা করুন।'
-          : 'Could not save reaction. Please check your connection or sign-in status and try again.'
-      );
-    } finally {
       setOptimisticReactions((prev) => {
         if (!(optKey in prev)) return prev;
         const next = { ...prev };
         delete next[optKey];
         return next;
       });
+      setErrorNotice(
+        isBn
+          ? 'রিঅ্যাকশন সেভ করা যায়নি — অনুগ্রহ করে ইন্টারনেট সংযোগ বা সাইন-ইন পরীক্ষা করুন।'
+          : 'Could not save reaction. Please check your connection or sign-in status and try again.'
+      );
     }
   };
 
@@ -802,7 +1030,14 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
       onRequestSignIn();
       return;
     }
-    await castSocialPollVote(fbUser, postId, optionId);
+    try {
+      await castSocialPollVote(fbUser, postId, optionId);
+    } catch (err) {
+      console.error('Poll vote failed:', err);
+      setErrorNotice(
+        isBn ? 'ভোট সেভ করা যায়নি। আবার চেষ্টা করুন।' : 'Could not record your vote. Please try again.'
+      );
+    }
   };
 
   const handleToggleBookmark = async (postId: string) => {
@@ -810,6 +1045,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
       onRequestSignIn();
       return;
     }
+    const prevPrefs = privatePrefs;
     const exists = privatePrefs.bookmarkedPostIds.includes(postId);
     const nextBookmarks = exists
       ? privatePrefs.bookmarkedPostIds.filter((id) => id !== postId)
@@ -820,23 +1056,36 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
       updatedAt: Date.now(),
     };
     setPrivatePrefs(nextPrefs);
-    await saveCommunityPrivatePrefs(fbUser, nextPrefs);
-    showToast(
-      exists
-        ? isBn ? 'সেভড থেকে সরানো হয়েছে।' : 'Removed from saved posts.'
-        : isBn ? 'পোস্ট সেভ করা হয়েছে।' : 'Post saved.'
-    );
+    try {
+      await saveCommunityPrivatePrefs(fbUser, nextPrefs);
+      showToast(
+        exists
+          ? isBn ? 'সেভড থেকে সরানো হয়েছে।' : 'Removed from saved posts.'
+          : isBn ? 'পোস্ট সেভ করা হয়েছে।' : 'Post saved.'
+      );
+    } catch {
+      setPrivatePrefs(prevPrefs);
+      setErrorNotice(isBn ? 'বুকমার্ক আপডেট করা যায়নি।' : 'Could not update saved posts.');
+    }
   };
 
   const handleCreateComment = async (post: CommunityPost, parentCommentId: string, body: string) => {
     if (!fbUser) return;
-    if (!ownProfileDoc) await persistOwnProfile(myProfile);
-    await createCommunityComment(fbUser, myProfile, {
-      targetType: 'post',
-      targetId: post.id,
-      parentCommentId,
-      body,
-    });
+    if (!ownProfileDoc) {
+      void persistOwnProfile(myProfile).catch(() => {});
+    }
+    try {
+      await createCommunityComment(fbUser, myProfile, {
+        targetType: 'post',
+        targetId: post.id,
+        parentCommentId,
+        body,
+      });
+    } catch (err) {
+      console.error('Comment failed:', err);
+      setErrorNotice(isBn ? 'মন্তব্য পাঠানো যায়নি। আবার চেষ্টা করুন।' : 'Could not post comment. Please try again.');
+      throw err;
+    }
 
     const bodyMentions = extractMentions(body);
     if (bodyMentions.length > 0) {
@@ -1141,14 +1390,29 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     await saveCommunityPrivatePrefs(fbUser, nextPrefs);
   };
 
-  // Friend & Follow actions
+  // Friend & Follow actions (real-time synced with optimistic feedback & error recovery)
   const handleSendFriendRequest = async (targetUid: string) => {
     if (!fbUser) {
       onRequestSignIn();
       return;
     }
-    await sendFriendRequest(fbUser, myProfile.username, targetUid);
-    showToast(isBn ? 'ফ্রেন্ড রিকোয়েস্ট পাঠানো হয়েছে।' : 'Friend request sent.');
+    setErrorNotice(null);
+    try {
+      const outcome = await sendFriendRequest(fbUser, myProfile.username, targetUid);
+      showToast(
+        outcome === 'auto_accepted'
+          ? isBn
+            ? 'আপনারা এখন বন্ধু!'
+            : 'Friend request accepted automatically — you are now friends!'
+          : isBn
+            ? 'ফ্রেন্ড রিকোয়েস্ট পাঠানো হয়েছে।'
+            : 'Friend request sent.'
+      );
+    } catch (err) {
+      console.error('Send friend request failed:', err);
+      setErrorNotice(isBn ? 'ফ্রেন্ড রিকোয়েস্ট পাঠানো যায়নি।' : 'Could not send friend request. Please try again.');
+      throw err;
+    }
   };
 
   const handleRespondFriendRequest = async (
@@ -1156,18 +1420,32 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     decision: 'accepted' | 'rejected'
   ) => {
     if (!fbUser) return;
-    await respondFriendRequest(fbUser, myProfile.username, req, decision);
-    showToast(
-      decision === 'accepted'
-        ? isBn ? 'ফ্রেন্ড রিকোয়েস্ট গ্রহণ করা হয়েছে!' : 'Friend request accepted!'
-        : isBn ? 'রিকোয়েস্ট প্রত্যাখ্যান করা হয়েছে।' : 'Friend request declined.'
-    );
+    setErrorNotice(null);
+    try {
+      await respondFriendRequest(fbUser, myProfile.username, req, decision);
+      showToast(
+        decision === 'accepted'
+          ? isBn ? 'ফ্রেন্ড রিকোয়েস্ট গ্রহণ করা হয়েছে!' : 'Friend request accepted!'
+          : isBn ? 'রিকোয়েস্ট প্রত্যাখ্যান করা হয়েছে।' : 'Friend request declined.'
+      );
+    } catch (err) {
+      console.error('Respond friend request failed:', err);
+      setErrorNotice(isBn ? 'অনুরোধ আপডেট করা যায়নি।' : 'Could not respond to friend request.');
+      throw err;
+    }
   };
 
   const handleCancelOrRemoveFriend = async (reqId: string) => {
     if (!fbUser) return;
-    await removeFriendOrCancelRequest(reqId);
-    showToast(isBn ? 'আপডেট সম্পন্ন হয়েছে।' : 'Friend connection updated.');
+    setErrorNotice(null);
+    try {
+      await removeFriendOrCancelRequest(reqId);
+      showToast(isBn ? 'আপডেট সম্পন্ন হয়েছে।' : 'Friend connection updated.');
+    } catch (err) {
+      console.error('Remove friend failed:', err);
+      setErrorNotice(isBn ? 'ফ্রেন্ড আপডেট করা যায়নি।' : 'Could not update friend connection.');
+      throw err;
+    }
   };
 
   const handleToggleFollow = async (targetUid: string, currentlyFollowing: boolean) => {
@@ -1175,12 +1453,26 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
       onRequestSignIn();
       return;
     }
-    await toggleFollowUser(fbUser, myProfile.username, targetUid, currentlyFollowing);
-    showToast(
-      currentlyFollowing
-        ? isBn ? 'আনফলো করা হয়েছে।' : 'Unfollowed.'
-        : isBn ? 'ফলো করা শুরু হয়েছে!' : 'Following!'
-    );
+    setErrorNotice(null);
+    const nextState = !currentlyFollowing;
+    setOptimisticFollows((prev) => ({ ...prev, [targetUid]: nextState }));
+    try {
+      await toggleFollowUser(fbUser, myProfile.username, targetUid, currentlyFollowing);
+      showToast(
+        currentlyFollowing
+          ? isBn ? 'আনফলো করা হয়েছে।' : 'Unfollowed.'
+          : isBn ? 'ফলো করা শুরু হয়েছে!' : 'Following!'
+      );
+    } catch (err) {
+      console.error('Toggle follow failed:', err);
+      setOptimisticFollows((prev) => {
+        const next = { ...prev };
+        delete next[targetUid];
+        return next;
+      });
+      setErrorNotice(isBn ? 'ফলো স্ট্যাটাস আপডেট করা যায়নি।' : 'Could not update follow status.');
+      throw err;
+    }
   };
 
   const handleOpenMessage = async (targetUid: string, targetName: string) => {
@@ -1188,10 +1480,15 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
       onRequestSignIn();
       return;
     }
-    const chatId = await getOrCreateDirectChat(fbUser, targetUid, targetName);
-    setActiveChatId(chatId);
-    setInspectedProfileUid(null);
-    setActiveTab('messenger');
+    try {
+      const chatId = await getOrCreateDirectChat(fbUser, targetUid, targetName);
+      setActiveChatId(chatId);
+      setInspectedProfileUid(null);
+      setActiveTab('messenger');
+    } catch (err) {
+      console.error('Open chat failed:', err);
+      setErrorNotice(isBn ? 'চ্যাট চালু করা যায়নি।' : 'Could not open message thread.');
+    }
   };
 
   const handleReportItem = async (
@@ -1295,6 +1592,15 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     badgeCount?: number;
   }[] = [
     { id: 'feed', labelEn: 'News Feed', labelBn: 'নিউজ ফিড', icon: <MessageSquare className="w-4 h-4" /> },
+    { id: 'reels', labelEn: 'Reels', labelBn: 'রিলস', icon: <Clapperboard className="w-4 h-4" /> },
+    {
+      id: 'live',
+      labelEn: 'Live',
+      labelBn: 'লাইভ',
+      icon: <Radio className="w-4 h-4" />,
+      badgeCount: liveActiveCount,
+    },
+    { id: 'nasheed', labelEn: 'Nasheed', labelBn: 'নাশিদ', icon: <Music2 className="w-4 h-4" /> },
     {
       id: 'friends',
       labelEn: 'Friends',
@@ -1654,7 +1960,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
               allProfiles={enrichedPublicProfiles}
               posts={enrichedPosts.filter((p) => p.moderationStatus === 'active')}
               friendRequests={friendRequests}
-              follows={follows}
+              follows={effectiveFollows}
               blockedUserIds={privatePrefs.blockedUserIds}
               mutedUserIds={privatePrefs.mutedUserIds || []}
               onBack={() => setInspectedProfileUid(null)}
@@ -1717,6 +2023,80 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                 />
               )}
 
+              {activeTab === 'reels' && (
+                <SocialReelsView
+                  language={language}
+                  fbUser={fbUser}
+                  isSignedIn={isSignedIn}
+                  isAdmin={isAdmin}
+                  currentUid={currentUid}
+                  myProfile={myProfile}
+                  posts={enrichedPosts.filter((p) => p.moderationStatus === 'active' || isAdmin)}
+                  comments={comments.filter((c) => c.moderationStatus === 'active')}
+                  reactions={effectiveReactions}
+                  followingUids={followingUids}
+                  onRequestSignIn={onRequestSignIn}
+                  onStatusToast={showToast}
+                  onCreatePost={handleCreatePost}
+                  onDeletePost={handleDeletePost}
+                  onSetReaction={handleSetReaction}
+                  onCreateComment={handleCreateComment}
+                  onToggleFollow={handleToggleFollow}
+                  onOpenAuthorProfile={handleOpenAuthorProfile}
+                />
+              )}
+
+              {activeTab === 'live' && (
+                <SocialLiveView
+                  language={language}
+                  fbUser={fbUser}
+                  isSignedIn={isSignedIn}
+                  isAdmin={isAdmin}
+                  myProfile={myProfile}
+                  lives={lives}
+                  onRequestSignIn={onRequestSignIn}
+                  onStatusToast={showToast}
+                />
+              )}
+
+              {activeTab === 'nasheed' && (
+                <SocialNasheedView
+                  language={language}
+                  fbUser={fbUser}
+                  isAdmin={isAdmin}
+                  myProfile={myProfile}
+                  tracks={allNasheedTracks}
+                  currentTrack={currentNasheed}
+                  isPlaying={nasheedPlaying}
+                  currentTime={nasheedTime}
+                  duration={nasheedDuration}
+                  volume={nasheedVolume}
+                  muted={nasheedMuted}
+                  loopOne={nasheedLoop}
+                  shuffle={nasheedShuffle}
+                  favoriteIds={nasheedFavIds}
+                  audioError={nasheedError}
+                  onSelectTrack={handleSelectNasheed}
+                  onTogglePlay={() => setNasheedPlaying((p) => !p)}
+                  onPrev={handlePrevNasheed}
+                  onNext={handleNextNasheed}
+                  onSeek={(sec) => {
+                    if (audioRef.current) audioRef.current.currentTime = sec;
+                    setNasheedTime(sec);
+                  }}
+                  onVolumeChange={(val) => {
+                    setNasheedVolume(val);
+                    if (val > 0 && nasheedMuted) setNasheedMuted(false);
+                  }}
+                  onToggleMute={() => setNasheedMuted((m) => !m)}
+                  onToggleLoop={() => setNasheedLoop((l) => !l)}
+                  onToggleShuffle={() => setNasheedShuffle((s) => !s)}
+                  onToggleFavorite={handleToggleNasheedFav}
+                  onRequestSignIn={onRequestSignIn}
+                  onStatusToast={showToast}
+                />
+              )}
+
               {activeTab === 'friends' && (
                 <SocialFriendsView
                   language={language}
@@ -1725,7 +2105,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                   myProfile={myProfile}
                   profiles={enrichedPublicProfiles}
                   friendRequests={friendRequests}
-                  follows={follows}
+                  follows={effectiveFollows}
                   blockedUserIds={privatePrefs.blockedUserIds}
                   onRequestSignIn={onRequestSignIn}
                   onSendFriendRequest={handleSendFriendRequest}
@@ -1904,7 +2284,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                   allProfiles={enrichedPublicProfiles}
                   posts={enrichedPosts.filter((p) => p.moderationStatus === 'active')}
                   friendRequests={friendRequests}
-                  follows={follows}
+                  follows={effectiveFollows}
                   blockedUserIds={privatePrefs.blockedUserIds}
                   mutedUserIds={privatePrefs.mutedUserIds || []}
                   onSaveProfile={persistOwnProfile}
@@ -2136,15 +2516,96 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
         )}
       </div>
 
+      {/* Hidden Persistent Nasheed Audio Element */}
+      <audio
+        ref={audioRef}
+        preload="none"
+        onTimeUpdate={(e) => setNasheedTime(e.currentTarget.currentTime)}
+        onLoadedMetadata={(e) => setNasheedDuration(e.currentTarget.duration || 0)}
+        onEnded={() => {
+          if (!nasheedLoop) handleNextNasheed();
+        }}
+        onError={() => {
+          setNasheedPlaying(false);
+          setNasheedError(
+            isBn
+              ? 'অডিও স্ট্রিম লোড করা যায়নি। ইন্টারনেট সংযোগ পরীক্ষা করুন বা অন্য ট্র্যাক চালান।'
+              : 'Could not load this audio stream. Please try another track.'
+          );
+        }}
+      />
+
+      {/* Persistent Mini-Player when browsing other Community tabs */}
+      {currentNasheed &&
+        activeTab !== 'nasheed' &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed bottom-16 lg:bottom-4 right-3 left-3 sm:left-auto sm:w-80 z-[70] rounded-2xl border px-3 py-2.5 flex items-center gap-2.5 shadow-2xl backdrop-blur-md"
+            style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-accent)' }}
+          >
+            <button
+              type="button"
+              onClick={() => setNasheedPlaying((p) => !p)}
+              className="w-9 h-9 rounded-xl bg-emerald-500 text-white flex items-center justify-center shrink-0 cursor-pointer"
+              aria-label={nasheedPlaying ? 'Pause nasheed' : 'Play nasheed'}
+            >
+              {nasheedPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5 fill-white" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSelectNavTab('nasheed')}
+              className="flex-1 min-w-0 text-left cursor-pointer"
+            >
+              <div className="text-xs font-bold truncate" style={{ color: 'var(--fm-text)' }}>
+                {currentNasheed.title}
+              </div>
+              <div className="text-[10px] truncate" style={{ color: 'var(--fm-muted)' }}>
+                {currentNasheed.artist}
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={handleNextNasheed}
+              className="p-1.5 cursor-pointer"
+              style={{ color: 'var(--fm-text)' }}
+              aria-label="Next track"
+            >
+              <SkipForward className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setNasheedPlaying(false);
+                setNasheedTrackId(null);
+              }}
+              className="p-1.5 cursor-pointer"
+              style={{ color: 'var(--fm-muted)' }}
+              aria-label="Close mini-player"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>,
+          document.body
+        )}
+
       {/* Mobile Bottom Navigation Bar */}
       <nav
         aria-label="Mobile Social Quick Bar"
-        className="lg:hidden fixed bottom-2 left-2 right-2 z-[60] rounded-2xl border px-2 py-1.5 flex items-center justify-around shadow-xl backdrop-blur-md"
+        className="lg:hidden fixed bottom-2 left-2 right-2 z-[60] rounded-2xl border px-1.5 py-1.5 flex items-center justify-around shadow-xl backdrop-blur-md"
         style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
       >
         {(
           [
             { id: 'feed', label: isBn ? 'ফিড' : 'Feed', icon: <MessageSquare className="w-4 h-4" /> },
+            { id: 'reels', label: isBn ? 'রিলস' : 'Reels', icon: <Clapperboard className="w-4 h-4" /> },
+            {
+              id: 'live',
+              label: isBn ? 'লাইভ' : 'Live',
+              icon: <Radio className="w-4 h-4" />,
+              badge: liveActiveCount,
+            },
+            { id: 'nasheed', label: isBn ? 'নাশিদ' : 'Nasheed', icon: <Music2 className="w-4 h-4" /> },
             {
               id: 'friends',
               label: isBn ? 'বন্ধু' : 'Friends',
@@ -2157,9 +2618,6 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
               icon: <MessageCircle className="w-4 h-4" />,
               badge: unreadChatsCount,
             },
-            { id: 'groups', label: isBn ? 'গ্রুপ' : 'Groups', icon: <Users className="w-4 h-4" /> },
-            { id: 'explore', label: isBn ? 'সার্চ' : 'Explore', icon: <Compass className="w-4 h-4" /> },
-            { id: 'profile', label: isBn ? 'প্রোফাইল' : 'Profile', icon: <UserIcon className="w-4 h-4" /> },
           ] as const
         ).map((item) => {
           const active = !inspectedProfileObj && activeTab === item.id;
@@ -2176,7 +2634,10 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
               {'badge' in item && typeof item.badge === 'number' && item.badge > 0 && (
                 <span
                   className="absolute top-0 right-1 w-4 h-4 rounded-full text-[9px] font-bold flex items-center justify-center"
-                  style={{ background: 'var(--fm-accent)', color: '#fff' }}
+                  style={{
+                    background: item.id === 'live' ? '#ef4444' : 'var(--fm-accent)',
+                    color: '#fff',
+                  }}
                 >
                   {item.badge}
                 </span>

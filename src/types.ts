@@ -684,6 +684,9 @@ export interface EvaluationResult {
 export type CommunitySectionTab =
   | 'home'
   | 'feed'
+  | 'reels'
+  | 'live'
+  | 'nasheed'
   | 'friends'
   | 'messenger'
   | 'groups'
@@ -731,7 +734,7 @@ export type CommunityModerationStatus = 'active' | 'hidden' | 'removed';
 
 export type SocialPostAudience = 'public' | 'friends' | 'followers' | 'only_me';
 
-export type SocialPostType = 'text' | 'photo' | 'photos' | 'video' | 'link' | 'poll' | 'shared';
+export type SocialPostType = 'text' | 'photo' | 'photos' | 'video' | 'reel' | 'link' | 'poll' | 'shared';
 
 export type SocialReactionKind = 'like' | 'love' | 'care' | 'haha' | 'wow' | 'sad' | 'angry';
 
@@ -1045,4 +1048,56 @@ export interface SocialChatMessage {
   createdAt: number;
 }
 
+export type SocialLiveMode = 'camera' | 'audio' | 'screen';
 
+export interface SocialLiveSession {
+  id: string;
+  hostUid: string;
+  hostName: string;
+  hostAvatar: string;
+  title: string;
+  description: string;
+  topic: string;
+  mode: SocialLiveMode;
+  status: 'live' | 'ended';
+  reactionsCount: number;
+  peakViewers: number;
+  moderationStatus: CommunityModerationStatus;
+  startedAt: number;
+  endedAt: number;
+  updatedAt: number;
+}
+
+export interface SocialLiveMessage {
+  id: string;
+  liveId: string;
+  senderUid: string;
+  senderName: string;
+  senderAvatar: string;
+  text: string;
+  reactionEmoji?: string;
+  createdAt: number;
+}
+
+export interface SocialLiveViewer {
+  uid: string;
+  displayName: string;
+  avatarUrl: string;
+  lastHeartbeatAt: number;
+}
+
+export type NasheedCategory = 'bangla' | 'arabic' | 'tilawat' | 'community';
+
+export interface NasheedTrack {
+  id: string;
+  title: string;
+  artist: string;
+  category: NasheedCategory;
+  durationSec?: number;
+  audioUrl: string;
+  description?: string;
+  addedByUid?: string;
+  addedByName?: string;
+  isBuiltIn?: boolean;
+  createdAt: number;
+}

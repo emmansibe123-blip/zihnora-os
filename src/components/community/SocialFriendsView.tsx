@@ -57,6 +57,19 @@ export const SocialFriendsView: React.FC<SocialFriendsViewProps> = ({
     'suggestions' | 'requests' | 'friends' | 'followers' | 'following'
   >('suggestions');
   const [searchQuery, setSearchQuery] = useState('');
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+
+  const runAction = async (key: string, fn: () => Promise<void>) => {
+    if (busyKey === key) return;
+    setBusyKey(key);
+    try {
+      await fn();
+    } catch {
+      // Hub already displays errorNotice toast
+    } finally {
+      setBusyKey((prev) => (prev === key ? null : prev));
+    }
+  };
 
   const profileMap = useMemo(() => {
     const m = new Map<string, CommunityProfile>();
@@ -228,57 +241,73 @@ export const SocialFriendsView: React.FC<SocialFriendsViewProps> = ({
               {isFriend && edge ? (
                 <button
                   type="button"
-                  onClick={() => void onCancelOrRemoveFriend(edge.id)}
-                  className="fm-btn-secondary px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  disabled={busyKey === `fr:${p.uid}`}
+                  onClick={() => void runAction(`fr:${p.uid}`, () => onCancelOrRemoveFriend(edge.id))}
+                  className="fm-btn-secondary px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
                 >
                   <UserMinus className="w-3.5 h-3.5" />
-                  <span>{isBn ? 'আনফ্রেন্ড' : 'Unfriend'}</span>
+                  <span>{busyKey === `fr:${p.uid}` ? '...' : isBn ? 'আনফ্রেন্ড' : 'Unfriend'}</span>
                 </button>
               ) : isIncomingPending && edge ? (
-                <button
-                  type="button"
-                  onClick={() => void onRespondFriendRequest(edge, 'accepted')}
-                  className="fm-btn-primary px-3 py-1.5 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <Check className="w-3.5 h-3.5" />
-                  <span>{isBn ? 'গ্রহণ করুন' : 'Accept'}</span>
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={busyKey === `fr:${p.uid}`}
+                    onClick={() => void runAction(`fr:${p.uid}`, () => onRespondFriendRequest(edge, 'accepted'))}
+                    className="fm-btn-primary px-3 py-1.5 text-xs font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>{busyKey === `fr:${p.uid}` ? '...' : isBn ? 'গ্রহণ' : 'Accept'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyKey === `fr:${p.uid}`}
+                    onClick={() => void runAction(`fr:${p.uid}`, () => onRespondFriendRequest(edge, 'rejected'))}
+                    className="fm-btn-secondary px-2 py-1.5 text-xs font-semibold inline-flex items-center cursor-pointer disabled:opacity-50"
+                    title={isBn ? 'বাতিল' : 'Decline'}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               ) : isOutgoingPending && edge ? (
                 <button
                   type="button"
-                  onClick={() => void onCancelOrRemoveFriend(edge.id)}
-                  className="fm-btn-secondary px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  disabled={busyKey === `fr:${p.uid}`}
+                  onClick={() => void runAction(`fr:${p.uid}`, () => onCancelOrRemoveFriend(edge.id))}
+                  className="fm-btn-secondary px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
                 >
                   <X className="w-3.5 h-3.5" />
-                  <span>{isBn ? 'অনুরোধ বাতিল' : 'Cancel Request'}</span>
+                  <span>{busyKey === `fr:${p.uid}` ? '...' : isBn ? 'অনুরোধ বাতিল' : 'Cancel Request'}</span>
                 </button>
               ) : (
                 <button
                   type="button"
+                  disabled={busyKey === `fr:${p.uid}`}
                   onClick={() => {
                     if (!isSignedIn) {
                       onRequestSignIn();
                       return;
                     }
-                    void onSendFriendRequest(p.uid);
+                    void runAction(`fr:${p.uid}`, () => onSendFriendRequest(p.uid));
                   }}
-                  className="fm-btn-primary px-3 py-1.5 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                  className="fm-btn-primary px-3 py-1.5 text-xs font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
                 >
                   <UserPlus className="w-3.5 h-3.5" />
-                  <span>{isBn ? 'বন্ধু যোগ করুন' : 'Add Friend'}</span>
+                  <span>{busyKey === `fr:${p.uid}` ? '...' : isBn ? 'বন্ধু যোগ করুন' : 'Add Friend'}</span>
                 </button>
               )}
 
               <button
                 type="button"
+                disabled={busyKey === `fl:${p.uid}`}
                 onClick={() => {
                   if (!isSignedIn) {
                     onRequestSignIn();
                     return;
                   }
-                  void onToggleFollow(p.uid, isFollowing);
+                  void runAction(`fl:${p.uid}`, () => onToggleFollow(p.uid, isFollowing));
                 }}
-                className="fm-btn-secondary px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                className="fm-btn-secondary px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
                 style={{
                   color: isFollowing ? 'var(--fm-cyan)' : undefined,
                   borderColor: isFollowing ? 'var(--fm-cyan)' : undefined,
@@ -286,7 +315,15 @@ export const SocialFriendsView: React.FC<SocialFriendsViewProps> = ({
               >
                 <UserCheck className="w-3.5 h-3.5" />
                 <span>
-                  {isFollowing ? (isBn ? 'ফলোয়িং' : 'Following') : isBn ? 'ফলো' : 'Follow'}
+                  {busyKey === `fl:${p.uid}`
+                    ? '...'
+                    : isFollowing
+                      ? isBn
+                        ? 'ফলোয়িং'
+                        : 'Following'
+                      : isBn
+                        ? 'ফলো'
+                        : 'Follow'}
                 </span>
               </button>
 
@@ -407,16 +444,18 @@ export const SocialFriendsView: React.FC<SocialFriendsViewProps> = ({
                     <div className="flex items-center gap-2 w-full">
                       <button
                         type="button"
-                        onClick={() => void onRespondFriendRequest(req, 'accepted')}
-                        className="flex-1 fm-btn-primary py-1.5 text-xs font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
+                        disabled={busyKey === `req:${req.id}`}
+                        onClick={() => void runAction(`req:${req.id}`, () => onRespondFriendRequest(req, 'accepted'))}
+                        className="flex-1 fm-btn-primary py-1.5 text-xs font-bold inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
                       >
                         <Check className="w-3.5 h-3.5" />
-                        <span>{isBn ? 'গ্রহণ করুন' : 'Accept'}</span>
+                        <span>{busyKey === `req:${req.id}` ? '...' : isBn ? 'গ্রহণ করুন' : 'Accept'}</span>
                       </button>
                       <button
                         type="button"
-                        onClick={() => void onRespondFriendRequest(req, 'rejected')}
-                        className="flex-1 fm-btn-secondary py-1.5 text-xs font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+                        disabled={busyKey === `req:${req.id}`}
+                        onClick={() => void runAction(`req:${req.id}`, () => onRespondFriendRequest(req, 'rejected'))}
+                        className="flex-1 fm-btn-secondary py-1.5 text-xs font-semibold inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
                       >
                         <X className="w-3.5 h-3.5" />
                         <span>{isBn ? 'বাতিল' : 'Decline'}</span>
@@ -446,10 +485,11 @@ export const SocialFriendsView: React.FC<SocialFriendsViewProps> = ({
                     target,
                     <button
                       type="button"
-                      onClick={() => void onCancelOrRemoveFriend(req.id)}
-                      className="w-full fm-btn-secondary py-1.5 text-xs font-semibold cursor-pointer"
+                      disabled={busyKey === `req:${req.id}`}
+                      onClick={() => void runAction(`req:${req.id}`, () => onCancelOrRemoveFriend(req.id))}
+                      className="w-full fm-btn-secondary py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-50"
                     >
-                      {isBn ? 'অনুরোধ বাতিল করুন' : 'Cancel Sent Request'}
+                      {busyKey === `req:${req.id}` ? '...' : isBn ? 'অনুরোধ বাতিল করুন' : 'Cancel Sent Request'}
                     </button>
                   );
                 })}

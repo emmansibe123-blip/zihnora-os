@@ -29,8 +29,11 @@ import {
   validateCommunitySubmission,
 } from '../../data/communityData';
 import {
-  ACCEPTED_PHOTO_MIMES,
-  ACCEPTED_VIDEO_MIMES,
+  formatBytesCompact,
+  isSupportedPhotoFile,
+  isSupportedVideoFile,
+  MAX_VIDEO_BYTES,
+  MAX_VIDEO_MB_LABEL,
   SocialMediaImage,
   SocialMediaVideo,
   uploadSocialMedia,
@@ -130,16 +133,21 @@ export const SocialPostComposer: React.FC<SocialPostComposerProps> = ({
     }
 
     for (const file of chosen) {
-      const mime = (file.type || '').toLowerCase();
-      if (
-        !ACCEPTED_PHOTO_MIMES.has(mime) &&
-        mime !== 'image/jpg' &&
-        !ACCEPTED_VIDEO_MIMES.has(mime)
-      ) {
+      const isPhoto = isSupportedPhotoFile(file);
+      const isVideo = isSupportedVideoFile(file);
+      if (!isPhoto && !isVideo) {
         setErrorMsg(
           isBn
-            ? 'অনুগ্রহ করে JPG, JPEG, PNG, WEBP ছবি বা MP4/WebM ভিডিও দিন।'
-            : 'Unsupported file. Allowed: JPG, JPEG, PNG, WEBP, MP4, WebM.'
+            ? 'অনুগ্রহ করে JPG, JPEG, PNG, WEBP ছবি বা MP4/WebM/MOV ভিডিও দিন।'
+            : 'Unsupported file. Allowed: JPG, JPEG, PNG, WEBP, MP4, WebM, MOV.'
+        );
+        continue;
+      }
+      if (isVideo && file.size > MAX_VIDEO_BYTES) {
+        setErrorMsg(
+          isBn
+            ? `ভিডিও সর্বোচ্চ ${MAX_VIDEO_MB_LABEL} হতে পারবে (${formatBytesCompact(file.size)})।`
+            : `Video exceeds ${MAX_VIDEO_MB_LABEL} limit (${formatBytesCompact(file.size)}).`
         );
         continue;
       }
@@ -315,7 +323,7 @@ export const SocialPostComposer: React.FC<SocialPostComposerProps> = ({
           <input
             type="file"
             multiple
-            accept="image/jpeg,image/jpg,image/png,image/webp,video/mp4,video/webm"
+            accept="image/jpeg,image/jpg,image/png,image/webp,video/mp4,video/webm,video/quicktime,video/x-m4v,.mov"
             className="hidden"
             onChange={(e) => handleFilesSelected(e.target.files)}
           />
@@ -471,13 +479,13 @@ export const SocialPostComposer: React.FC<SocialPostComposerProps> = ({
               <UploadCloud className="w-4 h-4" style={{ color: 'var(--fm-cyan)' }} />
               <span>
                 {isBn
-                  ? 'ছবি (JPG/PNG/WEBP) বা ভিডিও (MP4/WebM) ড্র্যাগ করুন অথবা ক্লিক করুন'
-                  : 'Drag & drop Photos (JPG/PNG/WEBP) or Video (MP4/WebM), or click to browse'}
+                  ? `ছবি (JPG/PNG/WEBP) বা ভিডিও (MP4/WebM/MOV · সর্বোচ্চ ${MAX_VIDEO_MB_LABEL}) ড্র্যাগ করুন অথবা ক্লিক করুন`
+                  : `Drag & drop Photos or Video (MP4/WebM/MOV, up to ${MAX_VIDEO_MB_LABEL}), or click to browse`}
               </span>
               <input
                 type="file"
                 multiple
-                accept="image/jpeg,image/jpg,image/png,image/webp,video/mp4,video/webm"
+                accept="image/jpeg,image/jpg,image/png,image/webp,video/mp4,video/webm,video/quicktime,video/x-m4v,.mov"
                 className="hidden"
                 onChange={(e) => handleFilesSelected(e.target.files)}
               />
