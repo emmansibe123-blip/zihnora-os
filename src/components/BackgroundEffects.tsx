@@ -448,12 +448,30 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
     };
 
     const surfaceMap = new WeakMap<Element, SurfaceSnow>();
+    let trackedSurfaces: SurfaceSnow[] = [];
     let activeSurfaces: SurfaceSnow[] = [];
     let scanScheduled = false;
+    let resizeDebounceTimer = 0;
     let lastMutationScan = 0;
+    let lastScrollTs = 0;
     let lastStatsEmit = 0;
     let relaxCounter = 0;
     let maxSurfaces = isMobile ? 12 : 28;
+
+    // Pre-rendered soft halo sprite avoids per-flake createRadialGradient allocation every frame
+    const haloSprite = document.createElement('canvas');
+    haloSprite.width = 32;
+    haloSprite.height = 32;
+    const hCtx = haloSprite.getContext('2d');
+    if (hCtx) {
+      const spriteRgb = theme.isLight ? '110, 140, 174' : '240, 248, 255';
+      const hg = hCtx.createRadialGradient(16, 16, 0, 16, 16, 16);
+      hg.addColorStop(0, `rgba(${spriteRgb}, 0.92)`);
+      hg.addColorStop(0.45, `rgba(${spriteRgb}, 0.42)`);
+      hg.addColorStop(1, `rgba(${spriteRgb}, 0)`);
+      hCtx.fillStyle = hg;
+      hCtx.fillRect(0, 0, 32, 32);
+    }
 
     const createSurfaceSnow = (el: Element, rect: DOMRect, isModal: boolean): SurfaceSnow => {
       const binsCount = Math.max(10, Math.min(34, Math.round(rect.width / 18)));
@@ -511,28 +529,12 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
       const nodes = document.querySelectorAll(SNOW_SURFACE_SELECTOR);
       const modalOverlay = document.querySelector('.fixed.inset-0.z-\\[180\\]');
       canvas.style.zIndex = modalOverlay ? '185' : '45';
-      const candidates: SurfaceSnow[] = [];
+      const discovered: SurfaceSnow[] = [];
 
       for (let i = 0; i < nodes.length; i++) {
         const el = nodes[i];
-        if (el.closest('.no-snow')) continue;
-        const rect = el.getBoundingClientRect();
-        // Skip hidden, tiny, or off-screen elements
-        if (
-          rect.width < 110 ||
-          rect.height < 46 ||
-          rect.bottom < 12 ||
-          rect.top > height - 18 ||
-          rect.right < 24 ||
-          rect.left > width - 24
-        ) {
-          continue;
-        }
-        // Keep snow caps below viewport top margin so they don't clip awkwardly under header
-        if (rect.top < 8) continue;
-
+        if (!el.isConnected || el.closest('.no-snow')) continue;
         const isModalCard = Boolean(modalOverlay && modalOverlay.contains(el));
-        // Skip normal background cards while a full-screen calculator modal backdrop is open
         if (modalOverlay && !isModalCard) continue;
 
         const cs = window.getComputedStyle(el);
@@ -540,19 +542,8 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
           continue;
         }
 
-        // Deduplicate near-identical overlapping top edges
-        let duplicate = false;
-        for (const existing of candidates) {
-          if (
-            Math.abs(existing.top - rect.top) < 12 &&
-            Math.abs(existing.left - rect.left) < 16 &&
-            Math.abs(existing.width - rect.width) < 28
-          ) {
-            duplicate = true;
-            break;
-          }
-        }
-        if (duplicate) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width < 110 || rect.height < 46) continue;
 
         let entry = surfaceMap.get(el);
         if (!entry) {
@@ -565,23 +556,72 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
           entry.height = rect.height;
           entry.isModal = isModalCard;
         }
-        candidates.push(entry);
+        discovered.push(entry);
       }
 
-      // Sort top-to-bottom so falling snowflakes check upper cards first
-      candidates.sort((a, b) => a.top - b.top);
-      activeSurfaces = candidates.slice(0, maxSurfaces);
+      trackedSurfaces = discovered;
+      syncSurfaceRects();
+    };
+
+    // Fast same-frame batched rect sync (NO querySelectorAll, NO closest, NO getComputedStyle)
+    const syncSurfaceRects = () => {
+      const visible: SurfaceSnow[] = [];
+      for (let i = 0; i < trackedSurfaces.length; i++) {
+        const s = trackedSurfaces[i];
+        if (!s.el.isConnected) continue;
+        const rect = s.el.getBoundingClientRect();
+        s.left = rect.left;
+        s.top = rect.top;
+        s.width = rect.width;
+        s.height = rect.height;
+
+        if (
+          rect.width < 110 ||
+          rect.height < 46 ||
+          rect.bottom < 8 ||
+          rect.top > height - 6 ||
+          rect.right < 24 ||
+          rect.left > width - 24
+        ) {
+          continue;
+        }
+        // Skip duplicate overlapping top edges cheaply using numeric checks
+        let duplicate = false;
+        for (let j = 0; j < visible.length; j++) {
+          const ex = visible[j];
+          if (
+            Math.abs(ex.top - rect.top) < 12 &&
+            Math.abs(ex.left - rect.left) < 16 &&
+            Math.abs(ex.width - rect.width) < 28
+          ) {
+            duplicate = true;
+            break;
+          }
+        }
+        if (duplicate) continue;
+        visible.push(s);
+      }
+
+      if (visible.length > 1) {
+        visible.sort((a, b) => a.top - b.top);
+      }
+      activeSurfaces = visible.length > maxSurfaces ? visible.slice(0, maxSurfaces) : visible;
     };
 
     const scheduleScan = () => {
       if (scanScheduled) return;
       scanScheduled = true;
-      requestAnimationFrame(scanSurfaces);
+      window.clearTimeout(resizeDebounceTimer);
+      resizeDebounceTimer = window.setTimeout(() => {
+        if (scanScheduled) scanSurfaces();
+      }, 120);
     };
 
     const onMutation = () => {
       const now = performance.now();
-      if (now - lastMutationScan > 550) {
+      // Never trigger expensive DOM discovery while actively scrolling
+      if (now - lastScrollTs < 280) return;
+      if (now - lastMutationScan > 650) {
         lastMutationScan = now;
         scheduleScan();
       }
@@ -824,14 +864,14 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
     };
 
     const onScroll = () => {
-      scheduleScan();
+      lastScrollTs = performance.now();
     };
 
     const onVisibility = () => {
       paused = document.hidden;
       if (!paused && rafId === 0) {
         lastTime = performance.now();
-        scheduleScan();
+        syncSurfaceRects();
         rafId = requestAnimationFrame(tick);
       }
     };
@@ -860,6 +900,15 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
       const usableW = Math.max(12, s.width - pad * 2);
       const stepX = usableW / (n - 1);
       const baseY = s.top + 1.2;
+
+      // Smooth fade when scrolling past the top/bottom edges of viewport (prevents abrupt pop)
+      let edgeAlpha = 1;
+      if (s.top < 26) {
+        edgeAlpha = Math.max(0, (s.top + 2) / 28);
+      } else if (s.top > height - 28) {
+        edgeAlpha = Math.max(0, (height - s.top) / 28);
+      }
+      if (edgeAlpha <= 0.02) return;
 
       const buildCapPath = (offsetY = 0, scaleH = 1) => {
         ctx.beginPath();
@@ -893,6 +942,7 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
 
       // Subtle cool contact shadow directly under the snow rim for 3D depth
       ctx.save();
+      if (edgeAlpha < 0.99) ctx.globalAlpha = edgeAlpha;
       buildCapPath(1.8, 0.92);
       ctx.fillStyle = theme.isLight ? 'rgba(100, 126, 158, 0.16)' : 'rgba(6, 16, 32, 0.32)';
       ctx.fill();
@@ -1005,6 +1055,11 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
       lastTime = now;
       const step = dt * 60 * clampedSpeed;
 
+      // Sync card positions inside the EXACT SAME animation frame before drawing (eliminates scroll lag!)
+      if (snowAccumulationEnabled && trackedSurfaces.length > 0) {
+        syncSurfaceRects();
+      }
+
       ctx.clearRect(0, 0, width, height);
 
       // Decay pointer velocity smoothly when cursor stops moving
@@ -1064,13 +1119,10 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
         }
 
         if (f.r >= 2.6) {
-          const halo = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.r * 2.1);
-          halo.addColorStop(0, `rgba(${snowRgb}, ${(f.alpha * 0.92).toFixed(3)})`);
-          halo.addColorStop(1, `rgba(${snowRgb}, 0)`);
-          ctx.beginPath();
-          ctx.arc(f.x, f.y, f.r * 2.1, 0, Math.PI * 2);
-          ctx.fillStyle = halo;
-          ctx.fill();
+          const drawSize = f.r * 4.2;
+          ctx.globalAlpha = f.alpha;
+          ctx.drawImage(haloSprite, f.x - drawSize * 0.5, f.y - drawSize * 0.5, drawSize, drawSize);
+          ctx.globalAlpha = 1;
         } else {
           ctx.beginPath();
           ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
@@ -1171,7 +1223,10 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
               );
             }
           }
-          emitStats(false);
+          // Skip synchronous localStorage writes while scrolling to avoid frame drops
+          if (now - lastScrollTs > 450) {
+            emitStats(false);
+          }
         }
       }
 
@@ -1182,6 +1237,7 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
 
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
+      window.clearTimeout(resizeDebounceTimer);
       observer.disconnect();
       window.removeEventListener('resize', resize);
       window.removeEventListener('scroll', onScroll, true);
@@ -1587,7 +1643,7 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
     <canvas
       ref={canvasRef}
       aria-hidden="true"
-      className={`no-print fixed inset-0 pointer-events-none ${isSnowMode ? 'z-[45]' : 'z-[2]'}`}
+      className={`no-print fixed inset-0 pointer-events-none transform-gpu will-change-transform ${isSnowMode ? 'z-[45]' : 'z-[2]'}`}
     />
   );
 };
