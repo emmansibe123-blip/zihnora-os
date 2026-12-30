@@ -715,6 +715,179 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "CommunityProfile": {
+      "title": "ZIHNORA Community Public Profile",
+      "description": "Public non-PII student community profile, joined groups, earned badges, contribution score, and challenge progress.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "bio": { "type": "string", "maxLength": 400 },
+        "avatarUrl": { "type": "string", "maxLength": 1000 },
+        "academicLevel": { "type": "string", "enum": ["junior", "ssc", "hsc", "admission"] },
+        "favouriteSubjects": { "type": "array" },
+        "joinedGroups": { "type": "array" },
+        "earnedBadges": { "type": "array" },
+        "postsCount": { "type": "integer" },
+        "answersCount": { "type": "integer" },
+        "helpfulCount": { "type": "integer" },
+        "completedChallengesCount": { "type": "integer" },
+        "contributionScore": { "type": "integer" },
+        "challengeProgress": { "type": "object" },
+        "showProfilePublicly": { "type": "boolean" },
+        "showAcademicLevel": { "type": "boolean" },
+        "showJoinedGroups": { "type": "boolean" },
+        "showStudyStats": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "academicLevel", "showProfilePublicly", "updatedAt"]
+    },
+    "CommunityPrivatePrefs": {
+      "title": "ZIHNORA Community Private Preferences",
+      "description": "Private owner-only community bookmarks, blocked user IDs, notification preferences, and Quiet Mode toggles.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "bookmarkedPostIds": { "type": "array" },
+        "blockedUserIds": { "type": "array" },
+        "notificationPrefs": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "bookmarkedPostIds", "blockedUserIds", "notificationPrefs", "updatedAt"]
+    },
+    "CommunityPost": {
+      "title": "ZIHNORA Community Post",
+      "description": "Educational community feed or study group post with moderation status.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "authorAvatar": { "type": "string", "maxLength": 1000 },
+        "authorLevel": { "type": "string", "enum": ["junior", "ssc", "hsc", "admission"] },
+        "category": { "type": "string", "enum": ["Academic Discussion", "Study Motivation", "Daily Achievement", "Questions", "Study Resources", "Productivity Tips"] },
+        "subject": { "type": "string", "maxLength": 64 },
+        "groupId": { "type": "string", "enum": ["none", "physics", "chemistry", "biology", "higher-math", "english", "bangla", "ict", "general"] },
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "content": { "type": "string", "minLength": 5, "maxLength": 4000 },
+        "achievementSummary": { "type": "string", "maxLength": 200 },
+        "pinned": { "type": "boolean" },
+        "moderationStatus": { "type": "string", "enum": ["active", "hidden", "removed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "authorUid", "authorName", "authorLevel", "category", "groupId", "title", "content", "pinned", "moderationStatus", "createdAt", "updatedAt"]
+    },
+    "CommunityComment": {
+      "title": "ZIHNORA Community Comment",
+      "description": "Comment or nested reply on a community post or Q&A answer.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetType": { "type": "string", "enum": ["post", "answer"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "parentCommentId": { "type": "string", "maxLength": 128 },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "authorAvatar": { "type": "string", "maxLength": 1000 },
+        "body": { "type": "string", "minLength": 2, "maxLength": 1500 },
+        "moderationStatus": { "type": "string", "enum": ["active", "hidden", "removed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "targetType", "targetId", "parentCommentId", "authorUid", "authorName", "body", "moderationStatus", "createdAt", "updatedAt"]
+    },
+    "CommunityQuestion": {
+      "title": "ZIHNORA Ask & Learn Question",
+      "description": "Subject-filtered academic question in Ask & Learn.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "authorAvatar": { "type": "string", "maxLength": 1000 },
+        "authorLevel": { "type": "string", "enum": ["junior", "ssc", "hsc", "admission"] },
+        "subject": { "type": "string", "enum": ["physics", "chemistry", "biology", "higher-math", "english", "bangla", "ict", "general"] },
+        "title": { "type": "string", "minLength": 4, "maxLength": 180 },
+        "body": { "type": "string", "minLength": 8, "maxLength": 4000 },
+        "acceptedAnswerId": { "type": "string", "maxLength": 128 },
+        "solved": { "type": "boolean" },
+        "moderationStatus": { "type": "string", "enum": ["active", "hidden", "removed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "authorUid", "authorName", "authorLevel", "subject", "title", "body", "acceptedAnswerId", "solved", "moderationStatus", "createdAt", "updatedAt"]
+    },
+    "CommunityAnswer": {
+      "title": "ZIHNORA Ask & Learn Answer",
+      "description": "Answer to an academic question with helpful verification status.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "questionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "authorAvatar": { "type": "string", "maxLength": 1000 },
+        "authorLevel": { "type": "string", "enum": ["junior", "ssc", "hsc", "admission"] },
+        "body": { "type": "string", "minLength": 5, "maxLength": 4000 },
+        "isMostHelpful": { "type": "boolean" },
+        "moderationStatus": { "type": "string", "enum": ["active", "hidden", "removed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "questionId", "authorUid", "authorName", "authorLevel", "body", "isMostHelpful", "moderationStatus", "createdAt", "updatedAt"]
+    },
+    "CommunityReaction": {
+      "title": "ZIHNORA Community Like / Helpful Vote",
+      "description": "Deterministic per-user reaction document for feed post likes and helpful answer votes.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetType": { "type": "string", "enum": ["post", "answer"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "targetType", "targetId", "uid", "createdAt"]
+    },
+    "CommunityNotification": {
+      "title": "ZIHNORA Community Notification",
+      "description": "Recipient-scoped community notification for comments, replies, helpful answers, group activity, challenges, and badges.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "kind": { "type": "string", "enum": ["comment", "reply", "helpful", "group", "challenge", "achievement"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "body": { "type": "string", "maxLength": 400 },
+        "targetSection": { "type": "string", "maxLength": 40 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "recipientUid", "actorUid", "actorName", "kind", "title", "body", "targetSection", "targetId", "read", "createdAt"]
+    },
+    "CommunityReport": {
+      "title": "ZIHNORA Community Moderation Report",
+      "description": "Flagged post, comment, question, or answer submitted for admin review.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "targetType": { "type": "string", "enum": ["post", "comment", "question", "answer"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetAuthorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetExcerpt": { "type": "string", "maxLength": 300 },
+        "reason": { "type": "string", "minLength": 3, "maxLength": 400 },
+        "status": { "type": "string", "enum": ["pending", "resolved", "dismissed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "reporterUid", "reporterName", "targetType", "targetId", "targetAuthorUid", "targetExcerpt", "reason", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -769,6 +942,42 @@
     "/libraryBooks/{bookId}": {
       "schema": { "$ref": "#/entities/LibraryBook" },
       "description": "Class 6-12 library books uploaded by verified Creator admin."
+    },
+    "/communityProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/CommunityProfile" },
+      "description": "Publicly opt-in non-PII community scholar profile, groups, badges, challenge progress, and contributions."
+    },
+    "/communityProfiles/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/CommunityPrivatePrefs" },
+      "description": "Strictly owner-private community bookmarks, blocked users, and notification/quiet mode settings."
+    },
+    "/communityPosts/{postId}": {
+      "schema": { "$ref": "#/entities/CommunityPost" },
+      "description": "ZIHNORA Community feed and study group discussion posts."
+    },
+    "/communityComments/{commentId}": {
+      "schema": { "$ref": "#/entities/CommunityComment" },
+      "description": "Comments and nested replies on community posts and Q&A answers."
+    },
+    "/communityQuestions/{questionId}": {
+      "schema": { "$ref": "#/entities/CommunityQuestion" },
+      "description": "Ask & Learn student academic questions filtered by subject."
+    },
+    "/communityAnswers/{answerId}": {
+      "schema": { "$ref": "#/entities/CommunityAnswer" },
+      "description": "Answers to Ask & Learn questions."
+    },
+    "/communityReactions/{reactionId}": {
+      "schema": { "$ref": "#/entities/CommunityReaction" },
+      "description": "Per-user likes on posts and helpful votes on answers."
+    },
+    "/communityNotifications/{notifId}": {
+      "schema": { "$ref": "#/entities/CommunityNotification" },
+      "description": "User-scoped notifications for comments, replies, helpful votes, group updates, challenges, and badges."
+    },
+    "/communityReports/{reportId}": {
+      "schema": { "$ref": "#/entities/CommunityReport" },
+      "description": "Safety and moderation reports reviewed by Creator Admin."
     }
   }
 }

@@ -21,3 +21,11 @@
 10. **Payload Size Exhaustion:** Writing `displayName` of 500 characters or `content` > 45000 characters.
 11. **Immutable `createdAt` Tampering:** Updating `/users/u1/private/info` while mutating `createdAt`.
 12. **Array Exhaustion:** Writing `unlockedBatches` in `/users/u1/workspace/state` with > 20 items or non-string element `[123]`.
+
+## 3. ZIHNORA Community Security Invariants & Attack Prevention
+1. **No Blanket List Reads:** `communityPosts`, `communityComments`, `communityQuestions`, and `communityAnswers` explicitly check `existing().moderationStatus == 'active' || isAdmin() || (isSignedIn() && existing().authorUid == request.auth.uid)` on both `get` and `list`.
+2. **Community Profile Visibility Gate:** `communityProfiles/{userId}` evaluates `existing().showProfilePublicly == true || isOwner(userId) || isAdmin()` on `get`/`list`. Private bookmarks, blocked users, and notification preferences are split into `communityProfiles/{userId}/private/prefs` readable/writable ONLY by `isOwner(userId)`.
+3. **Zero Unverified Spoofing or Self-Promotion:** Users cannot set `pinned: true` on posts, cannot forge another UID in `authorUid` or `reporterUid`, and cannot mutate `status` on `/communityReports/{reportId}` (Admin-only).
+4. **Notification & Report Privacy:** `/communityNotifications/{notifId}` restricts `get`/`list` strictly to `existing().recipientUid == request.auth.uid || isAdmin()`. `/communityReports/{reportId}` restricts `get`/`list` strictly to `isAdmin() || existing().reporterUid == request.auth.uid`.
+5. **Deterministic Reactions & Validated Counts:** `/communityReactions/{reactionId}` requires `id == targetType + '_' + targetId + '_' + uid` and `uid == request.auth.uid`, preventing duplicate vote inflation or impersonation.
+

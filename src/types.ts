@@ -1,5 +1,6 @@
 export type NavSection =
   | 'dashboard'
+  | 'community'
   | 'focus'
   | 'salah'
   | 'planner'
@@ -657,3 +658,215 @@ export interface EvaluationResult {
   correct: boolean;
   feedback: string;
 }
+
+export type CommunitySectionTab =
+  | 'home'
+  | 'feed'
+  | 'groups'
+  | 'qa'
+  | 'challenges'
+  | 'leaderboard'
+  | 'notifications'
+  | 'profile'
+  | 'moderation';
+
+export type CommunityPostCategory =
+  | 'Academic Discussion'
+  | 'Study Motivation'
+  | 'Daily Achievement'
+  | 'Questions'
+  | 'Study Resources'
+  | 'Productivity Tips';
+
+export type CommunitySubjectGroupId =
+  | 'physics'
+  | 'chemistry'
+  | 'biology'
+  | 'higher-math'
+  | 'english'
+  | 'bangla'
+  | 'ict'
+  | 'general';
+
+export type CommunityChallengeId =
+  | 'challenge-7d-study'
+  | 'challenge-30d-consistency'
+  | 'challenge-daily-focus'
+  | 'challenge-weekly-revision'
+  | 'challenge-no-procrastination';
+
+export type CommunityBadgeId =
+  | 'first-contribution'
+  | 'consistency-master'
+  | 'helpful-learner'
+  | 'knowledge-sharer'
+  | 'challenge-champion';
+
+export type CommunityModerationStatus = 'active' | 'hidden' | 'removed';
+
+export interface CommunityChallengeProgress {
+  joined: boolean;
+  daysCompleted: number;
+  lastCheckInDate: string;
+  completed: boolean;
+  joinedAt: number;
+}
+
+export interface CommunityPrivacySettings {
+  showProfilePublicly: boolean;
+  showAcademicLevel: boolean;
+  showJoinedGroups: boolean;
+  showStudyStats: boolean;
+}
+
+export interface CommunityNotificationPrefs {
+  comments: boolean;
+  replies: boolean;
+  helpfulAnswers: boolean;
+  groupActivities: boolean;
+  challengeUpdates: boolean;
+  achievements: boolean;
+  quietMode: boolean;
+  blockDuringFocus: boolean;
+}
+
+export interface CommunityProfile {
+  uid: string;
+  username: string;
+  bio: string;
+  avatarUrl: string;
+  academicLevel: AcademicLevel;
+  favouriteSubjects: string[];
+  joinedGroups: CommunitySubjectGroupId[];
+  earnedBadges: CommunityBadgeId[];
+  postsCount: number;
+  answersCount: number;
+  helpfulCount: number;
+  completedChallengesCount: number;
+  contributionScore: number;
+  challengeProgress: Record<string, CommunityChallengeProgress>;
+  showProfilePublicly: boolean;
+  showAcademicLevel: boolean;
+  showJoinedGroups: boolean;
+  showStudyStats: boolean;
+  updatedAt: number;
+}
+
+export interface CommunityPrivatePrefs {
+  uid: string;
+  bookmarkedPostIds: string[];
+  blockedUserIds: string[];
+  notificationPrefs: CommunityNotificationPrefs;
+  updatedAt: number;
+}
+
+export interface CommunityPost {
+  id: string;
+  authorUid: string;
+  authorName: string;
+  authorAvatar: string;
+  authorLevel: AcademicLevel;
+  category: CommunityPostCategory;
+  subject: string;
+  groupId: CommunitySubjectGroupId | 'none';
+  title: string;
+  content: string;
+  achievementSummary?: string;
+  likesCount: number;
+  commentsCount: number;
+  pinned: boolean;
+  moderationStatus: CommunityModerationStatus;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface CommunityComment {
+  id: string;
+  targetType: 'post' | 'answer';
+  targetId: string;
+  parentCommentId: string;
+  authorUid: string;
+  authorName: string;
+  authorAvatar: string;
+  body: string;
+  moderationStatus: CommunityModerationStatus;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface CommunityQuestion {
+  id: string;
+  authorUid: string;
+  authorName: string;
+  authorAvatar: string;
+  authorLevel: AcademicLevel;
+  subject: CommunitySubjectGroupId;
+  title: string;
+  body: string;
+  acceptedAnswerId: string;
+  answersCount: number;
+  solved: boolean;
+  moderationStatus: CommunityModerationStatus;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface CommunityAnswer {
+  id: string;
+  questionId: string;
+  authorUid: string;
+  authorName: string;
+  authorAvatar: string;
+  authorLevel: AcademicLevel;
+  body: string;
+  helpfulVotesCount: number;
+  isMostHelpful: boolean;
+  moderationStatus: CommunityModerationStatus;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface CommunityReaction {
+  id: string;
+  targetType: 'post' | 'answer';
+  targetId: string;
+  uid: string;
+  createdAt: number;
+}
+
+export type CommunityNotificationKind =
+  | 'comment'
+  | 'reply'
+  | 'helpful'
+  | 'group'
+  | 'challenge'
+  | 'achievement';
+
+export interface CommunityNotification {
+  id: string;
+  recipientUid: string;
+  actorUid: string;
+  actorName: string;
+  kind: CommunityNotificationKind;
+  title: string;
+  body: string;
+  targetSection: CommunitySectionTab;
+  targetId: string;
+  read: boolean;
+  createdAt: number;
+}
+
+export interface CommunityReport {
+  id: string;
+  reporterUid: string;
+  reporterName: string;
+  targetType: 'post' | 'comment' | 'question' | 'answer';
+  targetId: string;
+  targetAuthorUid: string;
+  targetExcerpt: string;
+  reason: string;
+  status: 'pending' | 'resolved' | 'dismissed';
+  createdAt: number;
+  updatedAt: number;
+}
+

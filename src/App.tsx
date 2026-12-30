@@ -124,6 +124,7 @@ import { EntertainmentHub } from './components/EntertainmentHub';
 import { StudentProfileView } from './components/StudentProfile';
 import { EngineRoadmap } from './components/EngineRoadmap';
 import { SettingsView } from './components/SettingsView';
+import { CommunityHub } from './components/community/CommunityHub';
 import { ZihnoraLogo } from './components/ZihnoraLogo';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { ZIHNORA_VERSION, ZIHNORA_VERSION_HIGHLIGHTS } from './data/version';
@@ -3112,6 +3113,27 @@ export default function App() {
               onImportBackup={handleImportBackup}
               onResetAllData={() => setState(createInitialState())}
               onOpenAuthGateway={handleSignOut}
+            />
+          )}
+
+          {activeNav === 'community' && (
+            <CommunityHub
+              language={state.settings.language}
+              fbUser={fbUser}
+              isAdmin={isAdmin}
+              isFocusSessionActive={Boolean(
+                state.activeSession &&
+                  state.activeSession.phase === 'focus' &&
+                  state.activeSession.pausedAt === null
+              )}
+              todayFocusMinutes={todayMinutes}
+              streakDays={streak}
+              ownerName={state.studentProfile.fullName || state.settings.ownerName}
+              avatarUrl={state.studentProfile.avatarDataUrl || fbUser?.photoURL || null}
+              academicLevel={state.settings.academicLevel}
+              favouriteSubjects={state.customSubjects}
+              scholarRows={scholarRows}
+              onRequestSignIn={() => setAuthVisible(true)}
             />
           )}
           </div>

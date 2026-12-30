@@ -24,6 +24,7 @@ import {
   Sparkles,
   Target,
   User,
+  Users,
   Volume2,
 } from 'lucide-react';
 import type {
@@ -155,6 +156,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       { id: 'nav-exam', title: isBn ? 'লাইভ এক্সাম হল' : 'Live Exam Hall & Merit', subtitle: 'Live MCQ/CQ exams, OMR & real-time leaderboard', group: isBn ? 'নেভিগেশন' : 'Navigate', icon: <ClipboardCheck className="w-4 h-4" />, action: () => onNavigate('exam') },
       { id: 'nav-library', title: isBn ? 'বুক লাইব্রেরি (৬ষ্ঠ–১২শ)' : 'Smart Library (Class 6–12)', subtitle: 'Animated 3D bookshelf, PDFs & chapter notes', group: isBn ? 'নেভিগেশন' : 'Navigate', icon: <BookOpen className="w-4 h-4" />, action: () => onNavigate('library') },
       { id: 'nav-ai', title: isBn ? 'এআই স্টাডি টিউটর' : 'AI Study Tutor (Gemini)', subtitle: 'Explain concepts, lecture notes & MCQ generator', group: isBn ? 'নেভিগেশন' : 'Navigate', icon: <Sparkles className="w-4 h-4" />, action: () => onNavigate('ai') },
+      { id: 'nav-community', title: isBn ? 'জিহনোরা কমিউনিটি' : 'ZIHNORA Community', subtitle: 'Feed, Study Groups, Ask & Learn, Challenges & Leaderboard', group: isBn ? 'নেভিগেশন' : 'Navigate', icon: <Users className="w-4 h-4" />, action: () => onNavigate('community') },
       { id: 'nav-life', title: isBn ? 'জীবন, অভ্যাস ও বাজেট' : 'Life, Habits, Journal & Budget', subtitle: 'Habits, sleep, water, goals, books & expenses', group: isBn ? 'নেভিগেশন' : 'Navigate', icon: <HeartPulse className="w-4 h-4" />, action: () => onNavigate('life') },
       { id: 'nav-insights', title: isBn ? 'ইনসাইটস ও রিপোর্ট' : 'Insights, Weak Topics & PDF Report', subtitle: 'Charts, 84-day heatmap & print export', group: isBn ? 'নেভিগেশন' : 'Navigate', icon: <ChartLine className="w-4 h-4" />, action: () => onNavigate('insights') },
       { id: 'nav-chal', title: isBn ? 'প্র্যাকটিস অ্যারেনা' : 'Practice Arena (Math/Eng/IQ)', subtitle: 'Easy–Expert drills, Sprint & 1–30d review', group: isBn ? 'নেভিগেশন' : 'Navigate', icon: <Award className="w-4 h-4" />, action: () => onNavigate('challenges') },
