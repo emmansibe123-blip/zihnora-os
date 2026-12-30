@@ -51,6 +51,7 @@ import {
   SNOW_UPDATED_EVENT,
   clearPersistedSnow,
   readPersistedSnowPercent,
+  readPersistedSnowStats,
 } from './BackgroundEffects';
 import { BATCH_CATALOG, getAllBatches, hashPasscode, matchBatchCode, setActiveAuthUserId } from '../utils/storage';
 import { ZIHNORA_VERSION } from '../data/version';
@@ -123,12 +124,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported'
   );
   const [themeFilter, setThemeFilter] = useState<'all' | 'studio' | 'classic' | 'light' | 'dark'>('all');
+  const [previewThemeId, setPreviewThemeId] = useState<ThemeId | null>(null);
   const [themeFeedback, setThemeFeedback] = useState<string | null>(null);
   const [snowDepthPct, setSnowDepthPct] = useState<number>(() => readPersistedSnowPercent());
+  const [snowSurfaceCount, setSnowSurfaceCount] = useState<number>(() => readPersistedSnowStats().surfaces);
   const [snowFeedback, setSnowFeedback] = useState<string | null>(null);
 
   const activeSky = resolveSalahSkyPhase(new Date(), state.salahSettings, s.skyPhaseOverride ?? 'auto');
   const activeTheme = resolveThemeDefinition(s.theme);
+  const previewTheme = previewThemeId ? resolveThemeDefinition(previewThemeId) : activeTheme;
   const studioThemes = THEMES.filter((t) => t.category === 'studio');
   const classicThemes = THEMES.filter((t) => t.category === 'classic');
   const filteredThemes = THEMES.filter((theme) => {
@@ -144,10 +148,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const bgIntensity: AnimationIntensity = s.bgAnimationIntensity ?? 'medium';
   const bgDensity = typeof s.bgParticleDensity === 'number' ? s.bgParticleDensity : 60;
   const bgSpeed = typeof s.bgAnimationSpeed === 'number' ? s.bgAnimationSpeed : 1;
+  const snowFallActive = bgAnimEnabled && resolvedEffectId === 'snowfall';
+  const snowAccumOn = s.snowAccumulationEnabled !== false;
+  const snowCursorOn = s.snowCursorInteraction !== false;
+  const snowThick: AnimationIntensity = s.snowThickness ?? 'medium';
+  const snowInt: AnimationIntensity = s.snowIntensity ?? 'medium';
   const brandTitle = 'ZIHNORA';
 
   const handleApplyTheme = (theme: ThemeDefinition) => {
-    onUpdateSettings({ theme: theme.id as ThemeId });
+    onUpdateSettings({
+      theme: theme.id as ThemeId,
+      doodlePattern: Boolean(theme.hasDoodle),
+      bgAnimationEffect: 'auto',
+      bgAnimationEnabled: theme.defaultEffect !== 'none' ? true : s.bgAnimationEnabled,
+    });
+    setPreviewThemeId(null);
     setThemeFeedback(
       isBn
         ? `থিম প্রয়োগ ও সংরক্ষিত হয়েছে: ${theme.nameBn}`
@@ -159,17 +174,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleClearSnow = () => {
     clearPersistedSnow();
     setSnowDepthPct(0);
-    setSnowFeedback(isBn ? 'জমে থাকা তুষার পরিষ্কার করা হয়েছে।' : 'Accumulated snow cleared.');
+    setSnowSurfaceCount(0);
+    setSnowFeedback(isBn ? 'সব সারফেসের তুষার পরিষ্কার করা হয়েছে।' : 'All accumulated snow cleared.');
     window.setTimeout(() => setSnowFeedback(null), 2400);
   };
 
   React.useEffect(() => {
     const onSnowUpdate = (ev: Event) => {
-      const custom = ev as CustomEvent<{ percent?: number }>;
+      const custom = ev as CustomEvent<{ percent?: number; surfaces?: number }>;
       if (typeof custom.detail?.percent === 'number') {
         setSnowDepthPct(custom.detail.percent);
       } else {
         setSnowDepthPct(readPersistedSnowPercent());
+      }
+      if (typeof custom.detail?.surfaces === 'number') {
+        setSnowSurfaceCount(custom.detail.surfaces);
       }
     };
     window.addEventListener(SNOW_UPDATED_EVENT, onSnowUpdate);
@@ -366,12 +385,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 onUpdateSettings({
                   theme: 'midnight-blue',
                   customAccentHex: null,
+                  doodlePattern: false,
                   bgAnimationEnabled: true,
                   bgAnimationEffect: 'auto',
                   bgAnimationIntensity: 'medium',
                   bgParticleDensity: 60,
                   bgAnimationSpeed: 1,
                 });
+                setPreviewThemeId(null);
                 setThemeFeedback(
                   isBn
                     ? 'ডিফল্ট থিমে ফিরে এসেছে: মিডনাইট প্রিমিয়াম'
@@ -479,122 +500,159 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
 
-          {/* Right: Live Mini-App Cockpit Preview reflecting active theme, accent & sky */}
-          <div className="lg:col-span-7">
-            <div
-              className="rounded-xl border overflow-hidden"
-              style={{
-                backgroundColor: 'var(--fm-bg)',
-                backgroundImage: activeTheme.hasDoodle
-                  ? 'var(--fm-doodle-pattern)'
-                  : undefined,
-                backgroundSize: '100px 100px',
-                borderColor: 'var(--fm-line)',
-                boxShadow: 'var(--fm-shadow)',
-              }}
-            >
-              {/* Window Top Bar */}
-              <div
-                className="px-3.5 py-2 border-b flex items-center justify-between gap-2"
-                style={{
-                  background: 'var(--fm-sidebar)',
-                  borderColor: 'var(--fm-line)',
-                }}
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  <ZihnoraLogo size={20} animated={s.animationsEnabled !== false} />
-                  <span className="font-display text-[11px] font-bold truncate" style={{ color: 'var(--fm-text)' }}>
-                    {brandTitle}
-                  </span>
-                </div>
-                <span className="text-[10px] font-semibold flex items-center gap-1" style={{ color: 'var(--fm-muted)' }}>
-                  {activeTheme.isLight ? <Sun className="w-3 h-3" /> : <Moon className="w-3 h-3" />}
-                  <span>{activeTheme.isLight ? (isBn ? 'ডে-লাইট' : 'Daylight') : (isBn ? 'ডার্ক' : 'Nocturnal')}</span>
-                </span>
-              </div>
-
-              {/* Mini Sidebar + Cockpit Content */}
-              <div className="grid grid-cols-12 min-h-[146px]">
-                <div
-                  className="col-span-4 border-r p-2.5 space-y-1.5"
-                  style={{
-                    background: 'var(--fm-sidebar)',
-                    borderColor: 'var(--fm-line)',
-                  }}
-                >
-                  {[
-                    isBn ? 'ওভারভিউ' : 'Overview',
-                    isBn ? 'ফোকাস টাইমার' : 'Focus Room',
-                    isBn ? 'সালাত ও কুরআন' : 'Salah Hub',
-                  ].map((item, idx) => (
-                    <div
-                      key={item}
-                      className="px-2 py-1.5 rounded-lg text-[10px] font-bold truncate"
-                      style={{
-                        background: idx === 0 ? 'var(--fm-accent-soft)' : 'transparent',
-                        color: idx === 0 ? 'var(--fm-accent)' : 'var(--fm-muted)',
-                        border: idx === 0 ? '1px solid var(--fm-line)' : '1px solid transparent',
-                      }}
-                    >
-                      {item}
-                    </div>
-                  ))}
-                </div>
-
-                <div className="col-span-8 p-3 space-y-2.5">
+          {/* Right: Live Mini-App Cockpit Preview reflecting hovered/selected theme, accent & sky */}
+          <div className="lg:col-span-7 space-y-2.5">
+            {(() => {
+              const pv = previewTheme.vars;
+              const isPreviewingOther = previewTheme.id !== activeTheme.id;
+              return (
+                <>
                   <div
-                    className="rounded-lg border p-2.5 flex items-center justify-between gap-2"
+                    className="rounded-xl border overflow-hidden transition-all"
                     style={{
-                      background: 'var(--fm-surface)',
-                      borderColor: 'var(--fm-line)',
+                      backgroundColor: pv['--fm-bg'],
+                      backgroundImage: previewTheme.hasDoodle
+                        ? previewTheme.isLight
+                          ? LIGHT_STUDY_DOODLE_URI
+                          : DARK_STUDY_DOODLE_URI
+                        : `radial-gradient(ellipse at 70% 0%, ${pv['--fm-bg-glow-1']}, transparent 55%)`,
+                      backgroundSize: previewTheme.hasDoodle ? '100px 100px' : '100% 100%',
+                      borderColor: pv['--fm-line'],
+                      boxShadow: pv['--fm-shadow'],
                     }}
                   >
-                    <div className="min-w-0">
-                      <div className="text-[10px] font-semibold" style={{ color: 'var(--fm-muted)' }}>
-                        {isBn ? 'আজকের লক্ষ্য' : 'Daily Focus Goal'}
-                      </div>
-                      <div className="font-mono-num text-sm font-extrabold tabular-nums" style={{ color: 'var(--fm-text)' }}>
-                        {s.defaultFocusMinutes}m · {Math.round(s.dailyTarget / 60 * 10) / 10}h
-                      </div>
-                    </div>
+                    {/* Window Top Bar */}
                     <div
-                      className="px-2.5 py-1.5 rounded-lg text-[10px] font-extrabold shrink-0 whitespace-nowrap"
+                      className="px-3.5 py-2 border-b flex items-center justify-between gap-2"
                       style={{
-                        background: 'var(--fm-accent)',
-                        color: 'var(--fm-accent-text)',
+                        background: pv['--fm-sidebar'],
+                        borderColor: pv['--fm-line'],
                       }}
                     >
-                      {isBn ? 'ফোকাস শুরু' : 'Start Focus'}
+                      <div className="flex items-center gap-2 min-w-0">
+                        <ZihnoraLogo size={20} animated={s.animationsEnabled !== false} />
+                        <span className="font-display text-[11px] font-bold truncate" style={{ color: pv['--fm-text'] }}>
+                          {brandTitle} · {isBn ? previewTheme.nameBn : previewTheme.name}
+                        </span>
+                      </div>
+                      <span className="text-[10px] font-semibold flex items-center gap-1" style={{ color: pv['--fm-muted'] }}>
+                        {previewTheme.isLight ? <Sun className="w-3 h-3" /> : <Moon className="w-3 h-3" />}
+                        <span>{isPreviewingOther ? (isBn ? 'প্রিভিউ' : 'Preview') : (isBn ? 'সক্রিয়' : 'Active')}</span>
+                      </span>
                     </div>
-                  </div>
 
-                  <div className="grid grid-cols-2 gap-2">
-                    <div
-                      className="rounded-lg border px-2.5 py-2"
-                      style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}
-                    >
-                      <div className="text-[9px] font-semibold" style={{ color: 'var(--fm-muted)' }}>
-                        {isBn ? 'সালাত স্ট্রিক' : 'Salah Streak'}
+                    {/* Mini Sidebar + Cockpit Content */}
+                    <div className="grid grid-cols-12 min-h-[146px]">
+                      <div
+                        className="col-span-4 border-r p-2.5 space-y-1.5"
+                        style={{
+                          background: pv['--fm-sidebar'],
+                          borderColor: pv['--fm-line'],
+                        }}
+                      >
+                        {[
+                          isBn ? 'ওভারভিউ' : 'Overview',
+                          isBn ? 'ফোকাস টাইমার' : 'Focus Room',
+                          isBn ? 'সালাত ও কুরআন' : 'Salah Hub',
+                        ].map((item, idx) => (
+                          <div
+                            key={item}
+                            className="px-2 py-1.5 rounded-lg text-[10px] font-bold truncate"
+                            style={{
+                              background: idx === 0 ? pv['--fm-accent-soft'] : 'transparent',
+                              color: idx === 0 ? pv['--fm-accent'] : pv['--fm-muted'],
+                              border: idx === 0 ? `1px solid ${pv['--fm-line']}` : '1px solid transparent',
+                            }}
+                          >
+                            {item}
+                          </div>
+                        ))}
                       </div>
-                      <div className="font-mono-num text-xs font-extrabold tabular-nums" style={{ color: 'var(--fm-green)' }}>
-                        5 / 5
-                      </div>
-                    </div>
-                    <div
-                      className="rounded-lg border px-2.5 py-2"
-                      style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}
-                    >
-                      <div className="text-[9px] font-semibold" style={{ color: 'var(--fm-muted)' }}>
-                        {isBn ? 'ম্যাটেরিয়াল' : 'Surface'}
-                      </div>
-                      <div className="text-xs font-bold truncate" style={{ color: 'var(--fm-cyan)' }}>
-                        {isBn ? activeTheme.materialTagBn : activeTheme.materialTag}
+
+                      <div className="col-span-8 p-3 space-y-2.5">
+                        <div
+                          className="rounded-lg border p-2.5 flex items-center justify-between gap-2"
+                          style={{
+                            background: pv['--fm-surface'],
+                            borderColor: pv['--fm-line'],
+                          }}
+                        >
+                          <div className="min-w-0">
+                            <div className="text-[10px] font-semibold" style={{ color: pv['--fm-muted'] }}>
+                              {isBn ? 'আজকের লক্ষ্য' : 'Daily Focus Goal'}
+                            </div>
+                            <div className="font-mono-num text-sm font-extrabold tabular-nums" style={{ color: pv['--fm-text'] }}>
+                              {s.defaultFocusMinutes}m · {Math.round(s.dailyTarget / 60 * 10) / 10}h
+                            </div>
+                          </div>
+                          <div
+                            className="px-2.5 py-1.5 rounded-lg text-[10px] font-extrabold shrink-0 whitespace-nowrap"
+                            style={{
+                              background: pv['--fm-accent'],
+                              color: pv['--fm-accent-text'],
+                            }}
+                          >
+                            {isBn ? 'ফোকাস শুরু' : 'Start Focus'}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <div
+                            className="rounded-lg border px-2.5 py-2"
+                            style={{ background: pv['--fm-surface-2'], borderColor: pv['--fm-line'] }}
+                          >
+                            <div className="text-[9px] font-semibold" style={{ color: pv['--fm-muted'] }}>
+                              {isBn ? 'সালাত স্ট্রিক' : 'Salah Streak'}
+                            </div>
+                            <div className="font-mono-num text-xs font-extrabold tabular-nums" style={{ color: pv['--fm-green'] }}>
+                              5 / 5
+                            </div>
+                          </div>
+                          <div
+                            className="rounded-lg border px-2.5 py-2"
+                            style={{ background: pv['--fm-surface-2'], borderColor: pv['--fm-line'] }}
+                          >
+                            <div className="text-[9px] font-semibold" style={{ color: pv['--fm-muted'] }}>
+                              {isBn ? 'ম্যাটেরিয়াল' : 'Surface'}
+                            </div>
+                            <div className="text-xs font-bold truncate" style={{ color: pv['--fm-cyan'] }}>
+                              {isBn ? previewTheme.materialTagBn : previewTheme.materialTag}
+                            </div>
+                          </div>
+                        </div>
                       </div>
                     </div>
                   </div>
-                </div>
-              </div>
-            </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <div className="flex items-center gap-2" style={{ color: 'var(--fm-muted)' }}>
+                      <span>
+                        {isBn ? 'সক্রিয়:' : 'Active:'}{' '}
+                        <strong style={{ color: 'var(--fm-text)' }}>{isBn ? activeTheme.nameBn : activeTheme.name}</strong>
+                      </span>
+                      {s.customAccentHex && (
+                        <button
+                          type="button"
+                          onClick={() => onUpdateSettings({ customAccentHex: null })}
+                          className="px-2 py-0.5 rounded-lg border text-[10px] font-bold cursor-pointer"
+                          style={{ borderColor: 'var(--fm-accent)', color: 'var(--fm-accent)', background: 'var(--fm-accent-soft)' }}
+                        >
+                          {isBn ? 'কাস্টম রঙ রিসেট' : 'Reset Custom Accent'}
+                        </button>
+                      )}
+                    </div>
+                    {isPreviewingOther && (
+                      <button
+                        type="button"
+                        onClick={() => handleApplyTheme(previewTheme)}
+                        className="fm-btn-primary px-3 py-1 text-[11px] font-extrabold cursor-pointer"
+                      >
+                        {isBn ? `${previewTheme.nameBn} প্রয়োগ করুন` : `Apply ${previewTheme.name}`}
+                      </button>
+                    )}
+                  </div>
+                </>
+              );
+            })()}
           </div>
         </div>
 
@@ -655,6 +713,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 key={theme.id}
                 role="button"
                 tabIndex={0}
+                onMouseEnter={() => setPreviewThemeId(theme.id as ThemeId)}
+                onMouseLeave={() => setPreviewThemeId(null)}
+                onFocus={() => setPreviewThemeId(theme.id as ThemeId)}
                 onClick={() => handleApplyTheme(theme)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
@@ -855,8 +916,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
               <p className="text-[11px] mt-0.5" style={{ color: 'var(--fm-muted)' }}>
                 {isBn
-                  ? `সক্রিয় ইফেক্ট: ${BACKGROUND_EFFECT_OPTIONS.find((o) => o.id === resolvedEffectId)?.labelBn ?? resolvedEffectId} · জমে থাকা তুষার: ${snowDepthPct}% · ট্যাব লুকালে পজ হয়`
-                  : `Active Effect: ${BACKGROUND_EFFECT_OPTIONS.find((o) => o.id === resolvedEffectId)?.labelEn ?? resolvedEffectId} · Snow Drift: ${snowDepthPct}% · Auto-pauses when tab is hidden`}
+                  ? `সক্রিয় ইফেক্ট: ${BACKGROUND_EFFECT_OPTIONS.find((o) => o.id === resolvedEffectId)?.labelBn ?? resolvedEffectId} · সারফেস: ${snowSurfaceCount} · গড় তুষার: ${snowDepthPct}% · ট্যাব লুকালে পজ হয়`
+                  : `Active Effect: ${BACKGROUND_EFFECT_OPTIONS.find((o) => o.id === resolvedEffectId)?.labelEn ?? resolvedEffectId} · Surfaces: ${snowSurfaceCount} · Snow: ${snowDepthPct}% · Auto-pauses when hidden`}
               </p>
               {snowFeedback && (
                 <p className="text-[11px] font-bold mt-1 flex items-center gap-1" style={{ color: 'var(--fm-green)' }}>
@@ -870,11 +931,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 type="button"
                 onClick={handleClearSnow}
                 className="fm-btn-secondary px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer inline-flex items-center gap-1.5 shrink-0 transition-colors"
-                title={isBn ? 'নিচে জমে থাকা তুষার পরিষ্কার করুন' : 'Clear accumulated snow layer'}
+                title={isBn ? 'সব কার্ডে জমে থাকা তুষার পরিষ্কার করুন' : 'Clear all accumulated snow'}
               >
                 <Snowflake className="w-3.5 h-3.5" style={{ color: 'var(--fm-cyan)' }} />
                 <span>
-                  {isBn ? 'তুষার পরিষ্কার করুন' : 'Clear Snow / Reset'}
+                  {isBn ? 'সব তুষার পরিষ্কার' : 'Clear All Snow'}
                   {snowDepthPct > 0 ? ` (${snowDepthPct}%)` : ''}
                 </span>
               </button>
@@ -895,6 +956,130 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               >
                 {bgAnimEnabled ? (isBn ? 'অ্যানিমেশন চালু (ON)' : 'Animations: ON') : (isBn ? 'অ্যানিমেশন বন্ধ (OFF)' : 'Animations: OFF')}
               </button>
+            </div>
+          </div>
+
+          {/* Dedicated Interactive Snow Accumulation & Cursor Physics Controls */}
+          <div
+            className="p-3.5 rounded-xl border space-y-3"
+            style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-extrabold flex items-center gap-1.5" style={{ color: 'var(--fm-cyan)' }}>
+                <Snowflake className="w-4 h-4" />
+                <span>{isBn ? 'ইন্টারঅ্যাকটিভ তুষার ও কার্সার ফিজিক্স কন্ট্রোল' : 'Interactive Surface Snow & Cursor Controls'}</span>
+              </div>
+              <span className="text-[10px]" style={{ color: 'var(--fm-muted)' }}>
+                {isBn ? 'কার্ডের উপরে হালকা তুষার জমে এবং কার্সার নাড়ালে সরে যায়' : 'Settles softly on card top edges; reacts to cursor & touch'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateSettings({
+                    bgAnimationEnabled: true,
+                    animationsEnabled: true,
+                    bgAnimationEffect: snowFallActive ? 'none' : 'snowfall',
+                  })
+                }
+                className="px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer flex items-center justify-between transition-colors"
+                style={{
+                  background: snowFallActive ? 'var(--fm-accent-soft)' : 'var(--fm-input)',
+                  borderColor: snowFallActive ? 'var(--fm-accent)' : 'var(--fm-line)',
+                  color: snowFallActive ? 'var(--fm-accent)' : 'var(--fm-text)',
+                }}
+              >
+                <span>{isBn ? 'তুষারপাত' : 'Snowfall'}</span>
+                <span>{snowFallActive ? 'ON' : 'OFF'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateSettings({ snowAccumulationEnabled: !snowAccumOn })
+                }
+                className="px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer flex items-center justify-between transition-colors"
+                style={{
+                  background: snowAccumOn ? 'var(--fm-accent-soft)' : 'var(--fm-input)',
+                  borderColor: snowAccumOn ? 'var(--fm-accent)' : 'var(--fm-line)',
+                  color: snowAccumOn ? 'var(--fm-accent)' : 'var(--fm-text)',
+                }}
+              >
+                <span>{isBn ? 'তুষার জমা' : 'Accumulation'}</span>
+                <span>{snowAccumOn ? 'ON' : 'OFF'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateSettings({ snowCursorInteraction: !snowCursorOn })
+                }
+                className="px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer flex items-center justify-between transition-colors"
+                style={{
+                  background: snowCursorOn ? 'var(--fm-accent-soft)' : 'var(--fm-input)',
+                  borderColor: snowCursorOn ? 'var(--fm-accent)' : 'var(--fm-line)',
+                  color: snowCursorOn ? 'var(--fm-accent)' : 'var(--fm-text)',
+                }}
+              >
+                <span>{isBn ? 'কার্সার ইফেক্ট' : 'Cursor Interaction'}</span>
+                <span>{snowCursorOn ? 'ON' : 'OFF'}</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-0.5">
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-bold" style={{ color: 'var(--fm-muted)' }}>
+                  {isBn ? 'তুষারের পুরুত্ব (Thickness)' : 'Accumulation Thickness'}
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {(['low', 'medium', 'high'] as const).map((level) => {
+                    const active = snowThick === level;
+                    return (
+                      <button
+                        key={level}
+                        type="button"
+                        onClick={() => onUpdateSettings({ snowThickness: level })}
+                        className="py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer"
+                        style={{
+                          background: active ? 'var(--fm-accent)' : 'var(--fm-input)',
+                          borderColor: active ? 'var(--fm-accent)' : 'var(--fm-line)',
+                          color: active ? 'var(--fm-accent-text)' : 'var(--fm-muted)',
+                        }}
+                      >
+                        {level === 'low' ? (isBn ? 'কম' : 'Low') : level === 'high' ? (isBn ? 'বেশি' : 'High') : (isBn ? 'মাঝারি' : 'Medium')}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-bold" style={{ color: 'var(--fm-muted)' }}>
+                  {isBn ? 'তুষারপাতের তীব্রতা (Intensity)' : 'Snowfall Intensity'}
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {(['low', 'medium', 'high'] as const).map((level) => {
+                    const active = snowInt === level;
+                    return (
+                      <button
+                        key={level}
+                        type="button"
+                        onClick={() => onUpdateSettings({ snowIntensity: level })}
+                        className="py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer"
+                        style={{
+                          background: active ? 'var(--fm-accent)' : 'var(--fm-input)',
+                          borderColor: active ? 'var(--fm-accent)' : 'var(--fm-line)',
+                          color: active ? 'var(--fm-accent-text)' : 'var(--fm-muted)',
+                        }}
+                      >
+                        {level === 'low' ? (isBn ? 'কম' : 'Low') : level === 'high' ? (isBn ? 'বেশি' : 'High') : (isBn ? 'মাঝারি' : 'Medium')}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
           </div>
 

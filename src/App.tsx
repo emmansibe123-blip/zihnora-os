@@ -221,6 +221,7 @@ export default function App() {
     surahNum: number;
   } | null>(null);
   const [welcomeBanner, setWelcomeBanner] = useState<string | null>(null);
+  const [storageWarning, setStorageWarning] = useState<string | null>(null);
   const [entryTransitionName, setEntryTransitionName] = useState<string | null>(null);
   const [calcOpen, setCalcOpen] = useState(false);
   const [timerMinimized, setTimerMinimized] = useState(false);
@@ -841,13 +842,28 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    const handleStorageError = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ message?: string }>).detail;
+      setStorageWarning(
+        detail?.message ||
+          (state.settings.language === 'bn'
+            ? 'ব্রাউজার স্টোরেজ পূর্ণ হয়ে গেছে। ব্যাকআপ নিয়ে জায়গা খালি করুন।'
+            : 'Browser storage is full. Please export a backup and free space.')
+      );
+    };
+    window.addEventListener('zihnora:storage-error', handleStorageError);
+    return () => window.removeEventListener('zihnora:storage-error', handleStorageError);
+  }, [state.settings.language]);
+
   // Optional Auto-Lock on inactivity when Workspace Lock is enabled
   useEffect(() => {
     const autoMins = Number(state.settings.autoLockMinutes ?? 0);
     if (
       !state.settings.onlyMeLockEnabled ||
       !state.settings.passcodeHash ||
-      autoMins <= 0 ||
+      !Number.isFinite(autoMins) ||
+      autoMins < 1 ||
       locked ||
       state.activeSession
     ) {
@@ -1922,6 +1938,10 @@ export default function App() {
         speed={state.settings.bgAnimationSpeed ?? 1}
         reducedMotion={Boolean(state.settings.reducedMotion)}
         customAccentHex={state.settings.customAccentHex}
+        snowAccumulationEnabled={state.settings.snowAccumulationEnabled !== false}
+        snowCursorInteraction={state.settings.snowCursorInteraction !== false}
+        snowThickness={state.settings.snowThickness ?? 'medium'}
+        snowIntensity={state.settings.snowIntensity ?? 'medium'}
       />
       <CustomCursor enabled={state.settings.customCursorEnabled} />
       <OfflineIndicator language={state.settings.language} />
@@ -1947,6 +1967,26 @@ export default function App() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {storageWarning && (
+        <div
+          role="alert"
+          className="no-print fixed bottom-4 left-1/2 -translate-x-1/2 z-[260] fm-card px-4 py-3 flex items-center gap-3 shadow-2xl max-w-md w-[calc(100%-2rem)] border"
+          style={{ borderColor: 'var(--fm-gold)', background: 'var(--fm-surface)' }}
+        >
+          <span className="text-xs font-semibold flex-1" style={{ color: 'var(--fm-text)' }}>
+            {storageWarning}
+          </span>
+          <button
+            type="button"
+            onClick={() => setStorageWarning(null)}
+            className="text-xs font-bold px-2 py-1 rounded-lg cursor-pointer shrink-0"
+            style={{ color: 'var(--fm-gold)', background: 'var(--fm-input)' }}
+          >
+            {isBn ? 'বন্ধ' : 'Dismiss'}
+          </button>
+        </div>
+      )}
 
       <AnimatePresence>
         {entryTransitionName && (
@@ -2049,7 +2089,13 @@ export default function App() {
         goals={state.goals}
         habits={state.habits}
         onNavigate={setActiveNav}
-        onSelectTheme={(theme: ThemeId) => updateSettings({ theme })}
+        onSelectTheme={(theme: ThemeId) =>
+          updateSettings({
+            theme,
+            doodlePattern: theme === 'doodle-cream' || theme === 'doodle-charcoal',
+            bgAnimationEffect: 'auto',
+          })
+        }
         onQuickStartFocus={handleQuickStartFocus}
         onPlaySurah={(surahNum) => {
           const track = ALAFASY_SURAHS.find((s) => s.surahNum === surahNum);
@@ -2099,7 +2145,13 @@ export default function App() {
         onOpenThemeSettings={() => setActiveNav('settings')}
         currentTheme={state.settings.theme}
         doodlePattern={state.settings.doodlePattern !== false}
-        onSelectTheme={(theme: ThemeId) => updateSettings({ theme })}
+        onSelectTheme={(theme: ThemeId) =>
+          updateSettings({
+            theme,
+            doodlePattern: theme === 'doodle-cream' || theme === 'doodle-charcoal',
+            bgAnimationEffect: 'auto',
+          })
+        }
         onToggleDoodlePattern={() =>
           updateSettings({ doodlePattern: !(state.settings.doodlePattern !== false) })
         }

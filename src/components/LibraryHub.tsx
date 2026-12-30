@@ -486,28 +486,41 @@ export const LibraryHub: React.FC<LibraryHubProps> = ({
                     </button>
                   )}
 
-                  {activeBook.fileUrl && (
-                    <a
-                      href={activeBook.fileUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="fm-btn-secondary px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                      <span>{isBn ? 'PDF খুলুন' : 'Open PDF'}</span>
-                    </a>
-                  )}
+                  {(() => {
+                    const rawUrl = activeBook.fileUrl?.trim() || '';
+                    const safeFileUrl = /^https?:\/\//i.test(rawUrl) ? rawUrl : '';
+                    if (!safeFileUrl) return null;
+                    return (
+                      <a
+                        href={safeFileUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="fm-btn-secondary px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>{isBn ? 'PDF খুলুন' : 'Open PDF'}</span>
+                      </a>
+                    );
+                  })()}
 
-                  {activeBook.fileDataUrl && (
-                    <a
-                      href={activeBook.fileDataUrl}
-                      download={`${activeBook.title.slice(0, 40)}.pdf`}
-                      className="fm-btn-secondary px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>{isBn ? 'ডাউনলোড' : 'Download'}</span>
-                    </a>
-                  )}
+                  {(() => {
+                    const rawData = activeBook.fileDataUrl?.trim() || '';
+                    const safeDataUrl =
+                      /^data:application\/pdf;base64,/i.test(rawData) || /^https?:\/\//i.test(rawData)
+                        ? rawData
+                        : '';
+                    if (!safeDataUrl) return null;
+                    return (
+                      <a
+                        href={safeDataUrl}
+                        download={`${activeBook.title.slice(0, 40).replace(/[<>:"/\\|?*]+/g, '_')}.pdf`}
+                        className="fm-btn-secondary px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>{isBn ? 'ডাউনলোড' : 'Download'}</span>
+                      </a>
+                    );
+                  })()}
 
                   <button
                     type="button"

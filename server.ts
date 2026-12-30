@@ -29,8 +29,41 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '6mb' }));
 
+  const adminAuthAttempts = new Map<string, { count: number; resetAt: number }>();
+  const ADMIN_AUTH_WINDOW_MS = 15 * 60 * 1000;
+  const ADMIN_AUTH_MAX_FAILS = 10;
+
+  function getClientIp(req: Request): string {
+    const fwd = req.headers['x-forwarded-for'];
+    if (typeof fwd === 'string' && fwd.trim()) {
+      return fwd.split(',')[0].trim();
+    }
+    return req.socket?.remoteAddress || 'unknown';
+  }
+
+  function isSameOrigin(req: Request): boolean {
+    const origin = req.headers.origin;
+    if (!origin || typeof origin !== 'string') return false;
+    try {
+      const originHost = new URL(origin).host.toLowerCase();
+      const rawHost = (req.headers['x-forwarded-host'] ?? req.headers.host ?? '') as string;
+      const host = rawHost.split(',')[0].trim().toLowerCase();
+      return Boolean(host && originHost === host);
+    } catch {
+      return false;
+    }
+  }
+
   app.use('/api', (req, res, next) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
+    const isAdminRoute = req.path === '/admin/auth' || req.path.startsWith('/admin/');
+    if (isAdminRoute) {
+      if (isSameOrigin(req) && typeof req.headers.origin === 'string') {
+        res.setHeader('Access-Control-Allow-Origin', req.headers.origin);
+        res.setHeader('Vary', 'Origin');
+      }
+    } else {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+    }
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
     if (req.method === 'OPTIONS') {
@@ -54,12 +87,24 @@ async function startServer() {
   });
 
   app.post('/api/admin/auth', (req: Request, res: Response) => {
+    const ip = getClientIp(req);
+    const now = Date.now();
+    const record = adminAuthAttempts.get(ip);
+    if (record && record.resetAt > now && record.count >= ADMIN_AUTH_MAX_FAILS) {
+      res.status(429).json({
+        ok: false,
+        serverConfigured: true,
+        error: 'Too many failed attempts. Please wait 15 minutes and try again.',
+      });
+      return;
+    }
+
     const body = (req.body ?? {}) as { passcode?: string };
     const provided = typeof body.passcode === 'string' ? body.passcode.trim() : '';
     const expected = process.env.CREATOR_ADMIN_PASSCODE?.trim() ?? '';
 
     if (!expected) {
-      res.json({
+      res.status(403).json({
         ok: false,
         serverConfigured: false,
         message: 'CREATOR_ADMIN_PASSCODE is not configured on server.',
@@ -68,6 +113,15 @@ async function startServer() {
     }
 
     if (!provided || !safeComparePasscode(provided, expected)) {
+      if (adminAuthAttempts.size > 500) {
+        for (const [k, v] of adminAuthAttempts) {
+          if (v.resetAt <= now) adminAuthAttempts.delete(k);
+        }
+      }
+      const nextCount = record && record.resetAt > now ? record.count + 1 : 1;
+      const nextReset = record && record.resetAt > now ? record.resetAt : now + ADMIN_AUTH_WINDOW_MS;
+      adminAuthAttempts.set(ip, { count: nextCount, resetAt: nextReset });
+
       res.status(401).json({
         ok: false,
         serverConfigured: true,
@@ -76,6 +130,7 @@ async function startServer() {
       return;
     }
 
+    adminAuthAttempts.delete(ip);
     res.json({ ok: true, serverConfigured: true, role: 'admin' });
   });
 
@@ -111,6 +166,7 @@ async function startServer() {
 
   function escapeXml(str: string): string {
     return str
+      .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
@@ -175,6 +231,10 @@ async function startServer() {
     }
 
     res.status(502).json({ error: 'Failed to synthesize male Bengali audio' });
+  });
+
+  app.all('/api/*', (_req: Request, res: Response) => {
+    res.status(404).json({ error: 'API route not found.' });
   });
 
   if (!IS_PROD) {

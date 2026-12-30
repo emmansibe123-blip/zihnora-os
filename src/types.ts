@@ -566,6 +566,10 @@ export interface Settings {
   bgAnimationIntensity?: AnimationIntensity;
   bgParticleDensity?: number;
   bgAnimationSpeed?: number;
+  snowAccumulationEnabled?: boolean;
+  snowCursorInteraction?: boolean;
+  snowThickness?: AnimationIntensity;
+  snowIntensity?: AnimationIntensity;
   dashboardWidgets: DashboardWidgetPrefs;
 }
 

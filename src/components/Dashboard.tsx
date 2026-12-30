@@ -111,17 +111,58 @@ interface DashboardProps {
   onOpenLiveExamHall?: () => void;
 }
 
+const tickSubscribers = new Set<(now: Date) => void>();
+let sharedTickInterval: number | null = null;
+let visibilityListenerAttached = false;
+
+function notifyTickSubscribers() {
+  if (typeof document !== 'undefined' && document.hidden) return;
+  const now = new Date();
+  tickSubscribers.forEach((cb) => cb(now));
+}
+
+function handleTickVisibilityChange() {
+  if (typeof document !== 'undefined' && !document.hidden) {
+    const now = new Date();
+    tickSubscribers.forEach((cb) => cb(now));
+  }
+}
+
+function useSecondTick(): Date {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    tickSubscribers.add(setNow);
+    if (sharedTickInterval === null) {
+      sharedTickInterval = window.setInterval(notifyTickSubscribers, 1000);
+    }
+    if (!visibilityListenerAttached && typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleTickVisibilityChange);
+      visibilityListenerAttached = true;
+    }
+    return () => {
+      tickSubscribers.delete(setNow);
+      if (tickSubscribers.size === 0) {
+        if (sharedTickInterval !== null) {
+          window.clearInterval(sharedTickInterval);
+          sharedTickInterval = null;
+        }
+        if (visibilityListenerAttached && typeof document !== 'undefined') {
+          document.removeEventListener('visibilitychange', handleTickVisibilityChange);
+          visibilityListenerAttached = false;
+        }
+      }
+    };
+  }, []);
+  return now;
+}
+
 const HeroNextSalahCountdown: React.FC<{
   salahSettings: FocusmateState['salahSettings'];
   isBn: boolean;
   onTestAdhan: () => void;
   onOpenSalah: () => void;
 }> = ({ salahSettings, isBn, onTestAdhan, onOpenSalah }) => {
-  const [tickNow, setTickNow] = useState(() => new Date());
-  useEffect(() => {
-    const id = window.setInterval(() => setTickNow(new Date()), 1000);
-    return () => window.clearInterval(id);
-  }, []);
+  const tickNow = useSecondTick();
   const nextSalah = useMemo(() => getNextSalah(tickNow, salahSettings), [tickNow, salahSettings]);
 
   return (
@@ -174,11 +215,7 @@ const NextSalahCard: React.FC<{
   onTestAdhan: () => void;
   onNavigate: (nav: NavSection) => void;
 }> = ({ salahSettings, isBn, fullWidth, onTestAdhan, onNavigate }) => {
-  const [tickNow, setTickNow] = useState(() => new Date());
-  useEffect(() => {
-    const id = window.setInterval(() => setTickNow(new Date()), 1000);
-    return () => window.clearInterval(id);
-  }, []);
+  const tickNow = useSecondTick();
   const nextSalah = useMemo(() => getNextSalah(tickNow, salahSettings), [tickNow, salahSettings]);
 
   return (

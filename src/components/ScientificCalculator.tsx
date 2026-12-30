@@ -286,7 +286,13 @@ export function evaluateSafeMathExpression(
       switch (tok.value) {
         case 'sin': stack.push(Math.sin(degToRad(v))); break;
         case 'cos': stack.push(Math.cos(degToRad(v))); break;
-        case 'tan': stack.push(Math.tan(degToRad(v))); break;
+        case 'tan': {
+          const rad = degToRad(v);
+          const cosVal = Math.cos(rad);
+          if (Math.abs(cosVal) < 1e-12) throw new Error('DOMAIN_ERROR');
+          stack.push(Math.tan(rad));
+          break;
+        }
         case 'asin':
           if (v < -1 || v > 1) throw new Error('DOMAIN_ERROR');
           stack.push(radToDeg(Math.asin(v)));
@@ -374,7 +380,21 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
   const [history, setHistory] = useState<CalcHistoryItem[]>(() => {
     try {
       const raw = localStorage.getItem('zihnora_calc_history');
-      return raw ? JSON.parse(raw) : [];
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      return parsed
+        .filter(
+          (item): item is CalcHistoryItem =>
+            Boolean(
+              item &&
+                typeof item === 'object' &&
+                typeof item.id === 'string' &&
+                typeof item.expression === 'string' &&
+                typeof item.result === 'string'
+            )
+        )
+        .slice(0, 30);
     } catch {
       return [];
     }
@@ -514,59 +534,78 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
     setHasMemory(true);
   };
 
-  // Keyboard shortcuts when calculator tab is active
+  // Keyboard shortcuts when calculator tab is active (stable listener via refs)
+  const keyStateRef = React.useRef({
+    history,
+    historyCursor,
+    appendToken,
+    handleCompute,
+    handleClearAll,
+    onClose,
+  });
+  keyStateRef.current = {
+    history,
+    historyCursor,
+    appendToken,
+    handleCompute,
+    handleClearAll,
+    onClose,
+  };
+
   useEffect(() => {
     if (!isOpen || tab !== 'sci') return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const st = keyStateRef.current;
       if (e.key === 'Escape') {
         e.preventDefault();
-        onClose();
+        st.onClose();
         return;
       }
       const target = e.target as HTMLElement | null;
       const inInput = Boolean(target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA'));
-      if (e.key === 'ArrowUp' && history.length > 0) {
+      if (e.key === 'ArrowUp' && st.history.length > 0) {
         e.preventDefault();
-        const nextIdx = Math.min(history.length - 1, historyCursor + 1);
+        const nextIdx = Math.min(st.history.length - 1, st.historyCursor + 1);
         setHistoryCursor(nextIdx);
-        setExprInput(history[nextIdx].expression);
+        setExprInput(st.history[nextIdx].expression);
         setErrorMsg(null);
         return;
       }
-      if (e.key === 'ArrowDown' && history.length > 0) {
+      if (e.key === 'ArrowDown' && st.history.length > 0) {
         e.preventDefault();
-        if (historyCursor <= 0) {
+        if (st.historyCursor <= 0) {
           setHistoryCursor(-1);
           setExprInput('');
         } else {
-          const nextIdx = historyCursor - 1;
+          const nextIdx = st.historyCursor - 1;
           setHistoryCursor(nextIdx);
-          setExprInput(history[nextIdx].expression);
+          setExprInput(st.history[nextIdx].expression);
         }
         setErrorMsg(null);
         return;
       }
       if (inInput) return;
-      if ((e.key >= '0' && e.key <= '9') || '+-*/().^%'.includes(e.key)) {
-        appendToken(e.key === '*' ? '×' : e.key === '/' ? '÷' : e.key);
+      if ((e.key >= '0' && e.key <= '9') || '+-*/().^%!'.includes(e.key)) {
+        st.appendToken(e.key === '*' ? '×' : e.key === '/' ? '÷' : e.key);
       } else if (e.key === 'Enter' || e.key === '=') {
         e.preventDefault();
-        handleCompute();
+        st.handleCompute();
       } else if (e.key === 'Backspace') {
         setErrorMsg(null);
         setExprInput((p) => p.slice(0, -1));
       } else if (e.key === 'Delete') {
         e.preventDefault();
-        handleClearAll();
+        st.handleClearAll();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  });
+  }, [isOpen, tab]);
 
-  // Base converter sync
+  // Base converter sync (safe integer range check)
   const syncFromInt = (n: number | null) => {
-    if (n === null || !Number.isFinite(n) || !Number.isInteger(n)) return;
+    if (n === null || !Number.isFinite(n) || !Number.isSafeInteger(n)) return;
     setDecInput(String(n));
     setBinInput(n < 0 ? `-${Math.abs(n).toString(2)}` : n.toString(2));
     setOctInput(n < 0 ? `-${Math.abs(n).toString(8)}` : n.toString(8));
@@ -575,6 +614,9 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
 
   // Quadratic solver output
   const solveQuadratic = () => {
+    if (!quadA.trim() || !quadB.trim() || !quadC.trim()) {
+      return isBn ? 'a, b ও c-এর মান লিখুন' : 'Enter values for a, b, and c';
+    }
     const a = Number(quadA);
     const b = Number(quadB);
     const c = Number(quadC);
@@ -598,19 +640,22 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
   // Numerical Derivative & Definite Integral
   const computeDerivative = () => {
     try {
+      if (!derivX0.trim()) return 'Invalid x₀';
       const x0 = Number(derivX0);
       if (!Number.isFinite(x0)) return 'Invalid x₀';
       const h = 1e-5;
       const fPlus = evaluateSafeMathExpression(calcFx, 'RAD', x0 + h);
       const fMinus = evaluateSafeMathExpression(calcFx, 'RAD', x0 - h);
       return formatNumResult((fPlus - fMinus) / (2 * h));
-    } catch {
-      return 'Syntax Error';
+    } catch (err) {
+      const code = err instanceof Error ? err.message : '';
+      return code === 'DIV_ZERO' || code === 'DOMAIN_ERROR' ? 'Undefined / Domain Error' : 'Syntax Error';
     }
   };
 
   const computeIntegral = () => {
     try {
+      if (!integA.trim() || !integB.trim()) return 'Invalid limits';
       const a = Number(integA);
       const b = Number(integB);
       if (!Number.isFinite(a) || !Number.isFinite(b)) return 'Invalid limits';
@@ -622,8 +667,9 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
         sum += coeff * evaluateSafeMathExpression(calcFx, 'RAD', a + i * h);
       }
       return formatNumResult((h / 3) * sum);
-    } catch {
-      return 'Syntax Error';
+    } catch (err) {
+      const code = err instanceof Error ? err.message : '';
+      return code === 'DIV_ZERO' || code === 'DOMAIN_ERROR' ? 'Undefined / Domain Error' : 'Syntax Error';
     }
   };
 

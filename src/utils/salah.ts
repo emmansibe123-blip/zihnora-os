@@ -89,6 +89,8 @@ function getMethodAngles(method: SalahMethod): { fajr: number; isha: number; ish
       return { fajr: 15, isha: 15 };
     case 'Makkah':
       return { fajr: 18.5, isha: 0, ishaMinutes: 90 };
+    default:
+      return { fajr: 18, isha: 18 };
   }
 }
 
@@ -146,7 +148,7 @@ export function computeSalahTimes(
   return {
     Fajr: adjust(fajrRaw),
     Sunrise: adjust(sunriseRaw),
-    Dhuhr: adjust(dhuhrRaw) + zawalSafetyHours,
+    Dhuhr: fixHour(adjust(dhuhrRaw) + zawalSafetyHours),
     Asr: adjust(asrRaw),
     Maghrib: adjust(maghribRaw),
     Isha: adjust(ishaRaw),

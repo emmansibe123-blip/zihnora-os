@@ -2,19 +2,35 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { AnimationIntensity, BackgroundEffectType, ThemeId } from '../types';
 import { resolveThemeDefinition } from '../data/themes';
 
-export const SNOW_ACCUM_STORAGE_KEY = 'zihnora_snow_accum_v1';
+export const SNOW_ACCUM_STORAGE_KEY = 'zihnora_snow_accum_v2';
+export const LEGACY_SNOW_ACCUM_STORAGE_KEY = 'zihnora_snow_accum_v1';
 export const CLEAR_SNOW_EVENT = 'zihnora:clear-snow';
 export const SNOW_UPDATED_EVENT = 'zihnora:snow-updated';
 
-const SNOW_BINS = 128;
+const SNOW_SURFACE_SELECTOR =
+  '.fm-card, .fm-hero, .fm-quote, .fm-liquid-glass, [data-snow-surface="true"]';
+
+const THICKNESS_MAX_PX: Record<AnimationIntensity, number> = {
+  low: 5,
+  medium: 8.5,
+  high: 13,
+};
+
+export interface SnowStatsPayload {
+  percent: number;
+  surfaces: number;
+}
 
 export function clearPersistedSnow(): void {
   try {
     localStorage.removeItem(SNOW_ACCUM_STORAGE_KEY);
+    localStorage.removeItem(LEGACY_SNOW_ACCUM_STORAGE_KEY);
   } catch {}
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(CLEAR_SNOW_EVENT));
-    window.dispatchEvent(new CustomEvent(SNOW_UPDATED_EVENT, { detail: { percent: 0 } }));
+    window.dispatchEvent(
+      new CustomEvent(SNOW_UPDATED_EVENT, { detail: { percent: 0, surfaces: 0 } })
+    );
   }
 }
 
@@ -22,59 +38,133 @@ export function readPersistedSnowPercent(): number {
   try {
     const raw = localStorage.getItem(SNOW_ACCUM_STORAGE_KEY);
     if (!raw) return 0;
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed) || parsed.length === 0) return 0;
-    let sum = 0;
-    let count = 0;
-    for (const v of parsed) {
-      const n = Number(v);
-      if (Number.isFinite(n) && n >= 0) {
-        sum += Math.min(1, n);
-        count++;
-      }
-    }
-    return count > 0 ? Math.min(100, Math.round((sum / count) * 100)) : 0;
+    const parsed = JSON.parse(raw) as { percent?: number };
+    const n = Number(parsed?.percent ?? 0);
+    return Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : 0;
   } catch {
     return 0;
   }
 }
 
-function loadSnowBins(): Float32Array {
-  const bins = new Float32Array(SNOW_BINS);
+export function readPersistedSnowStats(): SnowStatsPayload {
   try {
     const raw = localStorage.getItem(SNOW_ACCUM_STORAGE_KEY);
-    if (!raw) return bins;
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed) || parsed.length === 0) return bins;
-    for (let i = 0; i < SNOW_BINS; i++) {
-      const srcIdx = Math.min(
-        parsed.length - 1,
-        Math.floor((i / SNOW_BINS) * parsed.length)
-      );
-      const val = Number(parsed[srcIdx]);
-      bins[i] = Number.isFinite(val) ? Math.max(0, Math.min(1, val)) : 0;
-    }
-  } catch {}
-  return bins;
+    if (!raw) return { percent: 0, surfaces: 0 };
+    const parsed = JSON.parse(raw) as { percent?: number; surfaces?: number };
+    return {
+      percent: Number.isFinite(Number(parsed?.percent))
+        ? Math.max(0, Math.min(100, Math.round(Number(parsed.percent))))
+        : 0,
+      surfaces: Number.isFinite(Number(parsed?.surfaces))
+        ? Math.max(0, Math.round(Number(parsed.surfaces)))
+        : 0,
+    };
+  } catch {
+    return { percent: 0, surfaces: 0 };
+  }
 }
 
-function saveSnowBins(bins: Float32Array): number {
+export function computeSnowFillPercent(bins: Float32Array): number {
+  if (bins.length === 0) return 0;
   let sum = 0;
-  const serialized: number[] = new Array(SNOW_BINS);
-  for (let i = 0; i < SNOW_BINS; i++) {
-    const v = Math.max(0, Math.min(1, bins[i]));
-    sum += v;
-    serialized[i] = Math.round(v * 1000) / 1000;
+  for (let i = 0; i < bins.length; i++) {
+    sum += Math.max(0, Math.min(1, bins[i]));
   }
-  const percent = Math.min(100, Math.round((sum / SNOW_BINS) * 100));
-  try {
-    if (percent === 0) {
-      localStorage.removeItem(SNOW_ACCUM_STORAGE_KEY);
-    } else {
-      localStorage.setItem(SNOW_ACCUM_STORAGE_KEY, JSON.stringify(serialized));
+  return Math.min(100, Math.round((sum / bins.length) * 100));
+}
+
+export function relaxSnowHeightmap(bins: Float32Array, maxSlope = 0.085): number {
+  let spilled = 0;
+  for (let i = 0; i < bins.length - 1; i++) {
+    const diff = bins[i] - bins[i + 1];
+    if (diff > maxSlope) {
+      const transfer = (diff - maxSlope) * 0.34;
+      bins[i] -= transfer;
+      bins[i + 1] += transfer;
+    } else if (diff < -maxSlope) {
+      const transfer = (-diff - maxSlope) * 0.34;
+      bins[i] += transfer;
+      bins[i + 1] -= transfer;
     }
-  } catch {}
-  return percent;
+  }
+  // Gently taper extreme ends so snow hugs rounded corners cleanly
+  if (bins.length >= 2) {
+    if (bins[0] > 0.35) {
+      spilled += bins[0] - 0.35;
+      bins[0] = 0.35;
+    }
+    const last = bins.length - 1;
+    if (bins[last] > 0.35) {
+      spilled += bins[last] - 0.35;
+      bins[last] = 0.35;
+    }
+  }
+  for (let i = 1; i < bins.length - 1; i++) {
+    const avg = (bins[i - 1] + bins[i] * 2 + bins[i + 1]) * 0.25;
+    bins[i] = bins[i] * 0.9 + avg * 0.1;
+  }
+  return spilled;
+}
+
+export function depositSnowOnHeightmap(
+  bins: Float32Array,
+  normX: number,
+  amount: number,
+  spread = 2
+): number {
+  const n = bins.length;
+  if (n === 0) return 0;
+  const center = Math.max(0, Math.min(n - 1, Math.round(normX * (n - 1))));
+  let overflow = 0;
+  for (let offset = -spread; offset <= spread; offset++) {
+    const idx = center + offset;
+    if (idx < 0 || idx >= n) continue;
+    const weight = Math.exp(-(offset * offset) / Math.max(1.2, spread * 1.15));
+    // Soft organic unevenness via deterministic micro-variance + random jitter
+    const edgeTaper = idx === 0 || idx === n - 1 ? 0.32 : idx === 1 || idx === n - 2 ? 0.72 : 1;
+    const next = bins[idx] + amount * weight * edgeTaper;
+    if (next > 1) {
+      overflow += next - 1;
+      bins[idx] = 1;
+    } else {
+      bins[idx] = next;
+    }
+  }
+  return overflow;
+}
+
+export function disturbSnowHeightmap(
+  bins: Float32Array,
+  normX: number,
+  normRadius: number,
+  strength: number
+): number {
+  const n = bins.length;
+  if (n === 0) return 0;
+  const minIdx = Math.max(0, Math.floor((normX - normRadius) * (n - 1)));
+  const maxIdx = Math.min(n - 1, Math.ceil((normX + normRadius) * (n - 1)));
+  let displaced = 0;
+  for (let i = minIdx; i <= maxIdx; i++) {
+    const bx = i / Math.max(1, n - 1);
+    const d = Math.abs(bx - normX);
+    if (d > normRadius) continue;
+    const falloff = Math.cos((d / normRadius) * Math.PI * 0.5);
+    const remove = Math.min(bins[i], bins[i] * strength * falloff);
+    if (remove > 0.002) {
+      bins[i] -= remove;
+      displaced += remove;
+    }
+  }
+  return displaced;
+}
+
+function hashStringSeed(str: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0) / 4294967295;
 }
 
 export interface BackgroundEffectOptionMeta {
@@ -102,10 +192,10 @@ export const BACKGROUND_EFFECT_OPTIONS: BackgroundEffectOptionMeta[] = [
   },
   {
     id: 'snowfall',
-    labelEn: 'Natural Snowfall',
-    labelBn: 'প্রাকৃতিক তুষারপাত',
-    descEn: 'Soft drifting snow with real bottom accumulation',
-    descBn: 'প্রাকৃতিক তুষারপাত ও নিচে জমে থাকা বাস্তব বরফের স্তর',
+    labelEn: 'Interactive Snowfall',
+    labelBn: 'ইন্টারঅ্যাকটিভ তুষারপাত',
+    descEn: 'Soft snow settles on cards & reacts to cursor motion',
+    descBn: 'কার্ডের উপরে হালকা তুষার জমে ও কার্সারে সাড়া দেয়',
   },
   {
     id: 'aurora',
@@ -174,6 +264,10 @@ interface BackgroundEffectsProps {
   speed: number; // 0.4 - 2.0
   reducedMotion: boolean;
   customAccentHex?: string | null;
+  snowAccumulationEnabled?: boolean;
+  snowCursorInteraction?: boolean;
+  snowThickness?: AnimationIntensity;
+  snowIntensity?: AnimationIntensity;
 }
 
 function hexToRgb(
@@ -188,6 +282,73 @@ function hexToRgb(
   ];
 }
 
+interface SurfaceSnow {
+  el: Element;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  radiusPx: number;
+  bins: Float32Array;
+  maxFactor: number; // 0.58 .. 1.12 so each card holds a distinct organic level
+  glints: Array<{ u: number; v: number; r: number; phase: number; a: number }>;
+  seed: number;
+  isModal: boolean;
+}
+
+interface LooseSnowParticle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  r: number;
+  alpha: number;
+  life: number;
+  maxLife: number;
+  phase: number;
+  canSettle: boolean;
+}
+
+interface SnowCluster {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  r: number;
+  rot: number;
+  vrot: number;
+  life: number;
+  maxLife: number;
+  alpha: number;
+  pellets: Array<{ ox: number; oy: number; r: number }>;
+}
+
+interface FallingFlake {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  r: number;
+  alpha: number;
+  phase: number;
+  sway: number;
+  driftPush: number;
+}
+
+interface GenericParticle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  r: number;
+  alpha: number;
+  phase: number;
+  rot: number;
+  vrot: number;
+  shape: number;
+  len: number;
+}
+
 export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
   themeId,
   enabled,
@@ -197,13 +358,32 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
   speed,
   reducedMotion,
   customAccentHex,
+  snowAccumulationEnabled = true,
+  snowCursorInteraction = true,
+  snowThickness = 'medium',
+  snowIntensity = 'medium',
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const pointerRef = useRef<{ x: number; y: number; active: boolean }>({
+  const pointerRef = useRef<{
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    speed: number;
+    active: boolean;
+    lastTs: number;
+    isTouch: boolean;
+  }>({
     x: 0,
     y: 0,
+    vx: 0,
+    vy: 0,
+    speed: 0,
     active: false,
+    lastTs: 0,
+    isTouch: false,
   });
+
   const [systemReducedMotion, setSystemReducedMotion] = useState(false);
 
   useEffect(() => {
@@ -219,13 +399,17 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
   const resolvedEffect: Exclude<BackgroundEffectType, 'auto'> =
     effect === 'auto' ? theme.defaultEffect : effect;
 
+  const isSnowMode = resolvedEffect === 'snowfall';
   const shouldRender =
     enabled && !reducedMotion && !systemReducedMotion && resolvedEffect !== 'none';
 
   const intensityMultiplier =
     intensity === 'low' ? 0.55 : intensity === 'high' ? 1.45 : 1.0;
+  const snowIntensityMultiplier =
+    snowIntensity === 'low' ? 0.6 : snowIntensity === 'high' ? 1.42 : 1.0;
   const clampedDensity = Math.max(20, Math.min(100, density || 60));
   const clampedSpeed = Math.max(0.4, Math.min(2.0, speed || 1.0));
+  const maxSurfaceThicknessPx = THICKNESS_MAX_PX[snowThickness] ?? THICKNESS_MAX_PX.medium;
 
   const accentRgb = useMemo(
     () => hexToRgb(customAccentHex || theme.vars['--fm-accent'], [101, 214, 196]),
@@ -236,9 +420,793 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
     [theme.vars]
   );
 
-  // Canvas 2D lightweight animation loop (with real particle-based snow accumulation)
+  // Interactive Surface-Aware Snow Engine
   useEffect(() => {
-    if (!shouldRender || resolvedEffect === 'aurora') return;
+    if (!shouldRender || !isSnowMode) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    let rafId = 0;
+    let width = window.innerWidth;
+    let height = window.innerHeight;
+    let isMobile = width < 768;
+    let paused = document.hidden;
+
+    const resize = () => {
+      width = window.innerWidth;
+      height = window.innerHeight;
+      isMobile = width < 768;
+      const dpr = Math.min(window.devicePixelRatio || 1, isMobile ? 1.25 : 1.5);
+      canvas.width = Math.floor(width * dpr);
+      canvas.height = Math.floor(height * dpr);
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${height}px`;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      scheduleScan();
+    };
+
+    const surfaceMap = new WeakMap<Element, SurfaceSnow>();
+    let activeSurfaces: SurfaceSnow[] = [];
+    let scanScheduled = false;
+    let lastMutationScan = 0;
+    let lastStatsEmit = 0;
+    let relaxCounter = 0;
+    let maxSurfaces = isMobile ? 12 : 28;
+
+    const createSurfaceSnow = (el: Element, rect: DOMRect, isModal: boolean): SurfaceSnow => {
+      const binsCount = Math.max(10, Math.min(34, Math.round(rect.width / 18)));
+      const bins = new Float32Array(binsCount);
+      const seedKey = `${el.tagName}-${Math.round(rect.width)}-${Math.round(rect.left / 40)}-${Math.round(rect.top / 40)}`;
+      const seed = hashStringSeed(seedKey);
+      const maxFactor = 0.58 + seed * 0.54;
+
+      // Seed a delicate organic starting dusting when accumulation is enabled so
+      // users immediately see soft snow forming across UI surfaces rather than waiting minutes.
+      if (snowAccumulationEnabled) {
+        const crestCenterA = 0.18 + seed * 0.25;
+        const crestCenterB = 0.55 + (1 - seed) * 0.27;
+        for (let i = 1; i < binsCount - 1; i++) {
+          const u = i / Math.max(1, binsCount - 1);
+          const wave =
+            0.22 +
+            0.16 * Math.exp(-((u - crestCenterA) ** 2) / 0.04) +
+            0.18 * Math.exp(-((u - crestCenterB) ** 2) / 0.05) +
+            0.06 * Math.sin(u * Math.PI * 5 + seed * 6.28);
+          const edgeFade = Math.min(1, u * 6, (1 - u) * 6);
+          bins[i] = Math.max(0.05, Math.min(0.42, wave * edgeFade));
+        }
+      }
+
+      const glints = Array.from({ length: 3 }, (_, idx) => ({
+        u: 0.14 + ((seed * 17 + idx * 0.31) % 0.72),
+        v: 0.15 + ((seed * 29 + idx * 0.23) % 0.55),
+        r: 0.7 + ((seed + idx * 0.3) % 0.8),
+        phase: seed * 10 + idx * 2.1,
+        a: 0.45 + ((seed * 13 + idx * 0.17) % 0.4),
+      }));
+
+      const style = window.getComputedStyle(el);
+      const radiusPx = Math.max(6, Math.min(20, parseFloat(style.borderTopLeftRadius) || 14));
+
+      return {
+        el,
+        left: rect.left,
+        top: rect.top,
+        width: rect.width,
+        height: rect.height,
+        radiusPx,
+        bins,
+        maxFactor,
+        glints,
+        seed,
+        isModal,
+      };
+    };
+
+    const scanSurfaces = () => {
+      scanScheduled = false;
+      maxSurfaces = isMobile ? 12 : 28;
+      const nodes = document.querySelectorAll(SNOW_SURFACE_SELECTOR);
+      const modalOverlay = document.querySelector('.fixed.inset-0.z-\\[180\\]');
+      canvas.style.zIndex = modalOverlay ? '185' : '45';
+      const candidates: SurfaceSnow[] = [];
+
+      for (let i = 0; i < nodes.length; i++) {
+        const el = nodes[i];
+        if (el.closest('.no-snow')) continue;
+        const rect = el.getBoundingClientRect();
+        // Skip hidden, tiny, or off-screen elements
+        if (
+          rect.width < 110 ||
+          rect.height < 46 ||
+          rect.bottom < 12 ||
+          rect.top > height - 18 ||
+          rect.right < 24 ||
+          rect.left > width - 24
+        ) {
+          continue;
+        }
+        // Keep snow caps below viewport top margin so they don't clip awkwardly under header
+        if (rect.top < 8) continue;
+
+        const isModalCard = Boolean(modalOverlay && modalOverlay.contains(el));
+        // Skip normal background cards while a full-screen calculator modal backdrop is open
+        if (modalOverlay && !isModalCard) continue;
+
+        const cs = window.getComputedStyle(el);
+        if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) < 0.25) {
+          continue;
+        }
+
+        // Deduplicate near-identical overlapping top edges
+        let duplicate = false;
+        for (const existing of candidates) {
+          if (
+            Math.abs(existing.top - rect.top) < 12 &&
+            Math.abs(existing.left - rect.left) < 16 &&
+            Math.abs(existing.width - rect.width) < 28
+          ) {
+            duplicate = true;
+            break;
+          }
+        }
+        if (duplicate) continue;
+
+        let entry = surfaceMap.get(el);
+        if (!entry) {
+          entry = createSurfaceSnow(el, rect, isModalCard);
+          surfaceMap.set(el, entry);
+        } else {
+          entry.left = rect.left;
+          entry.top = rect.top;
+          entry.width = rect.width;
+          entry.height = rect.height;
+          entry.isModal = isModalCard;
+        }
+        candidates.push(entry);
+      }
+
+      // Sort top-to-bottom so falling snowflakes check upper cards first
+      candidates.sort((a, b) => a.top - b.top);
+      activeSurfaces = candidates.slice(0, maxSurfaces);
+    };
+
+    const scheduleScan = () => {
+      if (scanScheduled) return;
+      scanScheduled = true;
+      requestAnimationFrame(scanSurfaces);
+    };
+
+    const onMutation = () => {
+      const now = performance.now();
+      if (now - lastMutationScan > 550) {
+        lastMutationScan = now;
+        scheduleScan();
+      }
+    };
+
+    resize();
+    scanSurfaces();
+
+    const observer = new MutationObserver(onMutation);
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+    });
+
+    // Subtle dusting along bottom edge (intentionally very thin — never a giant mountain)
+    const floorBinsCount = 96;
+    const floorBins = new Float32Array(floorBinsCount);
+    const getFloorMaxPx = () => (snowThickness === 'low' ? 3 : snowThickness === 'high' ? 6 : 4.5);
+
+    const flakeTargetCount = Math.max(
+      18,
+      Math.min(
+        isMobile ? 48 : 96,
+        Math.round((isMobile ? 34 : 66) * (clampedDensity / 60) * snowIntensityMultiplier)
+      )
+    );
+
+    const spawnFlake = (initialY?: number): FallingFlake => {
+      const tier = Math.random();
+      const r =
+        tier < 0.48
+          ? 1.0 + Math.random() * 0.9
+          : tier < 0.85
+            ? 1.85 + Math.random() * 1.1
+            : 2.8 + Math.random() * 1.25;
+      return {
+        x: Math.random() * width,
+        y: initialY !== undefined ? initialY : -12 - Math.random() * 50,
+        vx: (Math.random() - 0.5) * 0.32,
+        vy: 0.48 + (r / 4.0) * 1.15 + Math.random() * 0.25,
+        r,
+        alpha: tier < 0.48 ? 0.36 + Math.random() * 0.26 : tier < 0.85 ? 0.58 + Math.random() * 0.28 : 0.78 + Math.random() * 0.2,
+        phase: Math.random() * Math.PI * 2,
+        sway: 0.28 + Math.random() * 0.55,
+        driftPush: 0,
+      };
+    };
+
+    const flakes: FallingFlake[] = Array.from({ length: flakeTargetCount }, () =>
+      spawnFlake(Math.random() * height)
+    );
+
+    const looseParticles: LooseSnowParticle[] = [];
+    const maxLoose = isMobile ? 55 : 140;
+    const clusters: SnowCluster[] = [];
+    const maxClusters = isMobile ? 4 : 9;
+
+    const spawnLoose = (
+      x: number,
+      y: number,
+      vx: number,
+      vy: number,
+      r: number,
+      canSettle = true
+    ) => {
+      if (looseParticles.length >= maxLoose) return;
+      looseParticles.push({
+        x,
+        y,
+        vx,
+        vy,
+        r,
+        alpha: 0.65 + Math.random() * 0.3,
+        life: 0,
+        maxLife: 1.2 + Math.random() * 1.6,
+        phase: Math.random() * Math.PI * 2,
+        canSettle,
+      });
+    };
+
+    const spawnCluster = (x: number, y: number, vx: number, vy: number, scale: number) => {
+      if (clusters.length >= maxClusters) return;
+      const r = Math.max(3.6, Math.min(7.2, (3.8 + Math.random() * 2.4) * scale));
+      const pelletCount = 4 + Math.floor(Math.random() * 3);
+      const pellets = Array.from({ length: pelletCount }, (_, i) => {
+        const ang = (i / pelletCount) * Math.PI * 2 + Math.random() * 0.6;
+        const dist = (0.28 + Math.random() * 0.42) * r;
+        return {
+          ox: Math.cos(ang) * dist,
+          oy: Math.sin(ang) * dist,
+          r: r * (0.4 + Math.random() * 0.26),
+        };
+      });
+      clusters.push({
+        x,
+        y,
+        vx,
+        vy,
+        r,
+        rot: Math.random() * Math.PI * 2,
+        vrot: (Math.random() - 0.5) * 6.5,
+        life: 0,
+        maxLife: 0.65 + Math.random() * 0.72,
+        alpha: 0.9,
+        pellets,
+      });
+    };
+
+    const breakCluster = (c: SnowCluster) => {
+      const count = 4 + Math.floor(Math.random() * 3);
+      for (let i = 0; i < count; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const spd = 25 + Math.random() * 55;
+        spawnLoose(
+          c.x + (Math.random() - 0.5) * c.r,
+          c.y + (Math.random() - 0.5) * c.r,
+          c.vx * 0.35 + Math.cos(ang) * spd,
+          c.vy * 0.25 + Math.sin(ang) * spd - 12,
+          1.1 + Math.random() * 1.4,
+          true
+        );
+      }
+    };
+
+    const emitStats = (force = false) => {
+      const now = performance.now();
+      if (!force && now - lastStatsEmit < 1600) return;
+      lastStatsEmit = now;
+
+      let totalFill = 0;
+      for (const s of activeSurfaces) {
+        totalFill += computeSnowFillPercent(s.bins);
+      }
+      const percent = activeSurfaces.length > 0 ? Math.round(totalFill / activeSurfaces.length) : 0;
+      const payload: SnowStatsPayload = { percent, surfaces: activeSurfaces.length };
+      try {
+        if (percent === 0) {
+          localStorage.removeItem(SNOW_ACCUM_STORAGE_KEY);
+        } else {
+          localStorage.setItem(SNOW_ACCUM_STORAGE_KEY, JSON.stringify(payload));
+        }
+      } catch {}
+      window.dispatchEvent(new CustomEvent(SNOW_UPDATED_EVENT, { detail: payload }));
+    };
+
+    const updatePointer = (clientX: number, clientY: number, isTouch: boolean) => {
+      const nowTs = performance.now();
+      const prev = pointerRef.current;
+      const dt = Math.max(0.008, Math.min(0.08, (nowTs - prev.lastTs) / 1000 || 0.016));
+      const vx = prev.active ? (clientX - prev.x) / dt : 0;
+      const vy = prev.active ? (clientY - prev.y) / dt : 0;
+      const speedPx = Math.hypot(vx, vy);
+      pointerRef.current = {
+        x: clientX,
+        y: clientY,
+        vx: Math.max(-1800, Math.min(1800, vx)),
+        vy: Math.max(-1800, Math.min(1800, vy)),
+        speed: Math.min(2000, speedPx),
+        active: true,
+        lastTs: nowTs,
+        isTouch,
+      };
+
+      if (!snowCursorInteraction || speedPx < 35) return;
+
+      const radius = isTouch ? 44 : Math.min(92, 48 + speedPx * 0.028);
+      const strengthBase = isTouch ? 0.28 : Math.min(0.75, 0.22 + speedPx / 1500);
+      const dirX = speedPx > 1 ? vx / speedPx : 0;
+      const dirY = speedPx > 1 ? vy / speedPx : -0.3;
+
+      // Disturb nearby accumulated snow on UI surfaces
+      if (snowAccumulationEnabled) {
+        for (const s of activeSurfaces) {
+          if (
+            clientX < s.left - radius ||
+            clientX > s.left + s.width + radius ||
+            clientY < s.top - radius ||
+            clientY > s.top + radius * 0.85
+          ) {
+            continue;
+          }
+          const normX = Math.max(0, Math.min(1, (clientX - s.left) / Math.max(1, s.width)));
+          const normRadius = radius / Math.max(40, s.width);
+          const displaced = disturbSnowHeightmap(s.bins, normX, normRadius, strengthBase);
+          if (displaced > 0.02) {
+            const burstCount = Math.min(isMobile ? 5 : 11, Math.max(2, Math.round(displaced * 16)));
+            for (let k = 0; k < burstCount; k++) {
+              const px = Math.max(s.left, Math.min(s.left + s.width, clientX + (Math.random() - 0.5) * radius * 0.7));
+              const py = s.top - 1 - Math.random() * 4;
+              const boost = 0.22 + Math.random() * 0.35;
+              spawnLoose(
+                px,
+                py,
+                vx * boost + (Math.random() - 0.5) * 90 + dirX * 45,
+                Math.min(-18, vy * boost * 0.45 - 35 - Math.random() * 65 + dirY * 25),
+                1.2 + Math.random() * 1.9,
+                true
+              );
+            }
+            // Fast sweep forms a temporary snowball-like particle cluster
+            if (speedPx > 320 && displaced > 0.14 && Math.random() < (isTouch ? 0.35 : 0.65)) {
+              const scale = Math.min(1.35, 0.75 + speedPx / 1600);
+              spawnCluster(
+                Math.max(s.left + 8, Math.min(s.left + s.width - 8, clientX)),
+                s.top - 4,
+                vx * 0.28 + (Math.random() - 0.5) * 55,
+                Math.min(-65, -70 - Math.random() * 65),
+                scale
+              );
+            }
+          }
+        }
+      }
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      updatePointer(e.clientX, e.clientY, e.pointerType === 'touch');
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length > 0) {
+        const t = e.touches[0];
+        updatePointer(t.clientX, t.clientY, true);
+      }
+    };
+
+    const onPointerLeave = () => {
+      pointerRef.current.active = false;
+      pointerRef.current.speed = 0;
+    };
+
+    const onClearSnow = () => {
+      for (const s of activeSurfaces) {
+        s.bins.fill(0);
+      }
+      floorBins.fill(0);
+      looseParticles.length = 0;
+      clusters.length = 0;
+      emitStats(true);
+    };
+
+    const onScroll = () => {
+      scheduleScan();
+    };
+
+    const onVisibility = () => {
+      paused = document.hidden;
+      if (!paused && rafId === 0) {
+        lastTime = performance.now();
+        scheduleScan();
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+
+    window.addEventListener('resize', resize, { passive: true });
+    window.addEventListener('scroll', onScroll, { passive: true, capture: true });
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    window.addEventListener('touchmove', onTouchMove, { passive: true });
+    window.addEventListener('pointerleave', onPointerLeave, { passive: true });
+    window.addEventListener(CLEAR_SNOW_EVENT, onClearSnow);
+    document.addEventListener('visibilitychange', onVisibility);
+
+    const drawSurfaceSnow = (s: SurfaceSnow, now: number) => {
+      const bins = s.bins;
+      const n = bins.length;
+      if (n < 2) return;
+      const maxH = maxSurfaceThicknessPx * s.maxFactor;
+      let peak = 0;
+      for (let i = 0; i < n; i++) {
+        if (bins[i] > peak) peak = bins[i];
+      }
+      if (peak <= 0.015) return;
+
+      const pad = Math.min(10, s.radiusPx * 0.45);
+      const startX = s.left + pad;
+      const usableW = Math.max(12, s.width - pad * 2);
+      const stepX = usableW / (n - 1);
+      const baseY = s.top + 1.2;
+
+      const buildCapPath = (offsetY = 0, scaleH = 1) => {
+        ctx.beginPath();
+        ctx.moveTo(startX, baseY + 1);
+        for (let i = 0; i < n; i++) {
+          const x = startX + i * stepX;
+          const h = bins[i] * maxH * scaleH;
+          const y = baseY - h + offsetY;
+          if (i === 0) {
+            ctx.lineTo(x, baseY - Math.min(2, h * 0.3) + offsetY);
+          } else {
+            const px = startX + (i - 1) * stepX;
+            const py = baseY - bins[i - 1] * maxH * scaleH + offsetY;
+            const mx = (px + x) * 0.5;
+            const my = (py + y) * 0.5;
+            ctx.quadraticCurveTo(px, py, mx, my);
+          }
+        }
+        const lastX = startX + usableW;
+        const lastH = bins[n - 1] * maxH * scaleH;
+        ctx.lineTo(lastX, baseY - Math.min(2, lastH * 0.3) + offsetY);
+        ctx.lineTo(lastX, baseY + 1.5);
+        // Subtle soft rounded underside overhang hugging top border of card
+        for (let i = n - 1; i >= 0; i--) {
+          const x = startX + i * stepX;
+          const under = Math.min(2.6, bins[i] * 2.4);
+          ctx.lineTo(x, baseY + under * 0.65);
+        }
+        ctx.closePath();
+      };
+
+      // Subtle cool contact shadow directly under the snow rim for 3D depth
+      ctx.save();
+      buildCapPath(1.8, 0.92);
+      ctx.fillStyle = theme.isLight ? 'rgba(100, 126, 158, 0.16)' : 'rgba(6, 16, 32, 0.32)';
+      ctx.fill();
+
+      // Main slightly translucent 3D shaded snow cap
+      const grad = ctx.createLinearGradient(0, baseY - peak * maxH - 1, 0, baseY + 2.5);
+      if (theme.isLight) {
+        grad.addColorStop(0, 'rgba(255, 255, 255, 0.96)');
+        grad.addColorStop(0.55, 'rgba(228, 238, 249, 0.92)');
+        grad.addColorStop(1, 'rgba(176, 198, 224, 0.80)');
+      } else {
+        grad.addColorStop(0, 'rgba(248, 252, 255, 0.93)');
+        grad.addColorStop(0.55, 'rgba(216, 232, 248, 0.82)');
+        grad.addColorStop(1, 'rgba(156, 186, 220, 0.56)');
+      }
+      buildCapPath(0, 1);
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      // Crisp top highlight stroke
+      ctx.beginPath();
+      ctx.moveTo(startX, baseY - bins[0] * maxH * 0.35);
+      for (let i = 1; i < n; i++) {
+        const px = startX + (i - 1) * stepX;
+        const py = baseY - bins[i - 1] * maxH;
+        const x = startX + i * stepX;
+        const y = baseY - bins[i] * maxH;
+        ctx.quadraticCurveTo(px, py, (px + x) * 0.5, (py + y) * 0.5);
+      }
+      ctx.strokeStyle = theme.isLight ? 'rgba(116, 146, 182, 0.36)' : 'rgba(255, 255, 255, 0.72)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      // Tiny frost sparkles on thick crests
+      for (const g of s.glints) {
+        const idx = Math.max(1, Math.min(n - 2, Math.round(g.u * (n - 1))));
+        const h = bins[idx] * maxH;
+        if (h < 3.2) continue;
+        const gx = startX + g.u * usableW;
+        const gy = baseY - h * (0.45 + g.v * 0.35);
+        const tw = 0.35 + 0.65 * Math.sin(now * 0.0024 + g.phase);
+        ctx.beginPath();
+        ctx.arc(gx, gy, g.r, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(255, 255, 255, ${(g.a * tw * 0.85).toFixed(3)})`;
+        ctx.fill();
+      }
+      ctx.restore();
+    };
+
+    const drawSubtleFloorDusting = () => {
+      const floorMax = getFloorMaxPx();
+      let maxVal = 0;
+      for (let i = 0; i < floorBinsCount; i++) {
+        if (floorBins[i] > maxVal) maxVal = floorBins[i];
+      }
+      if (maxVal <= 0.02) return;
+      const stepX = width / (floorBinsCount - 1);
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(0, height + 2);
+      for (let i = 0; i < floorBinsCount; i++) {
+        const x = i * stepX;
+        const y = height - floorBins[i] * floorMax;
+        if (i === 0) ctx.lineTo(x, y);
+        else {
+          const px = (i - 1) * stepX;
+          const py = height - floorBins[i - 1] * floorMax;
+          ctx.quadraticCurveTo(px, py, (px + x) * 0.5, (py + y) * 0.5);
+        }
+      }
+      ctx.lineTo(width, height + 2);
+      ctx.closePath();
+      ctx.fillStyle = theme.isLight ? 'rgba(220, 232, 246, 0.48)' : 'rgba(224, 238, 255, 0.24)';
+      ctx.fill();
+      ctx.restore();
+    };
+
+    const tryDepositOnSurface = (
+      x: number,
+      prevY: number,
+      nextY: number,
+      amount: number
+    ): boolean => {
+      if (!snowAccumulationEnabled) return false;
+      for (let sIdx = 0; sIdx < activeSurfaces.length; sIdx++) {
+        const s = activeSurfaces[sIdx];
+        if (x < s.left + 8 || x > s.left + s.width - 8) continue;
+        if (prevY <= s.top + 3 && nextY >= s.top - 1) {
+          // Let ~48% pass through upper cards so lower cards also receive natural snowfall
+          if (Math.random() < 0.48) continue;
+          const normX = (x - s.left) / Math.max(1, s.width);
+          const overflow = depositSnowOnHeightmap(s.bins, normX, amount, 2);
+          if (overflow > 0.04 && Math.random() < 0.55) {
+            // Slide excess snow gently off the side edge
+            const sideDir = normX < 0.5 ? -1 : 1;
+            spawnLoose(x, s.top + 1, sideDir * (14 + Math.random() * 20), 22 + Math.random() * 18, 1.3, false);
+          }
+          return true;
+        }
+      }
+      return false;
+    };
+
+    let lastTime = performance.now();
+
+    const tick = (now: number) => {
+      rafId = 0;
+      if (paused) return;
+      const dt = Math.min(0.05, Math.max(0.008, (now - lastTime) / 1000));
+      lastTime = now;
+      const step = dt * 60 * clampedSpeed;
+
+      ctx.clearRect(0, 0, width, height);
+
+      // Decay pointer velocity smoothly when cursor stops moving
+      pointerRef.current.vx *= Math.pow(0.06, dt);
+      pointerRef.current.vy *= Math.pow(0.06, dt);
+      pointerRef.current.speed = Math.hypot(pointerRef.current.vx, pointerRef.current.vy);
+
+      const snowRgb = theme.isLight ? '110, 140, 174' : '240, 248, 255';
+
+      // 1. Draw soft, uneven snow caps across actual UI cards
+      if (snowAccumulationEnabled) {
+        drawSubtleFloorDusting();
+        for (let i = 0; i < activeSurfaces.length; i++) {
+          drawSurfaceSnow(activeSurfaces[i], now);
+        }
+      }
+
+      // 2. Update & render falling snowflakes
+      const pActive = snowCursorInteraction && pointerRef.current.active && pointerRef.current.speed > 18;
+      for (let i = 0; i < flakes.length; i++) {
+        const f = flakes[i];
+        const prevY = f.y;
+        f.phase += (0.015 + f.r * 0.003) * step;
+
+        if (pActive) {
+          const dx = f.x - pointerRef.current.x;
+          const dy = f.y - pointerRef.current.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist < 105 && dist > 1) {
+            const influence = (1 - dist / 105) * Math.min(1.6, pointerRef.current.speed / 280);
+            f.driftPush += ((pointerRef.current.vx * 0.0038 + (dx / dist) * 0.85) * influence) * dt * 18;
+            f.y += (pointerRef.current.vy * 0.0014) * influence * step;
+          }
+        }
+        f.driftPush *= Math.pow(0.25, dt);
+        f.x += (Math.sin(f.phase) * f.sway + f.vx * 0.4 + f.driftPush) * step;
+        f.y += f.vy * step;
+
+        if (f.x > width + 14) f.x = -14;
+        if (f.x < -14) f.x = width + 14;
+
+        // Check surface landing
+        const depositAmt = (0.045 + f.r * 0.018) * (snowThickness === 'low' ? 0.72 : snowThickness === 'high' ? 1.18 : 1.0);
+        if (tryDepositOnSurface(f.x, prevY, f.y, depositAmt)) {
+          flakes[i] = spawnFlake();
+          continue;
+        }
+
+        // Bottom edge: ultra-light dusting only, never a mountain
+        if (f.y >= height - 2) {
+          if (snowAccumulationEnabled) {
+            const fNorm = Math.max(0, Math.min(1, f.x / Math.max(1, width)));
+            depositSnowOnHeightmap(floorBins, fNorm, 0.04, 1);
+          }
+          flakes[i] = spawnFlake();
+          continue;
+        }
+
+        if (f.r >= 2.6) {
+          const halo = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.r * 2.1);
+          halo.addColorStop(0, `rgba(${snowRgb}, ${(f.alpha * 0.92).toFixed(3)})`);
+          halo.addColorStop(1, `rgba(${snowRgb}, 0)`);
+          ctx.beginPath();
+          ctx.arc(f.x, f.y, f.r * 2.1, 0, Math.PI * 2);
+          ctx.fillStyle = halo;
+          ctx.fill();
+        } else {
+          ctx.beginPath();
+          ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(${snowRgb}, ${(f.alpha * 0.88).toFixed(3)})`;
+          ctx.fill();
+        }
+      }
+
+      // 3. Update & render scattered loose snow particles (disturbed by cursor or sliding off edges)
+      for (let i = looseParticles.length - 1; i >= 0; i--) {
+        const lp = looseParticles[i];
+        const prevY = lp.y;
+        lp.life += dt;
+        lp.phase += dt * 4;
+        lp.vy += 175 * dt; // soft gravity
+        lp.vx *= Math.pow(0.45, dt); // air drag
+        lp.x += (lp.vx + Math.sin(lp.phase) * 14) * dt;
+        lp.y += lp.vy * dt;
+
+        const lifeRatio = lp.life / lp.maxLife;
+        if (lifeRatio >= 1 || lp.y > height + 10 || lp.x < -20 || lp.x > width + 20) {
+          looseParticles.splice(i, 1);
+          continue;
+        }
+
+        if (lp.canSettle && lp.vy > 18 && lp.life > 0.25) {
+          if (tryDepositOnSurface(lp.x, prevY, lp.y, 0.05)) {
+            looseParticles.splice(i, 1);
+            continue;
+          }
+        }
+
+        const fade = lifeRatio > 0.7 ? (1 - lifeRatio) / 0.3 : 1;
+        ctx.beginPath();
+        ctx.arc(lp.x, lp.y, lp.r, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(${snowRgb}, ${(lp.alpha * fade).toFixed(3)})`;
+        ctx.fill();
+      }
+
+      // 4. Update & render temporary snowball-like particle clusters (NOT characters)
+      for (let i = clusters.length - 1; i >= 0; i--) {
+        const c = clusters[i];
+        c.life += dt;
+        c.vy += 260 * dt;
+        c.vx *= Math.pow(0.55, dt);
+        c.x += c.vx * dt;
+        c.y += c.vy * dt;
+        c.rot += c.vrot * dt;
+
+        if (c.life >= c.maxLife || c.y > height + 16) {
+          breakCluster(c);
+          clusters.splice(i, 1);
+          continue;
+        }
+
+        const fade = c.life > c.maxLife * 0.72 ? (c.maxLife - c.life) / (c.maxLife * 0.28) : 1;
+        ctx.save();
+        ctx.translate(c.x, c.y);
+        ctx.rotate(c.rot);
+        ctx.globalAlpha = c.alpha * fade;
+        // Soft clump shading
+        for (const pel of c.pellets) {
+          const g = ctx.createRadialGradient(
+            pel.ox - pel.r * 0.28,
+            pel.oy - pel.r * 0.28,
+            0,
+            pel.ox,
+            pel.oy,
+            pel.r
+          );
+          g.addColorStop(0, theme.isLight ? 'rgba(255,255,255,0.98)' : 'rgba(255,255,255,0.95)');
+          g.addColorStop(1, theme.isLight ? 'rgba(176,198,224,0.82)' : 'rgba(182,210,240,0.72)');
+          ctx.beginPath();
+          ctx.arc(pel.ox, pel.oy, pel.r, 0, Math.PI * 2);
+          ctx.fillStyle = g;
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // 5. Periodic slope relaxation & subtle micro-slides on cards
+      if (snowAccumulationEnabled) {
+        relaxCounter++;
+        if (relaxCounter >= 8) {
+          relaxCounter = 0;
+          relaxSnowHeightmap(floorBins, 0.06);
+          for (const s of activeSurfaces) {
+            const spilled = relaxSnowHeightmap(s.bins, 0.085);
+            if (spilled > 0.06 && Math.random() < 0.25) {
+              const fromLeft = Math.random() < 0.5;
+              spawnLoose(
+                fromLeft ? s.left + 8 : s.left + s.width - 8,
+                s.top + 1,
+                fromLeft ? -18 : 18,
+                16,
+                1.3,
+                false
+              );
+            }
+          }
+          emitStats(false);
+        }
+      }
+
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      observer.disconnect();
+      window.removeEventListener('resize', resize);
+      window.removeEventListener('scroll', onScroll, true);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('pointerleave', onPointerLeave);
+      window.removeEventListener(CLEAR_SNOW_EVENT, onClearSnow);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [
+    shouldRender,
+    isSnowMode,
+    snowAccumulationEnabled,
+    snowCursorInteraction,
+    snowThickness,
+    snowIntensityMultiplier,
+    clampedDensity,
+    clampedSpeed,
+    maxSurfaceThicknessPx,
+    theme.isLight,
+  ]);
+
+  // Non-snow ambient Canvas 2D effects (Aurora handled below with GPU ribbons)
+  useEffect(() => {
+    if (!shouldRender || isSnowMode || resolvedEffect === 'aurora') return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -267,182 +1235,42 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
       (clampedDensity / 60) * intensityMultiplier * (isMobile ? 0.52 : 1.0);
     const baseAlpha = theme.isLight ? 0.52 : 0.78;
 
-    // Snow accumulation heightmap & resting crest sparkles
-    const snowBins = resolvedEffect === 'snowfall' ? loadSnowBins() : new Float32Array(SNOW_BINS);
-    interface SnowGlint {
-      binRatio: number; // 0..1 across width
-      depthRatio: number; // 0..1 within snowbank height
-      r: number;
-      phase: number;
-      alpha: number;
-    }
-    const snowGlints: SnowGlint[] = [];
-    const maxGlints = isMobile ? 28 : 54;
-    let lastSnowSaveAt = performance.now();
-    let relaxCounter = 0;
-    let dirtySnow = false;
-
-    const getMaxDriftPx = () => Math.min(height * 0.14, isMobile ? 44 : 78);
-
-    const getDriftHeightAtX = (x: number): number => {
-      const fIdx = Math.max(0, Math.min(SNOW_BINS - 1, (x / Math.max(1, width)) * (SNOW_BINS - 1)));
-      const i0 = Math.floor(fIdx);
-      const i1 = Math.min(SNOW_BINS - 1, i0 + 1);
-      const frac = fIdx - i0;
-      const norm = snowBins[i0] * (1 - frac) + snowBins[i1] * frac;
-      return norm * getMaxDriftPx();
-    };
-
-    const relaxSnowSlopes = () => {
-      const maxSlope = 0.032; // organic angle of repose
-      // Forward pass
-      for (let i = 0; i < SNOW_BINS - 1; i++) {
-        const diff = snowBins[i] - snowBins[i + 1];
-        if (diff > maxSlope) {
-          const transfer = (diff - maxSlope) * 0.34;
-          snowBins[i] -= transfer;
-          snowBins[i + 1] += transfer;
-        } else if (diff < -maxSlope) {
-          const transfer = (-diff - maxSlope) * 0.34;
-          snowBins[i] += transfer;
-          snowBins[i + 1] -= transfer;
-        }
-      }
-      // Subtle smoothing pass to avoid jagged spikes while keeping rolling drifts
-      for (let i = 1; i < SNOW_BINS - 1; i++) {
-        const avg = (snowBins[i - 1] + snowBins[i] * 2 + snowBins[i + 1]) * 0.25;
-        snowBins[i] = snowBins[i] * 0.92 + avg * 0.08;
-      }
-    };
-
-    const depositSnowAt = (x: number, radius: number, alpha: number) => {
-      const center = Math.max(0, Math.min(SNOW_BINS - 1, Math.round((x / Math.max(1, width)) * (SNOW_BINS - 1))));
-      // Organic drift kernel: wider radius creates natural mounds
-      const spread = 3;
-      const baseAmount =
-        (0.011 + (radius / 4.2) * 0.018) *
-        (0.75 + alpha * 0.45) *
-        (0.9 + Math.random() * 0.32) *
-        (intensity === 'low' ? 0.72 : intensity === 'high' ? 1.28 : 1.0);
-
-      for (let offset = -spread; offset <= spread; offset++) {
-        const idx = center + offset;
-        if (idx < 0 || idx >= SNOW_BINS) continue;
-        // Soft natural mound profile
-        const w = Math.exp(-(offset * offset) / 4.4);
-        const microBump = 0.85 + Math.random() * 0.3;
-        snowBins[idx] = Math.min(1, snowBins[idx] + baseAmount * w * microBump);
-      }
-      dirtySnow = true;
-
-      // Occasional surface ice glint / resting flake sparkle (strictly capped)
-      if (snowGlints.length < maxGlints && Math.random() < 0.24) {
-        snowGlints.push({
-          binRatio: Math.max(0.01, Math.min(0.99, x / Math.max(1, width))),
-          depthRatio: 0.06 + Math.random() * 0.42,
-          r: 0.9 + Math.random() * 1.4,
-          phase: Math.random() * Math.PI * 2,
-          alpha: 0.35 + Math.random() * 0.55,
-        });
-      }
-    };
-
-    const flushSnowPersistence = () => {
-      if (resolvedEffect !== 'snowfall') return;
-      const percent = saveSnowBins(snowBins);
-      dirtySnow = false;
-      window.dispatchEvent(new CustomEvent(SNOW_UPDATED_EVENT, { detail: { percent } }));
-    };
-
-    // Particle pool
-    interface Particle {
-      x: number;
-      y: number;
-      vx: number;
-      vy: number;
-      r: number;
-      alpha: number;
-      phase: number;
-      rot: number;
-      vrot: number;
-      shape: number;
-      len: number;
-    }
-
-    const countMap: Record<Exclude<BackgroundEffectType, 'auto' | 'none' | 'aurora'>, number> = {
-      snowfall: 68,
-      cosmic: 52,
-      neural: 34,
-      geometric: 22,
+    const countMap: Record<Exclude<BackgroundEffectType, 'auto' | 'none' | 'aurora' | 'snowfall'>, number> = {
+      cosmic: 56,
+      neural: 36,
+      geometric: 24,
       rain: 68,
-      fireflies: 28,
-      'shooting-stars': 48,
-      'cursor-glow': 26,
+      fireflies: 30,
+      'shooting-stars': 52,
+      'cursor-glow': 28,
     };
 
     const targetCount = Math.max(
       12,
-      Math.min(120, Math.round(countMap[resolvedEffect] * scaleFactor))
+      Math.min(110, Math.round(countMap[resolvedEffect] * scaleFactor))
     );
 
-    const spawnSnowflake = (initialY?: number): Particle => {
-      const sizeTier = Math.random();
-      // Varied depth layers: small distant flakes fall slower, larger near flakes faster
-      const r =
-        sizeTier < 0.45
-          ? 1.1 + Math.random() * 1.0
-          : sizeTier < 0.85
-            ? 2.0 + Math.random() * 1.15
-            : 3.1 + Math.random() * 1.25;
-      const vy = 0.45 + (r / 4.35) * 1.15 + Math.random() * 0.35;
-      const alpha =
-        sizeTier < 0.45
-          ? 0.28 + Math.random() * 0.28
-          : sizeTier < 0.85
-            ? 0.5 + Math.random() * 0.32
-            : 0.72 + Math.random() * 0.24;
-      return {
-        x: Math.random() * width,
-        y: initialY !== undefined ? initialY : -10 - Math.random() * 40,
-        vx: (Math.random() - 0.5) * 0.38,
-        vy,
-        r,
-        alpha,
-        phase: Math.random() * Math.PI * 2,
-        rot: Math.random() * Math.PI * 2,
-        vrot: (Math.random() - 0.5) * 0.02,
-        shape: Math.random() < 0.22 ? 1 : 0, // occasional crisp crystal glint
-        len: 0.3 + Math.random() * 0.55, // sway amplitude
-      };
-    };
+    const particles: GenericParticle[] = Array.from({ length: targetCount }, (_, idx) => ({
+      x: Math.random() * width,
+      y: Math.random() * height,
+      vx: (Math.random() - 0.5) * 0.45,
+      vy:
+        resolvedEffect === 'rain'
+          ? 5.5 + Math.random() * 4.5
+          : (Math.random() - 0.5) * 0.4,
+      r:
+        resolvedEffect === 'geometric'
+          ? 7 + Math.random() * 11
+          : 1.1 + Math.random() * 2.0,
+      alpha: 0.24 + Math.random() * 0.54,
+      phase: Math.random() * Math.PI * 2,
+      rot: Math.random() * Math.PI * 2,
+      vrot: (Math.random() - 0.5) * 0.012,
+      shape: idx % 3,
+      len: 10 + Math.random() * 14,
+    }));
 
-    const particles: Particle[] = Array.from({ length: targetCount }, (_, idx) => {
-      if (resolvedEffect === 'snowfall') {
-        return spawnSnowflake(Math.random() * height);
-      }
-      return {
-        x: Math.random() * width,
-        y: Math.random() * height,
-        vx: (Math.random() - 0.5) * 0.45,
-        vy:
-          resolvedEffect === 'rain'
-            ? 5.5 + Math.random() * 4.5
-            : (Math.random() - 0.5) * 0.4,
-        r:
-          resolvedEffect === 'geometric'
-            ? 7 + Math.random() * 11
-            : 1.1 + Math.random() * 2.0,
-        alpha: 0.22 + Math.random() * 0.55,
-        phase: Math.random() * Math.PI * 2,
-        rot: Math.random() * Math.PI * 2,
-        vrot: (Math.random() - 0.5) * 0.012,
-        shape: idx % 3,
-        len: 10 + Math.random() * 14,
-      };
-    });
-
-    // Cursor trail particles (used in cursor-glow)
-    const cursorMotes: Particle[] = [];
+    const cursorMotes: GenericParticle[] = [];
     let lastMouseEmit = 0;
 
     interface Meteor {
@@ -454,10 +1282,12 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
       maxLife: number;
     }
     const meteors: Meteor[] = [];
-    let nextMeteorAt = performance.now() + 1800;
+    let nextMeteorAt = performance.now() + 1600;
 
     const onPointerMove = (e: PointerEvent) => {
-      pointerRef.current = { x: e.clientX, y: e.clientY, active: true };
+      pointerRef.current.x = e.clientX;
+      pointerRef.current.y = e.clientY;
+      pointerRef.current.active = true;
       if (resolvedEffect === 'cursor-glow' && !isMobile) {
         const nowTs = performance.now();
         if (nowTs - lastMouseEmit > 34 && cursorMotes.length < 36) {
@@ -479,136 +1309,19 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
       }
     };
 
-    const onClearSnow = () => {
-      snowBins.fill(0);
-      snowGlints.length = 0;
-      dirtySnow = false;
-      try {
-        localStorage.removeItem(SNOW_ACCUM_STORAGE_KEY);
-      } catch {}
-      window.dispatchEvent(new CustomEvent(SNOW_UPDATED_EVENT, { detail: { percent: 0 } }));
-    };
-
     const onVisibility = () => {
       paused = document.hidden;
-      if (paused && dirtySnow) {
-        flushSnowPersistence();
-      }
       if (!paused && rafId === 0) {
         lastTime = performance.now();
         rafId = requestAnimationFrame(tick);
       }
     };
 
-    const onBeforeUnload = () => {
-      if (dirtySnow) flushSnowPersistence();
-    };
-
     window.addEventListener('resize', resize, { passive: true });
     window.addEventListener('pointermove', onPointerMove, { passive: true });
-    window.addEventListener(CLEAR_SNOW_EVENT, onClearSnow);
-    window.addEventListener('beforeunload', onBeforeUnload);
     document.addEventListener('visibilitychange', onVisibility);
 
     let lastTime = performance.now();
-
-    const drawSnowbank = (now: number) => {
-      const maxDriftPx = getMaxDriftPx();
-      let maxBin = 0;
-      for (let i = 0; i < SNOW_BINS; i++) {
-        if (snowBins[i] > maxBin) maxBin = snowBins[i];
-      }
-      if (maxBin <= 0.002) return;
-
-      const stepX = width / (SNOW_BINS - 1);
-
-      const buildDriftPath = (offsetY = 0) => {
-        ctx.beginPath();
-        ctx.moveTo(0, height + 2);
-        const firstY = height - snowBins[0] * maxDriftPx + offsetY;
-        ctx.lineTo(0, firstY);
-        for (let i = 0; i < SNOW_BINS - 1; i++) {
-          const x0 = i * stepX;
-          const y0 = height - snowBins[i] * maxDriftPx + offsetY;
-          const x1 = (i + 1) * stepX;
-          const y1 = height - snowBins[i + 1] * maxDriftPx + offsetY;
-          const mx = (x0 + x1) * 0.5;
-          const my = (y0 + y1) * 0.5;
-          ctx.quadraticCurveTo(x0, y0, mx, my);
-        }
-        ctx.lineTo(width, height - snowBins[SNOW_BINS - 1] * maxDriftPx + offsetY);
-        ctx.lineTo(width, height + 2);
-        ctx.closePath();
-      };
-
-      // Back secondary shadow mound for subtle depth
-      ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(0, height + 2);
-      for (let i = 0; i < SNOW_BINS - 1; i++) {
-        const x0 = i * stepX;
-        const shiftIdx = (i + 7) % SNOW_BINS;
-        const y0 = height - snowBins[shiftIdx] * maxDriftPx * 0.86 - 3;
-        const x1 = (i + 1) * stepX;
-        const shiftNext = (i + 8) % SNOW_BINS;
-        const y1 = height - snowBins[shiftNext] * maxDriftPx * 0.86 - 3;
-        ctx.quadraticCurveTo(x0, y0, (x0 + x1) * 0.5, (y0 + y1) * 0.5);
-      }
-      ctx.lineTo(width, height + 2);
-      ctx.closePath();
-      ctx.fillStyle = theme.isLight
-        ? 'rgba(148, 174, 204, 0.28)'
-        : 'rgba(165, 198, 232, 0.24)';
-      ctx.fill();
-
-      // Main accumulated snowbank gradient fill
-      const peakY = height - maxBin * maxDriftPx;
-      const bankGrad = ctx.createLinearGradient(0, peakY - 4, 0, height);
-      if (theme.isLight) {
-        bankGrad.addColorStop(0, 'rgba(255, 255, 255, 0.96)');
-        bankGrad.addColorStop(0.45, 'rgba(220, 233, 247, 0.90)');
-        bankGrad.addColorStop(1, 'rgba(156, 180, 208, 0.78)');
-      } else {
-        bankGrad.addColorStop(0, 'rgba(246, 250, 255, 0.94)');
-        bankGrad.addColorStop(0.42, 'rgba(208, 226, 246, 0.84)');
-        bankGrad.addColorStop(1, 'rgba(142, 174, 210, 0.68)');
-      }
-      buildDriftPath(0);
-      ctx.fillStyle = bankGrad;
-      ctx.fill();
-
-      // Crisp frosty crest highlight stroke (helps definition on both light & dark themes)
-      ctx.beginPath();
-      ctx.moveTo(0, height - snowBins[0] * maxDriftPx);
-      for (let i = 0; i < SNOW_BINS - 1; i++) {
-        const x0 = i * stepX;
-        const y0 = height - snowBins[i] * maxDriftPx;
-        const x1 = (i + 1) * stepX;
-        const y1 = height - snowBins[i + 1] * maxDriftPx;
-        ctx.quadraticCurveTo(x0, y0, (x0 + x1) * 0.5, (y0 + y1) * 0.5);
-      }
-      ctx.strokeStyle = theme.isLight
-        ? 'rgba(100, 128, 162, 0.42)'
-        : 'rgba(255, 255, 255, 0.72)';
-      ctx.lineWidth = 1.35;
-      ctx.stroke();
-
-      // Subtle resting ice-crystal sparkles embedded inside the drift
-      for (const g of snowGlints) {
-        const gx = g.binRatio * width;
-        const driftH = getDriftHeightAtX(gx);
-        if (driftH < 4) continue;
-        const gy = height - driftH * (1 - g.depthRatio * 0.68);
-        const twinkle = 0.45 + 0.55 * Math.sin(now * 0.0022 + g.phase);
-        ctx.beginPath();
-        ctx.arc(gx, gy, g.r, 0, Math.PI * 2);
-        ctx.fillStyle = theme.isLight
-          ? `rgba(255, 255, 255, ${(g.alpha * twinkle * 0.9).toFixed(3)})`
-          : `rgba(255, 255, 255, ${(g.alpha * twinkle * 0.85).toFixed(3)})`;
-        ctx.fill();
-      }
-      ctx.restore();
-    };
 
     const tick = (now: number) => {
       rafId = 0;
@@ -622,62 +1335,7 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
       const [ar, ag, ab] = accentRgb;
       const [sr, sg, sb] = secondaryRgb;
 
-      if (resolvedEffect === 'snowfall') {
-        const snowRgb = theme.isLight ? '100, 126, 158' : '236, 245, 255';
-
-        // Gently draw accumulated drift first
-        drawSnowbank(now);
-
-        for (let i = 0; i < particles.length; i++) {
-          const p = particles[i];
-          p.phase += (0.015 + p.r * 0.003) * step;
-          p.x += (Math.sin(p.phase) * p.len + p.vx * 0.4) * step;
-          p.y += p.vy * step;
-
-          if (p.x > width + 10) p.x = -10;
-          if (p.x < -10) p.x = width + 10;
-
-          // Check collision with actual accumulated snow surface
-          const surfaceY = height - getDriftHeightAtX(p.x) - p.r * 0.35;
-          if (p.y >= surfaceY) {
-            depositSnowAt(p.x, p.r, p.alpha);
-            particles[i] = spawnSnowflake();
-            continue;
-          }
-
-          // Soft halo for larger near-camera flakes
-          if (p.r >= 2.7) {
-            const halo = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r * 2.2);
-            halo.addColorStop(
-              0,
-              `rgba(${snowRgb}, ${(p.alpha * baseAlpha * 0.85).toFixed(3)})`
-            );
-            halo.addColorStop(1, `rgba(${snowRgb}, 0)`);
-            ctx.beginPath();
-            ctx.arc(p.x, p.y, p.r * 2.2, 0, Math.PI * 2);
-            ctx.fillStyle = halo;
-            ctx.fill();
-          } else {
-            ctx.beginPath();
-            ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-            ctx.fillStyle = `rgba(${snowRgb}, ${(p.alpha * baseAlpha * 0.85).toFixed(3)})`;
-            ctx.fill();
-          }
-        }
-
-        // Periodic avalanche relaxation keeps mounds smooth & organic
-        relaxCounter++;
-        if (relaxCounter >= 4) {
-          relaxCounter = 0;
-          relaxSnowSlopes();
-        }
-
-        // Persist snowbank periodically (~2.5s)
-        if (dirtySnow && now - lastSnowSaveAt >= 2500) {
-          lastSnowSaveAt = now;
-          flushSnowPersistence();
-        }
-      } else if (resolvedEffect === 'rain') {
+      if (resolvedEffect === 'rain') {
         const rainRgb = theme.isLight ? `${sr}, ${sg}, ${sb}` : '148, 197, 255';
         ctx.lineWidth = 1;
         for (const p of particles) {
@@ -765,7 +1423,7 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
             if (d2 < linkDist * linkDist) {
               const dist = Math.sqrt(d2);
               const lineAlpha =
-                (1 - dist / linkDist) * 0.24 * intensityMultiplier * (theme.isLight ? 0.7 : 1);
+                (1 - dist / linkDist) * 0.28 * intensityMultiplier * (theme.isLight ? 0.7 : 1);
               ctx.beginPath();
               ctx.moveTo(a.x, a.y);
               ctx.lineTo(b.x, b.y);
@@ -776,7 +1434,7 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
           }
           ctx.beginPath();
           ctx.arc(a.x, a.y, a.r * 0.9, 0, Math.PI * 2);
-          ctx.fillStyle = `rgba(${sr}, ${sg}, ${sb}, ${(a.alpha * baseAlpha * 0.7).toFixed(3)})`;
+          ctx.fillStyle = `rgba(${sr}, ${sg}, ${sb}, ${(a.alpha * baseAlpha * 0.75).toFixed(3)})`;
           ctx.fill();
         }
       } else if (resolvedEffect === 'geometric') {
@@ -794,7 +1452,7 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
           ctx.rotate(p.rot);
           ctx.strokeStyle = `rgba(${
             p.shape === 0 ? `${ar}, ${ag}, ${ab}` : `${sr}, ${sg}, ${sb}`
-          }, ${(p.alpha * baseAlpha * 0.34).toFixed(3)})`;
+          }, ${(p.alpha * baseAlpha * 0.36).toFixed(3)})`;
           ctx.lineWidth = 1.1;
           ctx.beginPath();
           const sides = p.shape === 0 ? 3 : p.shape === 1 ? 4 : 6;
@@ -822,8 +1480,8 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
           const glow = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(p.phase));
           const rad = p.r * 3.4;
           const grad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, rad);
-          const col = p.shape === 0 ? `${ar}, ${ag}, ${ab}` : '232, 201, 138';
-          grad.addColorStop(0, `rgba(${col}, ${(glow * baseAlpha * 0.8).toFixed(3)})`);
+          const col = p.shape === 0 ? `${ar}, ${ag}, ${ab}` : '246, 214, 122';
+          grad.addColorStop(0, `rgba(${col}, ${(glow * baseAlpha * 0.85).toFixed(3)})`);
           grad.addColorStop(1, `rgba(${col}, 0)`);
           ctx.beginPath();
           ctx.arc(p.x, p.y, rad, 0, Math.PI * 2);
@@ -878,17 +1536,14 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
 
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
-      if (dirtySnow) flushSnowPersistence();
       window.removeEventListener('resize', resize);
       window.removeEventListener('pointermove', onPointerMove);
-      window.removeEventListener(CLEAR_SNOW_EVENT, onClearSnow);
-      window.removeEventListener('beforeunload', onBeforeUnload);
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [
     shouldRender,
+    isSnowMode,
     resolvedEffect,
-    intensity,
     intensityMultiplier,
     clampedDensity,
     clampedSpeed,
@@ -901,27 +1556,27 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
 
   // Lightweight GPU-composited Aurora ribbon layer
   if (resolvedEffect === 'aurora') {
-    const opacityScale = intensity === 'low' ? 0.45 : intensity === 'high' ? 0.95 : 0.72;
+    const opacityScale = intensity === 'low' ? 0.5 : intensity === 'high' ? 1.0 : 0.8;
     const dur1 = `${Math.round(22 / clampedSpeed)}s`;
     const dur2 = `${Math.round(28 / clampedSpeed)}s`;
     return (
       <div
         aria-hidden="true"
-        className="fixed inset-0 pointer-events-none overflow-hidden z-[2]"
+        className="no-print fixed inset-0 pointer-events-none overflow-hidden z-[2]"
         style={{ opacity: opacityScale }}
       >
         <div
           className="fm-aurora-ribbon fm-aurora-ribbon-1"
           style={{
             animationDuration: dur1,
-            background: `radial-gradient(60% 45% at 50% 40%, rgba(${accentRgb.join(',')}, 0.28), transparent 72%)`,
+            background: `radial-gradient(60% 45% at 50% 40%, rgba(${accentRgb.join(',')}, 0.36), transparent 72%)`,
           }}
         />
         <div
           className="fm-aurora-ribbon fm-aurora-ribbon-2"
           style={{
             animationDuration: dur2,
-            background: `radial-gradient(55% 42% at 50% 55%, rgba(${secondaryRgb.join(',')}, 0.24), transparent 74%)`,
+            background: `radial-gradient(55% 42% at 50% 55%, rgba(${secondaryRgb.join(',')}, 0.30), transparent 74%)`,
           }}
         />
       </div>
@@ -932,7 +1587,7 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
     <canvas
       ref={canvasRef}
       aria-hidden="true"
-      className="fixed inset-0 pointer-events-none z-[2]"
+      className={`no-print fixed inset-0 pointer-events-none ${isSnowMode ? 'z-[45]' : 'z-[2]'}`}
     />
   );
 };

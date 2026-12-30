@@ -293,13 +293,17 @@ export const DEFAULT_SETTINGS: Settings = {
   fontScale: 'normal',
   autoSalahSky: true,
   skyPhaseOverride: 'auto',
-  doodlePattern: true,
+  doodlePattern: false,
   doodleOpacity: 0.22,
   bgAnimationEnabled: true,
   bgAnimationEffect: 'auto',
   bgAnimationIntensity: 'medium',
   bgParticleDensity: 60,
   bgAnimationSpeed: 1,
+  snowAccumulationEnabled: true,
+  snowCursorInteraction: true,
+  snowThickness: 'medium',
+  snowIntensity: 'medium',
   dashboardWidgets: { ...DEFAULT_DASHBOARD_WIDGETS },
 };
 
@@ -589,10 +593,42 @@ export function mergeWithDefaults(parsed: Partial<FocusmateState>): FocusmateSta
     ? (rawTheme as Settings['theme'])
     : LEGACY_THEME_MAP[rawTheme] ?? 'midnight-blue';
 
+  const rawDensity = Number(parsed.settings?.bgParticleDensity);
+  const clampedDensity = Number.isFinite(rawDensity)
+    ? Math.max(20, Math.min(100, rawDensity))
+    : DEFAULT_SETTINGS.bgParticleDensity;
+  const rawSpeed = Number(parsed.settings?.bgAnimationSpeed);
+  const clampedSpeed = Number.isFinite(rawSpeed)
+    ? Math.max(0.4, Math.min(2.0, rawSpeed))
+    : DEFAULT_SETTINGS.bgAnimationSpeed;
+  const rawAutoLock = Number(parsed.settings?.autoLockMinutes);
+  const clampedAutoLock = Number.isFinite(rawAutoLock)
+    ? Math.max(0, Math.min(240, rawAutoLock))
+    : DEFAULT_SETTINGS.autoLockMinutes;
+
+  const validLevels = new Set(['low', 'medium', 'high']);
+  const rawSnowThickness = String(parsed.settings?.snowThickness ?? DEFAULT_SETTINGS.snowThickness);
+  const rawSnowIntensity = String(parsed.settings?.snowIntensity ?? DEFAULT_SETTINGS.snowIntensity);
+  const isDoodleTheme = resolvedTheme === 'doodle-cream' || resolvedTheme === 'doodle-charcoal';
+
   const mergedSettings: Settings = {
     ...DEFAULT_SETTINGS,
     ...(parsed.settings ?? {}),
     theme: resolvedTheme,
+    doodlePattern: isDoodleTheme
+      ? parsed.settings?.doodlePattern !== false
+      : Boolean(parsed.settings?.doodlePattern === true && (rawTheme === 'doodle-cream' || rawTheme === 'doodle-charcoal')),
+    bgParticleDensity: clampedDensity,
+    bgAnimationSpeed: clampedSpeed,
+    autoLockMinutes: clampedAutoLock,
+    snowAccumulationEnabled: parsed.settings?.snowAccumulationEnabled !== false,
+    snowCursorInteraction: parsed.settings?.snowCursorInteraction !== false,
+    snowThickness: validLevels.has(rawSnowThickness)
+      ? (rawSnowThickness as Settings['snowThickness'])
+      : 'medium',
+    snowIntensity: validLevels.has(rawSnowIntensity)
+      ? (rawSnowIntensity as Settings['snowIntensity'])
+      : 'medium',
     unlockedBatches: Array.isArray(parsed.settings?.unlockedBatches)
       ? parsed.settings.unlockedBatches.filter(
           (code) => String(code).trim().toUpperCase() !== 'ZHN-ACS26'
@@ -661,12 +697,23 @@ export function mergeWithDefaults(parsed: Partial<FocusmateState>): FocusmateSta
   };
 }
 
+export const CORRUPTED_BACKUP_KEY = 'focusmate_corrupted_backup_v1';
+
 export function loadState(): FocusmateState {
   const fallback = createInitialState();
+  let raw: string | null = null;
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
-      return mergeWithDefaults(JSON.parse(raw));
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return mergeWithDefaults(parsed as Partial<FocusmateState>);
+      }
+      if (!localStorage.getItem(CORRUPTED_BACKUP_KEY)) {
+        localStorage.setItem(CORRUPTED_BACKUP_KEY, raw);
+      }
+      console.warn('[ZIHNORA] Saved state was not a valid object; backed up raw payload.');
+      return fallback;
     }
 
     const legacyRaw = localStorage.getItem(LEGACY_STORAGE_KEY);
@@ -711,8 +758,17 @@ export function loadState(): FocusmateState {
         },
       };
     }
-  } catch {
-    // Fallback to initial state if storage is corrupted
+  } catch (err) {
+    if (raw) {
+      try {
+        if (!localStorage.getItem(CORRUPTED_BACKUP_KEY)) {
+          localStorage.setItem(CORRUPTED_BACKUP_KEY, raw);
+        }
+      } catch {
+        // Ignore backup write failures
+      }
+    }
+    console.warn('[ZIHNORA] Failed to load saved state; falling back to defaults.', err);
   }
   return fallback;
 }
@@ -733,8 +789,17 @@ export function saveState(state: FocusmateState): void {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     localStorage.setItem(LOCAL_STATE_SAVED_AT_KEY, String(Date.now()));
-  } catch {
-    // Ignore quota errors
+  } catch (err) {
+    const isQuota =
+      err instanceof DOMException &&
+      (err.name === 'QuotaExceededError' || err.code === 22 || err.code === 1014);
+    const message = isQuota
+      ? 'Browser storage is full. Please export a backup and free space.'
+      : 'Could not save changes to browser storage.';
+    console.warn('[ZIHNORA] saveState failed:', err);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('zihnora:storage-error', { detail: { message } }));
+    }
   }
 }
 

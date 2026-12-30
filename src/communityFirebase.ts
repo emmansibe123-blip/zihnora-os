@@ -1068,23 +1068,38 @@ export async function setSocialReaction(
     const snap = await getDoc(ref);
     if (!nextReaction) {
       if (snap.exists()) {
-        await deleteDoc(ref);
+        try {
+          await deleteDoc(ref);
+        } catch (delErr: unknown) {
+          const code = (delErr as { code?: string })?.code;
+          if (code !== 'not-found') throw delErr;
+        }
       }
       return;
     }
+    const payload = {
+      id: reactionId,
+      targetType,
+      targetId,
+      uid: user.uid,
+      reactionType: nextReaction,
+      createdAt: serverTimestamp(),
+    };
     if (snap.exists()) {
-      await updateDoc(ref, {
-        reactionType: nextReaction,
-      });
+      try {
+        await updateDoc(ref, {
+          reactionType: nextReaction,
+        });
+      } catch (updErr: unknown) {
+        const code = (updErr as { code?: string })?.code;
+        if (code === 'not-found') {
+          await setDoc(ref, payload);
+        } else {
+          throw updErr;
+        }
+      }
     } else {
-      await setDoc(ref, {
-        id: reactionId,
-        targetType,
-        targetId,
-        uid: user.uid,
-        reactionType: nextReaction,
-        createdAt: serverTimestamp(),
-      });
+      await setDoc(ref, payload);
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
