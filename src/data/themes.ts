@@ -758,12 +758,15 @@ export function applyTheme(
   }
 
   const showDoodle = Boolean(opts?.doodlePattern ?? theme.hasDoodle);
-  const opacity = typeof opts?.doodleOpacity === 'number' ? opts.doodleOpacity : 0.22;
+  const rawOpacity = typeof opts?.doodleOpacity === 'number' ? opts.doodleOpacity : 0.22;
+  const effectiveOpacity = theme.hasDoodle
+    ? rawOpacity
+    : Math.min(0.11, rawOpacity * 0.45);
   root.style.setProperty(
     '--fm-doodle-pattern',
     theme.isLight
-      ? buildStudyDoodleSvgUri('#7A664D', opacity)
-      : buildStudyDoodleSvgUri('#FFFFFF', Math.min(0.35, opacity * 0.9))
+      ? buildStudyDoodleSvgUri('#7A664D', effectiveOpacity)
+      : buildStudyDoodleSvgUri('#FFFFFF', effectiveOpacity)
   );
   root.classList.toggle('fm-doodle-bg', showDoodle);
   root.classList.toggle('fm-light-theme', theme.isLight);
