@@ -150,6 +150,30 @@ import { SocialNasheedView } from './SocialNasheedView';
 
 const LOCAL_PREFS_KEY = 'zihnora_community_local_prefs_v1';
 const NASHEED_FAVS_KEY = 'zihnora_nasheed_favs_v1';
+const CACHE_REACTIONS_KEY = 'zihnora_social_reactions_cache_v2';
+const CACHE_FOLLOWS_KEY = 'zihnora_social_follows_cache_v2';
+const CACHE_FRIENDS_KEY = 'zihnora_social_friends_cache_v2';
+const CACHE_POLL_VOTES_KEY = 'zihnora_social_poll_votes_cache_v2';
+
+function loadCachedSocialArray<T>(key: string): T[] {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as T[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function persistSocialArray<T>(key: string, items: T[], max = 500): void {
+  try {
+    if (!Array.isArray(items) || items.length === 0) return;
+    localStorage.setItem(key, JSON.stringify(items.slice(0, max)));
+  } catch {
+    // storage quota fallback
+  }
+}
 
 interface CommunityHubProps {
   language: Language;
@@ -216,13 +240,38 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   const [comments, setComments] = useState<CommunityComment[]>([]);
   const [questions, setQuestions] = useState<CommunityQuestion[]>([]);
   const [answers, setAnswers] = useState<CommunityAnswer[]>([]);
-  const [reactions, setReactions] = useState<CommunityReaction[]>([]);
+  const [reactions, setReactions] = useState<CommunityReaction[]>(() =>
+    loadCachedSocialArray<CommunityReaction>(CACHE_REACTIONS_KEY)
+  );
   const [optimisticReactions, setOptimisticReactions] = useState<
     Record<string, SocialReactionKind | null>
   >({});
-  const [pollVotes, setPollVotes] = useState<SocialPollVote[]>([]);
-  const [friendRequests, setFriendRequests] = useState<SocialFriendRequest[]>([]);
-  const [follows, setFollows] = useState<SocialFollow[]>([]);
+  const [pollVotes, setPollVotes] = useState<SocialPollVote[]>(() =>
+    loadCachedSocialArray<SocialPollVote>(CACHE_POLL_VOTES_KEY)
+  );
+  const [friendRequests, setFriendRequests] = useState<SocialFriendRequest[]>(() =>
+    loadCachedSocialArray<SocialFriendRequest>(CACHE_FRIENDS_KEY)
+  );
+  const [follows, setFollows] = useState<SocialFollow[]>(() =>
+    loadCachedSocialArray<SocialFollow>(CACHE_FOLLOWS_KEY)
+  );
+
+  // Synchronize social state changes to local storage cache so reloads never lose reactions, follows, or friends
+  useEffect(() => {
+    if (reactions.length > 0) persistSocialArray(CACHE_REACTIONS_KEY, reactions, 1000);
+  }, [reactions]);
+
+  useEffect(() => {
+    if (follows.length > 0) persistSocialArray(CACHE_FOLLOWS_KEY, follows, 600);
+  }, [follows]);
+
+  useEffect(() => {
+    if (friendRequests.length > 0) persistSocialArray(CACHE_FRIENDS_KEY, friendRequests, 400);
+  }, [friendRequests]);
+
+  useEffect(() => {
+    if (pollVotes.length > 0) persistSocialArray(CACHE_POLL_VOTES_KEY, pollVotes, 400);
+  }, [pollVotes]);
   const [stories, setStories] = useState<SocialStory[]>([]);
   const [socialGroups, setSocialGroups] = useState<SocialGroup[]>([]);
   const [lives, setLives] = useState<SocialLiveSession[]>([]);

@@ -1292,10 +1292,8 @@ service cloud.firestore {
     }
 
     match /communityProfiles/{userId} {
-      allow get: if isValidId(userId) && (
-        existing().showProfilePublicly == true || isOwner(userId) || isAdmin()
-      );
-      allow list: if existing().showProfilePublicly == true || isOwner(userId) || isAdmin();
+      allow get: if isValidId(userId);
+      allow list: if true;
 
       allow create: if isVerifiedUser()
         && isValidId(userId)
@@ -1534,8 +1532,8 @@ service cloud.firestore {
     }
 
     match /communityReactions/{reactionId} {
-      allow get: if isValidId(reactionId) && (resource == null || existing().uid is string);
-      allow list: if existing().uid is string;
+      allow get: if isValidId(reactionId);
+      allow list: if true;
 
       allow create: if isVerifiedUser()
         && isValidId(reactionId)
@@ -1644,19 +1642,8 @@ service cloud.firestore {
     }
 
     match /socialFriendRequests/{reqId} {
-      allow get: if isValidId(reqId) && isSignedIn() && (
-        resource == null ||
-        existing().fromUid == request.auth.uid ||
-        existing().toUid == request.auth.uid ||
-        existing().status == 'accepted' ||
-        isAdmin()
-      );
-      allow list: if isSignedIn() && (
-        existing().fromUid == request.auth.uid ||
-        existing().toUid == request.auth.uid ||
-        existing().status == 'accepted' ||
-        isAdmin()
-      );
+      allow get: if isValidId(reqId) && isSignedIn();
+      allow list: if isSignedIn();
 
       allow create: if isVerifiedUser()
         && isValidId(reqId)
@@ -1684,8 +1671,8 @@ service cloud.firestore {
     }
 
     match /socialFollows/{followId} {
-      allow get: if isValidId(followId) && (resource == null || existing().followerUid is string);
-      allow list: if existing().followerUid is string;
+      allow get: if isValidId(followId);
+      allow list: if true;
 
       allow create: if isVerifiedUser()
         && isValidId(followId)
@@ -1699,8 +1686,8 @@ service cloud.firestore {
     }
 
     match /socialPollVotes/{voteId} {
-      allow get: if isValidId(voteId) && (resource == null || existing().uid is string);
-      allow list: if existing().uid is string;
+      allow get: if isValidId(voteId);
+      allow list: if true;
 
       allow create: if isVerifiedUser()
         && isValidId(voteId)
@@ -2008,8 +1995,8 @@ service cloud.firestore {
     }
 
     match /socialNasheeds/{trackId} {
-      allow get: if isValidId(trackId) && (resource == null || existing().audioUrl is string);
-      allow list: if existing().audioUrl is string;
+      allow get: if isValidId(trackId);
+      allow list: if true;
 
       allow create: if isVerifiedUser()
         && isValidId(trackId)

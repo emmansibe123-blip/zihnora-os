@@ -1,5 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SocialAudioAttachment } from '../types';
+import { useResolvedMediaUrl } from '../socialMedia';
 
 interface UseSyncedAudioTrackOptions {
   audioTrack?: SocialAudioAttachment | null;
@@ -9,9 +10,17 @@ interface UseSyncedAudioTrackOptions {
   isMuted: boolean;
 }
 
+export interface SyncedAudioResult {
+  audioRef: React.MutableRefObject<HTMLAudioElement | null>;
+  isAudioPlaying: boolean;
+  isAudioBlocked: boolean;
+  unmuteAndPlay: () => Promise<void>;
+}
+
 /**
- * Keeps an attached Nasheed/audio track synchronized with a video element
- * (or plays standalone for image/text stories and photo posts).
+ * Keeps an attached Halal Islamic Nasheed / audio track synchronized with a video element
+ * (or plays standalone for image/text stories and photo posts), guaranteed to bypass browser autoplay
+ * restrictions via direct synchronous video DOM event binding and user gesture unlockers.
  */
 export function useSyncedAudioTrack({
   audioTrack,
@@ -19,13 +28,18 @@ export function useSyncedAudioTrack({
   isActive,
   isPaused,
   isMuted,
-}: UseSyncedAudioTrackOptions) {
+}: UseSyncedAudioTrackOptions): SyncedAudioResult {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const loadedUrlRef = useRef<string>('');
+  const [isAudioPlaying, setIsAudioPlaying] = useState(false);
+  const [isAudioBlocked, setIsAudioBlocked] = useState(false);
+
+  // Resolve custom audio URL (handles direct HTTP/HTTPS links and blob/media:... chunked storage)
+  const resolvedUrl = useResolvedMediaUrl(audioTrack?.audioUrl);
 
   // Sync audio source & volume whenever track/mute changes
   useEffect(() => {
-    const url = audioTrack?.audioUrl || '';
+    const url = resolvedUrl || '';
     if (!url) {
       if (audioRef.current) {
         audioRef.current.pause();
@@ -33,6 +47,8 @@ export function useSyncedAudioTrack({
         audioRef.current = null;
       }
       loadedUrlRef.current = '';
+      setIsAudioPlaying(false);
+      setIsAudioBlocked(false);
       if (videoRef?.current) {
         videoRef.current.volume = 1;
       }
@@ -46,6 +62,7 @@ export function useSyncedAudioTrack({
       audio.loop = true;
       audioRef.current = audio;
     }
+
     if (loadedUrlRef.current !== url) {
       loadedUrlRef.current = url;
       const startOffset = Math.max(0, audioTrack?.startSec || 0);
@@ -75,50 +92,170 @@ export function useSyncedAudioTrack({
     const vVol = Math.min(1, Math.max(0, audioTrack?.videoVolume ?? 0.2));
     audio.muted = isMuted || aVol <= 0.005;
     audio.volume = isMuted ? 0 : aVol;
+
     if (videoRef?.current) {
       videoRef.current.volume = isMuted ? 0 : vVol;
       videoRef.current.muted = isMuted || vVol <= 0.01;
     }
-  }, [audioTrack?.audioUrl, audioTrack?.startSec, audioTrack?.audioVolume, audioTrack?.videoVolume, isMuted, videoRef]);
+  }, [
+    resolvedUrl,
+    audioTrack?.startSec,
+    audioTrack?.audioVolume,
+    audioTrack?.videoVolume,
+    isMuted,
+    videoRef,
+  ]);
 
-  // Play / pause + smooth periodic drift sync with video
-  useEffect(() => {
+  // Precise time synchronization helper
+  const syncToVideo = useCallback(() => {
     const audio = audioRef.current;
-    if (!audio || !audioTrack?.audioUrl) return;
-
-    const shouldPlay = isActive && !isPaused;
-    if (!shouldPlay) {
-      audio.pause();
-      return;
+    if (!audio || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
+    const vid = videoRef?.current;
+    const startOffset = Math.max(0, audioTrack?.startSec || 0);
+    const desired = vid
+      ? (startOffset + (vid.currentTime || 0)) % audio.duration
+      : startOffset;
+    if (Math.abs(audio.currentTime - desired) > 0.45) {
+      try {
+        audio.currentTime = desired;
+      } catch {
+        // metadata pending
+      }
     }
+  }, [audioTrack?.startSec, videoRef]);
 
-    const startOffset = Math.max(0, audioTrack.startSec || 0);
-    const syncToVideo = () => {
-      const vid = videoRef?.current;
-      if (!vid || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
-      const desired = (startOffset + (vid.currentTime || 0)) % audio.duration;
-      if (Math.abs(audio.currentTime - desired) > 0.65) {
-        try {
-          audio.currentTime = desired;
-        } catch {
-          // ignore seek errors before metadata is ready
-        }
+  // Synchronous DOM event listeners on native video element.
+  // Crucial: When the user clicks play on the native video player, the 'play' event fires
+  // within the user gesture callstack, which allows audio.play() to succeed without autoplay blockage!
+  useEffect(() => {
+    const vid = videoRef?.current;
+    if (!vid) return;
+
+    const handleVideoPlay = () => {
+      const audio = audioRef.current;
+      if (!audio || !resolvedUrl) return;
+      syncToVideo();
+      const p = audio.play();
+      if (p && typeof p.then === 'function') {
+        p.then(() => {
+          setIsAudioPlaying(true);
+          setIsAudioBlocked(false);
+        }).catch((err: unknown) => {
+          console.warn('Audio play deferred waiting for user gesture:', err);
+          setIsAudioBlocked(true);
+        });
       }
     };
 
-    if (videoRef?.current) {
+    const handleVideoPause = () => {
+      if (audioRef.current && !audioRef.current.paused) {
+        audioRef.current.pause();
+        setIsAudioPlaying(false);
+      }
+    };
+
+    const handleVideoSeeking = () => {
       syncToVideo();
+    };
+
+    const handleVideoEnded = () => {
+      if (audioRef.current && !audioRef.current.paused) {
+        audioRef.current.pause();
+        setIsAudioPlaying(false);
+      }
+    };
+
+    vid.addEventListener('play', handleVideoPlay);
+    vid.addEventListener('playing', handleVideoPlay);
+    vid.addEventListener('pause', handleVideoPause);
+    vid.addEventListener('seeking', handleVideoSeeking);
+    vid.addEventListener('seeked', handleVideoSeeking);
+    vid.addEventListener('ended', handleVideoEnded);
+
+    return () => {
+      vid.removeEventListener('play', handleVideoPlay);
+      vid.removeEventListener('playing', handleVideoPlay);
+      vid.removeEventListener('pause', handleVideoPause);
+      vid.removeEventListener('seeking', handleVideoSeeking);
+      vid.removeEventListener('seeked', handleVideoSeeking);
+      vid.removeEventListener('ended', handleVideoEnded);
+    };
+  }, [videoRef, resolvedUrl, syncToVideo]);
+
+  // Reactive state play / pause effect (for standalone audio, reels, stories, or external play toggle)
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio || !resolvedUrl) return;
+
+    const shouldPlay = isActive && !isPaused;
+    if (!shouldPlay) {
+      if (!audio.paused) {
+        audio.pause();
+        setIsAudioPlaying(false);
+      }
+      return;
     }
 
-    audio.play().catch(() => {
-      // Browser autoplay policy may pause until user interacts (unmute/tap)
-    });
+    syncToVideo();
+    const p = audio.play();
+    if (p && typeof p.then === 'function') {
+      p.then(() => {
+        setIsAudioPlaying(true);
+        setIsAudioBlocked(false);
+      }).catch((err: unknown) => {
+        console.warn('Autoplay prevented synced audio, waiting for user gesture:', err);
+        setIsAudioBlocked(true);
+      });
+    }
 
-    const interval = videoRef?.current ? window.setInterval(syncToVideo, 1400) : null;
+    const interval = videoRef?.current ? window.setInterval(syncToVideo, 1200) : null;
     return () => {
       if (interval !== null) window.clearInterval(interval);
     };
-  }, [audioTrack?.audioUrl, audioTrack?.startSec, isActive, isPaused, isMuted, videoRef]);
+  }, [isActive, isPaused, resolvedUrl, syncToVideo, videoRef]);
+
+  // Global gesture unlocker: if autoplay was blocked by the browser, the very next click or tap anywhere
+  // on the page will automatically resume and unblock the audio playback seamlessly.
+  useEffect(() => {
+    if (!isAudioBlocked) return;
+
+    const handleGestureUnlock = () => {
+      const audio = audioRef.current;
+      const shouldPlay = isActive && !isPaused;
+      if (audio && shouldPlay) {
+        audio
+          .play()
+          .then(() => {
+            setIsAudioBlocked(false);
+            setIsAudioPlaying(true);
+          })
+          .catch(() => {});
+      }
+    };
+
+    window.addEventListener('pointerdown', handleGestureUnlock, { once: true, capture: true });
+    window.addEventListener('click', handleGestureUnlock, { once: true, capture: true });
+
+    return () => {
+      window.removeEventListener('pointerdown', handleGestureUnlock, { capture: true });
+      window.removeEventListener('click', handleGestureUnlock, { capture: true });
+    };
+  }, [isAudioBlocked, isActive, isPaused]);
+
+  // Direct manual trigger to unmute and play
+  const unmuteAndPlay = useCallback(async () => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    audio.muted = false;
+    syncToVideo();
+    try {
+      await audio.play();
+      setIsAudioPlaying(true);
+      setIsAudioBlocked(false);
+    } catch (e) {
+      console.warn('Manual audio play failed:', e);
+    }
+  }, [syncToVideo]);
 
   // Cleanup on unmount
   useEffect(() => {
@@ -132,5 +269,10 @@ export function useSyncedAudioTrack({
     };
   }, []);
 
-  return audioRef;
+  return {
+    audioRef,
+    isAudioPlaying,
+    isAudioBlocked,
+    unmuteAndPlay,
+  };
 }

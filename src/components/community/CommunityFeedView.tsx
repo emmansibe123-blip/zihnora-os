@@ -27,6 +27,7 @@ import {
   UserCheck,
   Users,
   UserX,
+  Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
@@ -174,7 +175,7 @@ const SyncedFeedVideo: React.FC<{
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
 
-  useSyncedAudioTrack({
+  const { isAudioPlaying, isAudioBlocked, unmuteAndPlay } = useSyncedAudioTrack({
     audioTrack,
     videoRef,
     isActive: Boolean(resolvedUrl),
@@ -182,8 +183,17 @@ const SyncedFeedVideo: React.FC<{
     isMuted: muted,
   });
 
+  const handleToggleMute = () => {
+    if (muted) {
+      setMuted(false);
+      void unmuteAndPlay();
+    } else {
+      setMuted(true);
+    }
+  };
+
   return (
-    <div className="relative bg-black">
+    <div className="relative bg-black group/syncvid">
       {resolvedUrl ? (
         <video
           ref={videoRef}
@@ -192,7 +202,12 @@ const SyncedFeedVideo: React.FC<{
           playsInline
           preload="metadata"
           muted={muted || audioTrack.videoVolume <= 0.01}
-          onPlay={() => setPlaying(true)}
+          onPlay={() => {
+            setPlaying(true);
+            if (!muted && isAudioBlocked) {
+              void unmuteAndPlay();
+            }
+          }}
           onPause={() => setPlaying(false)}
           onEnded={() => setPlaying(false)}
           className="w-full max-h-[440px] object-contain"
@@ -205,13 +220,23 @@ const SyncedFeedVideo: React.FC<{
       <div className="absolute top-2.5 left-2.5 right-2.5 flex justify-start pointer-events-auto">
         <AudioTrackBadge
           track={audioTrack}
-          playing={playing}
+          playing={playing && isAudioPlaying}
           muted={muted}
           variant="overlay"
-          onToggleMute={() => setMuted((m) => !m)}
+          onToggleMute={handleToggleMute}
           className="max-w-[260px]"
         />
       </div>
+      {playing && isAudioBlocked && !muted && (
+        <button
+          type="button"
+          onClick={() => void unmuteAndPlay()}
+          className="absolute bottom-12 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-600/95 hover:bg-emerald-500 text-white text-xs font-semibold shadow-lg backdrop-blur cursor-pointer animate-pulse transition-all"
+        >
+          <Volume2 className="w-3.5 h-3.5" />
+          <span>নাশিদ চালু করতে ট্যাপ করুন (Tap for Nasheed)</span>
+        </button>
+      )}
     </div>
   );
 };
