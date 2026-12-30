@@ -1,0 +1,638 @@
+import React, { useState } from 'react';
+import type { User } from 'firebase/auth';
+import {
+  BarChart2,
+  Flame,
+  Image as ImageIcon,
+  Link2,
+  Plus,
+  Send,
+  Smile,
+  UploadCloud,
+  X,
+} from 'lucide-react';
+import type {
+  CommunityPostCategory,
+  CommunityProfile,
+  Language,
+  SocialMediaAttachment,
+  SocialPollOption,
+  SocialPostAudience,
+  SocialPostType,
+} from '../../types';
+import {
+  COMMUNITY_CATEGORIES,
+  extractHashtags,
+  extractMentions,
+  sanitizeHttpUrl,
+  SOCIAL_FEELINGS,
+  validateCommunitySubmission,
+} from '../../data/communityData';
+import {
+  ACCEPTED_PHOTO_MIMES,
+  ACCEPTED_VIDEO_MIMES,
+  SocialMediaImage,
+  SocialMediaVideo,
+  uploadSocialMedia,
+} from '../../socialMedia';
+
+interface SocialPostComposerProps {
+  language: Language;
+  fbUser: User | null;
+  myProfile: CommunityProfile;
+  todayFocusMinutes: number;
+  streakDays: number;
+  fixedGroupId?: string;
+  fixedSubject?: string;
+  onRequestSignIn: () => void;
+  onPublishPost: (payload: {
+    category: CommunityPostCategory;
+    subject: string;
+    groupId: string;
+    postType: SocialPostType;
+    audience: SocialPostAudience;
+    feeling?: string;
+    title: string;
+    content: string;
+    mediaItems?: SocialMediaAttachment[];
+    linkUrl?: string;
+    linkTitle?: string;
+    pollOptions?: SocialPollOption[];
+    hashtags?: string[];
+    mentions?: string[];
+    achievementSummary?: string;
+  }) => Promise<void>;
+}
+
+export const SocialPostComposer: React.FC<SocialPostComposerProps> = ({
+  language,
+  fbUser,
+  myProfile,
+  todayFocusMinutes,
+  streakDays,
+  fixedGroupId = 'none',
+  fixedSubject,
+  onRequestSignIn,
+  onPublishPost,
+}) => {
+  const isBn = language === 'bn';
+  const [expanded, setExpanded] = useState(false);
+  const [category, setCategory] = useState<CommunityPostCategory>('Academic Discussion');
+  const [subject, setSubject] = useState(fixedSubject || 'Physics');
+  const [audience, setAudience] = useState<SocialPostAudience>('public');
+  const [feeling, setFeeling] = useState('');
+  const [title, setTitle] = useState('');
+  const [content, setContent] = useState('');
+  const [mediaItems, setMediaItems] = useState<SocialMediaAttachment[]>([]);
+  const [showLinkBox, setShowLinkBox] = useState(false);
+  const [linkUrl, setLinkUrl] = useState('');
+  const [linkTitle, setLinkTitle] = useState('');
+  const [showPollBox, setShowPollBox] = useState(false);
+  const [pollTexts, setPollTexts] = useState<string[]>(['', '']);
+  const [attachAchievement, setAttachAchievement] = useState(false);
+  const [uploadingPct, setUploadingPct] = useState<number | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [lastPostAt, setLastPostAt] = useState(0);
+
+  const openMode = (mode?: 'media' | 'feeling' | 'poll' | 'link') => {
+    if (!fbUser) {
+      onRequestSignIn();
+      return;
+    }
+    setExpanded(true);
+    if (mode === 'poll') setShowPollBox(true);
+    if (mode === 'link') setShowLinkBox(true);
+    if (mode === 'feeling' && !feeling) {
+      setFeeling(`${SOCIAL_FEELINGS[0].emoji} ${SOCIAL_FEELINGS[0].labelEn}`);
+    }
+  };
+
+  const handleFilesSelected = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    if (!fbUser) {
+      onRequestSignIn();
+      return;
+    }
+    if (myProfile.suspended) {
+      setErrorMsg(isBn ? 'আপনার অ্যাকাউন্ট সাময়িকভাবে সীমিত।' : 'Your account is currently suspended.');
+      return;
+    }
+    setErrorMsg(null);
+    setExpanded(true);
+
+    const remainingSlots = Math.max(0, 6 - mediaItems.length);
+    const chosen = Array.from(files).slice(0, remainingSlots);
+    if (chosen.length === 0) {
+      setErrorMsg(isBn ? 'একটি পোস্টে সর্বোচ্চ ৬টি মিডিয়া যুক্ত করা যায়।' : 'Maximum 6 attachments per post.');
+      return;
+    }
+
+    for (const file of chosen) {
+      const mime = (file.type || '').toLowerCase();
+      if (
+        !ACCEPTED_PHOTO_MIMES.has(mime) &&
+        mime !== 'image/jpg' &&
+        !ACCEPTED_VIDEO_MIMES.has(mime)
+      ) {
+        setErrorMsg(
+          isBn
+            ? 'অনুগ্রহ করে JPG, JPEG, PNG, WEBP ছবি বা MP4/WebM ভিডিও দিন।'
+            : 'Unsupported file. Allowed: JPG, JPEG, PNG, WEBP, MP4, WebM.'
+        );
+        continue;
+      }
+
+      try {
+        setUploadingPct(5);
+        const uploaded = await uploadSocialMedia(fbUser, file, {
+          preset: 'post',
+          onProgress: (pct) => setUploadingPct(pct),
+        });
+        setMediaItems((prev) => [
+          ...prev,
+          {
+            id: uploaded.id,
+            kind: uploaded.kind,
+            url: uploaded.url,
+            thumbUrl: uploaded.thumbUrl,
+            mimeType: uploaded.mimeType,
+            name: uploaded.name,
+          },
+        ]);
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : 'Media upload failed.');
+      } finally {
+        setUploadingPct(null);
+      }
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!fbUser) {
+      onRequestSignIn();
+      return;
+    }
+    if (myProfile.suspended) {
+      setErrorMsg(isBn ? 'আপনার অ্যাকাউন্ট থেকে পোস্ট করা সাময়িকভাবে স্থগিত।' : 'Posting is disabled while suspended.');
+      return;
+    }
+    setErrorMsg(null);
+
+    const hasMedia = mediaItems.length > 0;
+    const validPollOptions: SocialPollOption[] = showPollBox
+      ? pollTexts
+          .map((t) => t.trim())
+          .filter(Boolean)
+          .slice(0, 4)
+          .map((text, idx) => ({ id: `opt_${idx + 1}`, text: text.slice(0, 100) }))
+      : [];
+
+    if (showPollBox && validPollOptions.length < 2) {
+      setErrorMsg(isBn ? 'পোলের জন্য অন্তত ২টি অপশন লিখুন।' : 'Add at least 2 poll options.');
+      return;
+    }
+
+    const cleanLink = showLinkBox && linkUrl.trim() ? sanitizeHttpUrl(linkUrl) : '';
+    if (showLinkBox && linkUrl.trim() && !cleanLink) {
+      setErrorMsg(isBn ? 'বৈধ https:// লিংক দিন।' : 'Enter a valid https:// or http:// link URL.');
+      return;
+    }
+
+    const textCheck = hasMedia
+      ? { ok: true }
+      : validateCommunitySubmission(content || title, 4, lastPostAt, 8000, isBn);
+    if (!textCheck.ok) {
+      setErrorMsg(textCheck.error || 'Please write a caption or attach media.');
+      return;
+    }
+
+    let postType: SocialPostType = 'text';
+    if (validPollOptions.length >= 2) postType = 'poll';
+    else if (cleanLink && mediaItems.length === 0) postType = 'link';
+    else if (mediaItems.some((m) => m.kind === 'video')) postType = 'video';
+    else if (mediaItems.length > 1) postType = 'photos';
+    else if (mediaItems.length === 1) postType = 'photo';
+
+    const hashtags = extractHashtags(`${title} ${content}`);
+    const mentions = extractMentions(`${title} ${content}`);
+
+    setSubmitting(true);
+    try {
+      await onPublishPost({
+        category,
+        subject: fixedSubject || subject,
+        groupId: fixedGroupId,
+        postType,
+        audience,
+        feeling: feeling || undefined,
+        title: title.trim(),
+        content: content.trim(),
+        mediaItems: mediaItems.length > 0 ? mediaItems : undefined,
+        linkUrl: cleanLink || undefined,
+        linkTitle: linkTitle.trim() || undefined,
+        pollOptions: validPollOptions.length >= 2 ? validPollOptions : undefined,
+        hashtags,
+        mentions,
+        achievementSummary: attachAchievement
+          ? isBn
+            ? `আজ ${todayFocusMinutes} মি. ফোকাস · ${streakDays} দিনের স্ট্রিক`
+            : `${todayFocusMinutes}m focused today · ${streakDays}-day streak`
+          : undefined,
+      });
+
+      setLastPostAt(Date.now());
+      setTitle('');
+      setContent('');
+      setFeeling('');
+      setMediaItems([]);
+      setShowLinkBox(false);
+      setLinkUrl('');
+      setLinkTitle('');
+      setShowPollBox(false);
+      setPollTexts(['', '']);
+      setAttachAchievement(false);
+      setExpanded(false);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not publish post.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div
+      className="fm-card p-4 space-y-3"
+      style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
+    >
+      {/* Top Facebook-Style Trigger Row */}
+      <div className="flex items-center gap-3">
+        <div
+          className="w-10 h-10 rounded-full overflow-hidden border flex items-center justify-center font-display font-bold shrink-0"
+          style={{
+            background: 'var(--fm-accent-soft)',
+            borderColor: 'var(--fm-line)',
+            color: 'var(--fm-accent)',
+          }}
+        >
+          {myProfile.avatarUrl ? (
+            <SocialMediaImage
+              src={myProfile.avatarUrl}
+              alt={myProfile.username}
+              className="w-full h-full object-cover"
+            />
+          ) : (
+            myProfile.username.charAt(0).toUpperCase()
+          )}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => openMode()}
+          className="flex-1 text-left px-4 py-2.5 rounded-full border text-sm transition-colors cursor-pointer"
+          style={{
+            background: 'var(--fm-surface-2)',
+            borderColor: 'var(--fm-line)',
+            color: 'var(--fm-muted)',
+          }}
+        >
+          {isBn
+            ? `${myProfile.username.split(' ')[0]}, আপনার মনে কী চলছে বা আজ কী শিখলেন?`
+            : `What's on your mind, ${myProfile.username.split(' ')[0]}? Share a photo, note, or milestone...`}
+        </button>
+      </div>
+
+      {/* Shortcut Strip */}
+      <div
+        className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t"
+        style={{ borderColor: 'var(--fm-line)' }}
+      >
+        <label className="py-1.5 px-2.5 rounded-xl hover:bg-[var(--fm-surface-2)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer" style={{ color: 'var(--fm-green)' }}>
+          <ImageIcon className="w-4 h-4" />
+          <span>{isBn ? 'ছবি / ভিডিও' : 'Photo / Video'}</span>
+          <input
+            type="file"
+            multiple
+            accept="image/jpeg,image/jpg,image/png,image/webp,video/mp4,video/webm"
+            className="hidden"
+            onChange={(e) => handleFilesSelected(e.target.files)}
+          />
+        </label>
+
+        <button
+          type="button"
+          onClick={() => openMode('feeling')}
+          className="py-1.5 px-2.5 rounded-xl hover:bg-[var(--fm-surface-2)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+          style={{ color: 'var(--fm-gold)' }}
+        >
+          <Smile className="w-4 h-4" />
+          <span>{isBn ? 'অনুভূতি' : 'Feeling'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => openMode('poll')}
+          className="py-1.5 px-2.5 rounded-xl hover:bg-[var(--fm-surface-2)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+          style={{ color: 'var(--fm-cyan)' }}
+        >
+          <BarChart2 className="w-4 h-4" />
+          <span>{isBn ? 'পোল' : 'Poll'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => openMode('link')}
+          className="py-1.5 px-2.5 rounded-xl hover:bg-[var(--fm-surface-2)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+          style={{ color: 'var(--fm-accent)' }}
+        >
+          <Link2 className="w-4 h-4" />
+          <span>{isBn ? 'লিংক' : 'Link'}</span>
+        </button>
+      </div>
+
+      {/* Expanded Rich Composer */}
+      {expanded && (
+        <form onSubmit={handleSubmit} className="space-y-3 pt-2 border-t" style={{ borderColor: 'var(--fm-line)' }}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={audience}
+                onChange={(e) => setAudience(e.target.value as SocialPostAudience)}
+                className="fm-input px-2.5 py-1.5 text-xs font-semibold"
+                aria-label="Post audience"
+              >
+                <option value="public">{isBn ? '🌐 পাবলিক' : '🌐 Public'}</option>
+                <option value="friends">{isBn ? '👥 শুধু বন্ধুরা' : '👥 Friends'}</option>
+                <option value="followers">{isBn ? '👤 ফলোয়াররা' : '👤 Followers'}</option>
+                <option value="only_me">{isBn ? '🔒 শুধু আমি' : '🔒 Only Me'}</option>
+              </select>
+
+              <select
+                value={category}
+                onChange={(e) => setCategory(e.target.value as CommunityPostCategory)}
+                className="fm-input px-2.5 py-1.5 text-xs font-semibold"
+              >
+                {COMMUNITY_CATEGORIES.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {isBn ? c.labelBn : c.labelEn}
+                  </option>
+                ))}
+              </select>
+
+              {!fixedSubject && (
+                <input
+                  type="text"
+                  value={subject}
+                  onChange={(e) => setSubject(e.target.value)}
+                  maxLength={40}
+                  placeholder={isBn ? 'বিষয় (যেমন: Physics)' : 'Topic / Subject'}
+                  className="fm-input px-2.5 py-1.5 text-xs w-32"
+                />
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setExpanded(false)}
+              className="p-1.5 rounded-lg cursor-pointer"
+              style={{ color: 'var(--fm-muted)' }}
+              aria-label="Collapse composer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <input
+            type="text"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            maxLength={160}
+            placeholder={isBn ? 'ঐচ্ছিক শিরোনাম...' : 'Optional headline...'}
+            className="fm-input w-full px-3 py-2 text-sm font-semibold"
+          />
+
+          <textarea
+            value={content}
+            onChange={(e) => setContent(e.target.value)}
+            rows={3}
+            maxLength={4800}
+            placeholder={
+              isBn
+                ? 'ক্যাপশন লিখুন... #physics @username ট্যাগ ব্যবহার করতে পারেন'
+                : 'Write a caption... Use #hashtags and @mentions'
+            }
+            className="fm-input w-full px-3 py-2 text-sm resize-y"
+          />
+
+          {/* Feeling selector */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {SOCIAL_FEELINGS.map((f) => {
+              const val = `${f.emoji} ${isBn ? f.labelBn : f.labelEn}`;
+              const active = feeling === val;
+              return (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setFeeling(active ? '' : val)}
+                  className="px-2.5 py-1 rounded-full border text-[11px] font-medium cursor-pointer"
+                  style={{
+                    background: active ? 'var(--fm-accent-soft)' : 'var(--fm-surface-2)',
+                    borderColor: active ? 'var(--fm-accent)' : 'var(--fm-line)',
+                    color: active ? 'var(--fm-accent)' : 'var(--fm-muted)',
+                  }}
+                >
+                  {val}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Drag-and-drop Media Zone */}
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragActive(true);
+            }}
+            onDragLeave={() => setDragActive(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragActive(false);
+              void handleFilesSelected(e.dataTransfer.files);
+            }}
+            className="rounded-xl border border-dashed p-3 text-center transition-colors"
+            style={{
+              background: dragActive ? 'var(--fm-accent-soft)' : 'var(--fm-surface-2)',
+              borderColor: dragActive ? 'var(--fm-accent)' : 'var(--fm-line)',
+            }}
+          >
+            <label className="cursor-pointer inline-flex items-center gap-2 text-xs font-semibold" style={{ color: 'var(--fm-text)' }}>
+              <UploadCloud className="w-4 h-4" style={{ color: 'var(--fm-cyan)' }} />
+              <span>
+                {isBn
+                  ? 'ছবি (JPG/PNG/WEBP) বা ভিডিও (MP4/WebM) ড্র্যাগ করুন অথবা ক্লিক করুন'
+                  : 'Drag & drop Photos (JPG/PNG/WEBP) or Video (MP4/WebM), or click to browse'}
+              </span>
+              <input
+                type="file"
+                multiple
+                accept="image/jpeg,image/jpg,image/png,image/webp,video/mp4,video/webm"
+                className="hidden"
+                onChange={(e) => handleFilesSelected(e.target.files)}
+              />
+            </label>
+
+            {uploadingPct !== null && (
+              <div className="mt-2 space-y-1">
+                <div className="text-[11px] font-semibold" style={{ color: 'var(--fm-cyan)' }}>
+                  {isBn ? `আপলোড হচ্ছে ${uploadingPct}%` : `Uploading ${uploadingPct}%...`}
+                </div>
+                <div className="h-1.5 rounded-full overflow-hidden bg-black/20">
+                  <div
+                    className="h-full transition-all"
+                    style={{ width: `${uploadingPct}%`, background: 'var(--fm-cyan)' }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {mediaItems.length > 0 && (
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mt-3">
+                {mediaItems.map((m) => (
+                  <div
+                    key={m.id}
+                    className="relative rounded-xl overflow-hidden border h-28 bg-black/20"
+                    style={{ borderColor: 'var(--fm-line)' }}
+                  >
+                    {m.kind === 'image' ? (
+                      <SocialMediaImage src={m.url} alt={m.name || 'Upload'} className="w-full h-full object-cover" />
+                    ) : (
+                      <SocialMediaVideo src={m.url} thumbSrc={m.thumbUrl} className="w-full h-full object-cover" />
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setMediaItems((prev) => prev.filter((item) => item.id !== m.id))}
+                      className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/75 text-white flex items-center justify-center cursor-pointer"
+                      aria-label="Remove attachment"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Optional Link Sharing Box */}
+          {showLinkBox && (
+            <div className="p-3 rounded-xl border space-y-2" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>
+              <div className="flex items-center justify-between text-xs font-bold" style={{ color: 'var(--fm-text)' }}>
+                <span>{isBn ? 'লিংক শেয়ার করুন' : 'Attach Web Link'}</span>
+                <button type="button" onClick={() => setShowLinkBox(false)} className="cursor-pointer">
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <input
+                type="url"
+                value={linkUrl}
+                onChange={(e) => setLinkUrl(e.target.value)}
+                placeholder="https://..."
+                className="fm-input w-full px-3 py-1.5 text-xs"
+              />
+              <input
+                type="text"
+                value={linkTitle}
+                onChange={(e) => setLinkTitle(e.target.value)}
+                maxLength={140}
+                placeholder={isBn ? 'লিংকের শিরোনাম (ঐচ্ছিক)' : 'Link label / headline (optional)'}
+                className="fm-input w-full px-3 py-1.5 text-xs"
+              />
+            </div>
+          )}
+
+          {/* Optional Poll Builder */}
+          {showPollBox && (
+            <div className="p-3 rounded-xl border space-y-2" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>
+              <div className="flex items-center justify-between text-xs font-bold" style={{ color: 'var(--fm-text)' }}>
+                <span>{isBn ? 'পোল তৈরি করুন (সর্বোচ্চ ৪টি অপশন)' : 'Create Poll (up to 4 options)'}</span>
+                <button type="button" onClick={() => setShowPollBox(false)} className="cursor-pointer">
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              {pollTexts.map((txt, idx) => (
+                <div key={idx} className="flex gap-2">
+                  <input
+                    type="text"
+                    value={txt}
+                    maxLength={100}
+                    onChange={(e) =>
+                      setPollTexts((prev) => prev.map((v, i) => (i === idx ? e.target.value : v)))
+                    }
+                    placeholder={`${isBn ? 'অপশন' : 'Option'} ${idx + 1}`}
+                    className="fm-input flex-1 px-3 py-1.5 text-xs"
+                  />
+                  {pollTexts.length > 2 && (
+                    <button
+                      type="button"
+                      onClick={() => setPollTexts((prev) => prev.filter((_, i) => i !== idx))}
+                      className="p-1.5 cursor-pointer"
+                      style={{ color: 'var(--fm-muted)' }}
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              ))}
+              {pollTexts.length < 4 && (
+                <button
+                  type="button"
+                  onClick={() => setPollTexts((prev) => [...prev, ''])}
+                  className="text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  style={{ color: 'var(--fm-accent)' }}
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  {isBn ? 'আরও অপশন যোগ করুন' : 'Add option'}
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Bottom Controls */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <label className="inline-flex items-center gap-2 text-xs cursor-pointer" style={{ color: 'var(--fm-muted)' }}>
+              <input
+                type="checkbox"
+                checked={attachAchievement}
+                onChange={(e) => setAttachAchievement(e.target.checked)}
+              />
+              <Flame className="w-3.5 h-3.5" style={{ color: 'var(--fm-gold)' }} />
+              <span>
+                {isBn
+                  ? `ফোকাস ব্যাজ (${todayFocusMinutes}মি · ${streakDays}দিন)`
+                  : `Attach Focus Badge (${todayFocusMinutes}m · ${streakDays}d)`}
+              </span>
+            </label>
+
+            <button
+              type="submit"
+              disabled={submitting || uploadingPct !== null}
+              className="fm-btn-primary px-5 py-2 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <Send className="w-3.5 h-3.5" />
+              <span>
+                {submitting ? (isBn ? 'প্রকাশ হচ্ছে...' : 'Publishing...') : isBn ? 'পোস্ট করুন' : 'Post'}
+              </span>
+            </button>
+          </div>
+
+          {errorMsg && (
+            <div className="text-xs font-medium" style={{ color: 'var(--fm-red)' }}>
+              {errorMsg}
+            </div>
+          )}
+        </form>
+      )}
+    </div>
+  );
+};

@@ -662,7 +662,10 @@ export interface EvaluationResult {
 export type CommunitySectionTab =
   | 'home'
   | 'feed'
+  | 'friends'
+  | 'messenger'
   | 'groups'
+  | 'explore'
   | 'qa'
   | 'challenges'
   | 'leaderboard'
@@ -704,6 +707,26 @@ export type CommunityBadgeId =
 
 export type CommunityModerationStatus = 'active' | 'hidden' | 'removed';
 
+export type SocialPostAudience = 'public' | 'friends' | 'followers' | 'only_me';
+
+export type SocialPostType = 'text' | 'photo' | 'photos' | 'video' | 'link' | 'poll' | 'shared';
+
+export type SocialReactionKind = 'like' | 'love' | 'care' | 'haha' | 'wow' | 'sad' | 'angry';
+
+export interface SocialMediaAttachment {
+  id: string;
+  kind: 'image' | 'video';
+  url: string;
+  thumbUrl?: string;
+  mimeType?: string;
+  name?: string;
+}
+
+export interface SocialPollOption {
+  id: string;
+  text: string;
+}
+
 export interface CommunityChallengeProgress {
   joined: boolean;
   daysCompleted: number;
@@ -726,6 +749,11 @@ export interface CommunityNotificationPrefs {
   groupActivities: boolean;
   challengeUpdates: boolean;
   achievements: boolean;
+  friendRequests?: boolean;
+  reactions?: boolean;
+  mentions?: boolean;
+  shares?: boolean;
+  messages?: boolean;
   quietMode: boolean;
   blockDuringFocus: boolean;
 }
@@ -733,8 +761,11 @@ export interface CommunityNotificationPrefs {
 export interface CommunityProfile {
   uid: string;
   username: string;
+  handle?: string;
   bio: string;
+  location?: string;
   avatarUrl: string;
+  coverUrl?: string;
   academicLevel: AcademicLevel;
   favouriteSubjects: string[];
   joinedGroups: CommunitySubjectGroupId[];
@@ -749,6 +780,8 @@ export interface CommunityProfile {
   showAcademicLevel: boolean;
   showJoinedGroups: boolean;
   showStudyStats: boolean;
+  lastSeenAt?: number;
+  suspended?: boolean;
   updatedAt: number;
 }
 
@@ -756,6 +789,7 @@ export interface CommunityPrivatePrefs {
   uid: string;
   bookmarkedPostIds: string[];
   blockedUserIds: string[];
+  mutedUserIds?: string[];
   notificationPrefs: CommunityNotificationPrefs;
   updatedAt: number;
 }
@@ -764,16 +798,28 @@ export interface CommunityPost {
   id: string;
   authorUid: string;
   authorName: string;
+  authorHandle?: string;
   authorAvatar: string;
   authorLevel: AcademicLevel;
   category: CommunityPostCategory;
   subject: string;
-  groupId: CommunitySubjectGroupId | 'none';
+  groupId: string;
+  postType?: SocialPostType;
+  audience?: SocialPostAudience;
+  feeling?: string;
   title: string;
   content: string;
+  mediaItems?: SocialMediaAttachment[];
+  linkUrl?: string;
+  linkTitle?: string;
+  pollOptions?: SocialPollOption[];
+  hashtags?: string[];
+  mentions?: string[];
+  sharedPostId?: string;
   achievementSummary?: string;
   likesCount: number;
   commentsCount: number;
+  sharesCount?: number;
   pinned: boolean;
   moderationStatus: CommunityModerationStatus;
   createdAt: number;
@@ -789,6 +835,7 @@ export interface CommunityComment {
   authorName: string;
   authorAvatar: string;
   body: string;
+  edited?: boolean;
   moderationStatus: CommunityModerationStatus;
   createdAt: number;
   updatedAt: number;
@@ -828,9 +875,10 @@ export interface CommunityAnswer {
 
 export interface CommunityReaction {
   id: string;
-  targetType: 'post' | 'answer';
+  targetType: 'post' | 'comment' | 'answer' | 'story';
   targetId: string;
   uid: string;
+  reactionType?: SocialReactionKind;
   createdAt: number;
 }
 
@@ -840,7 +888,15 @@ export type CommunityNotificationKind =
   | 'helpful'
   | 'group'
   | 'challenge'
-  | 'achievement';
+  | 'achievement'
+  | 'friend_request'
+  | 'friend_accepted'
+  | 'follow'
+  | 'like'
+  | 'reaction'
+  | 'mention'
+  | 'share'
+  | 'message';
 
 export interface CommunityNotification {
   id: string;
@@ -860,7 +916,7 @@ export interface CommunityReport {
   id: string;
   reporterUid: string;
   reporterName: string;
-  targetType: 'post' | 'comment' | 'question' | 'answer';
+  targetType: 'post' | 'comment' | 'question' | 'answer' | 'profile' | 'story' | 'group';
   targetId: string;
   targetAuthorUid: string;
   targetExcerpt: string;
@@ -869,4 +925,102 @@ export interface CommunityReport {
   createdAt: number;
   updatedAt: number;
 }
+
+export interface SocialFriendRequest {
+  id: string;
+  fromUid: string;
+  toUid: string;
+  status: 'pending' | 'accepted' | 'rejected';
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface SocialFollow {
+  id: string;
+  followerUid: string;
+  followingUid: string;
+  createdAt: number;
+}
+
+export interface SocialPollVote {
+  id: string;
+  postId: string;
+  optionId: string;
+  uid: string;
+  createdAt: number;
+}
+
+export interface SocialStory {
+  id: string;
+  authorUid: string;
+  authorName: string;
+  authorAvatar: string;
+  mediaKind: 'image' | 'video' | 'text';
+  mediaUrl: string;
+  caption: string;
+  bgGradient: string;
+  audience: 'public' | 'friends' | 'only_me';
+  moderationStatus: CommunityModerationStatus;
+  expiresAt: number;
+  createdAt: number;
+}
+
+export interface SocialStoryView {
+  uid: string;
+  viewerName: string;
+  viewerAvatar: string;
+  reaction?: SocialReactionKind | '';
+  replyText?: string;
+  viewedAt: number;
+}
+
+export interface SocialGroup {
+  id: string;
+  name: string;
+  description: string;
+  coverUrl: string;
+  subjectTag: string;
+  privacy: 'public' | 'private';
+  creatorUid: string;
+  memberCount: number;
+  moderationStatus: CommunityModerationStatus;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface SocialGroupMember {
+  uid: string;
+  groupId: string;
+  displayName: string;
+  avatarUrl: string;
+  role: 'admin' | 'moderator' | 'member';
+  status: 'active' | 'pending';
+  joinedAt: number;
+}
+
+export interface SocialChatThread {
+  id: string;
+  type: 'direct' | 'group';
+  title: string;
+  participantUids: string[];
+  lastMessageText: string;
+  lastMessageAt: number;
+  lastSenderUid: string;
+  typingBy: Record<string, number>;
+  readBy: Record<string, number>;
+  createdAt: number;
+}
+
+export interface SocialChatMessage {
+  id: string;
+  chatId: string;
+  senderUid: string;
+  senderName: string;
+  senderAvatar: string;
+  text: string;
+  mediaKind: 'none' | 'image' | 'video';
+  mediaUrl: string;
+  createdAt: number;
+}
+
 

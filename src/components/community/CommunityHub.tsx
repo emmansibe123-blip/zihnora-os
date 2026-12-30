@@ -4,16 +4,21 @@ import {
   Award,
   Bell,
   BellOff,
+  Compass,
   Flame,
+  Hash,
   HelpCircle,
   Home,
   LogIn,
+  MessageCircle,
   MessageSquare,
+  Search,
   ShieldAlert,
   ShieldCheck,
   Target,
   Trophy,
   User as UserIcon,
+  UserPlus,
   Users,
   X,
 } from 'lucide-react';
@@ -37,45 +42,81 @@ import type {
   CommunitySubjectGroupId,
   Language,
   ScholarLeaderboardEntry,
+  SocialChatThread,
+  SocialFollow,
+  SocialFriendRequest,
+  SocialGroup,
+  SocialMediaAttachment,
+  SocialPollOption,
+  SocialPollVote,
+  SocialPostAudience,
+  SocialPostType,
+  SocialReactionKind,
+  SocialStory,
 } from '../../types';
 import {
   COMMUNITY_BADGES,
   COMMUNITY_CHALLENGES,
+  COMMUNITY_GUIDELINES,
   COMMUNITY_STUDY_GROUPS,
   computeContributionScore,
   computeEarnedBadges,
   DEFAULT_COMMUNITY_NOTIFICATION_PREFS,
+  extractHashtags,
+  extractMentions,
+  makeSocialHandle,
 } from '../../data/communityData';
 import {
+  adminSetUserSuspended,
+  castSocialPollVote,
   createCommunityAnswer,
   createCommunityComment,
   createCommunityPost,
   createCommunityQuestion,
   createDefaultCommunityPrivatePrefs,
   createDefaultCommunityProfile,
+  deleteCommunityComment,
   deleteCommunityPost,
+  editCommunityComment,
+  getOrCreateDirectChat,
   markAllCommunityNotificationsRead,
   markAnswerMostHelpful,
   markCommunityNotificationRead,
   moderateCommunityContent,
+  removeFriendOrCancelRequest,
+  respondFriendRequest,
   saveCommunityPrivatePrefs,
   saveCommunityProfile,
   sendCommunityNotification,
+  sendFriendRequest,
+  setSocialReaction,
   submitCommunityReport,
   subscribeCommunityAnswers,
   subscribeCommunityComments,
   subscribeCommunityNotifications,
-  subscribeCommunityPosts,
   subscribeCommunityPrivatePrefs,
   subscribeCommunityQuestions,
   subscribeCommunityReactions,
   subscribeCommunityReports,
   subscribeOwnCommunityProfile,
   subscribePublicCommunityProfiles,
+  subscribeSocialChats,
+  subscribeSocialFeedPosts,
+  subscribeSocialFollows,
+  subscribeSocialFriendRequests,
+  subscribeSocialGroups,
+  subscribeSocialGuidelines,
+  subscribeSocialPollVotes,
+  subscribeSocialStories,
   toggleCommunityReaction,
+  toggleFollowUser,
   togglePinCommunityPost,
+  updateCommunityPost,
   updateCommunityReportStatus,
+  updateSocialPresence,
+  type SocialGuidelinesDoc,
 } from '../../communityFirebase';
+import { SocialMediaImage } from '../../socialMedia';
 import { getDateKey } from '../../utils/storage';
 import { CommunityHomeView } from './CommunityHomeView';
 import { CommunityFeedView } from './CommunityFeedView';
@@ -86,6 +127,9 @@ import { CommunityLeaderboardView } from './CommunityLeaderboardView';
 import { CommunityNotificationsView } from './CommunityNotificationsView';
 import { CommunityProfileView } from './CommunityProfileView';
 import { CommunityModerationView } from './CommunityModerationView';
+import { SocialFriendsView } from './SocialFriendsView';
+import { SocialMessengerView } from './SocialMessengerView';
+import { SocialExploreView } from './SocialExploreView';
 
 const LOCAL_PREFS_KEY = 'zihnora_community_local_prefs_v1';
 
@@ -137,7 +181,12 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   const isSignedIn = Boolean(fbUser?.uid);
   const currentUid = fbUser?.uid || null;
 
-  const [activeTab, setActiveTab] = useState<CommunitySectionTab>('home');
+  const [activeTab, setActiveTab] = useState<CommunitySectionTab>('feed');
+  const [inspectedProfileUid, setInspectedProfileUid] = useState<string | null>(null);
+  const [inspectedFallbackName, setInspectedFallbackName] = useState<string>('');
+  const [activeChatId, setActiveChatId] = useState<string | null>(null);
+  const [feedHashtagFilter, setFeedHashtagFilter] = useState<string>('');
+
   const [publicProfiles, setPublicProfiles] = useState<CommunityProfile[]>([]);
   const [ownProfileDoc, setOwnProfileDoc] = useState<CommunityProfile | null>(null);
   const [privatePrefs, setPrivatePrefs] = useState<CommunityPrivatePrefs>(() => ({
@@ -150,35 +199,95 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   const [questions, setQuestions] = useState<CommunityQuestion[]>([]);
   const [answers, setAnswers] = useState<CommunityAnswer[]>([]);
   const [reactions, setReactions] = useState<CommunityReaction[]>([]);
+  const [pollVotes, setPollVotes] = useState<SocialPollVote[]>([]);
+  const [friendRequests, setFriendRequests] = useState<SocialFriendRequest[]>([]);
+  const [follows, setFollows] = useState<SocialFollow[]>([]);
+  const [stories, setStories] = useState<SocialStory[]>([]);
+  const [socialGroups, setSocialGroups] = useState<SocialGroup[]>([]);
+  const [chats, setChats] = useState<SocialChatThread[]>([]);
   const [notifications, setNotifications] = useState<CommunityNotification[]>([]);
   const [reports, setReports] = useState<CommunityReport[]>([]);
+  const [guidelines, setGuidelines] = useState<SocialGuidelinesDoc>({
+    en: COMMUNITY_GUIDELINES.en,
+    bn: COMMUNITY_GUIDELINES.bn,
+    updatedAt: 0,
+  });
 
-  const [inspectedProfile, setInspectedProfile] = useState<CommunityProfile | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
-  // Public & shared real-time streams
+  // Derive accepted friends & following UIDs
+  const friendUids = useMemo(() => {
+    if (!currentUid) return [];
+    const set = new Set<string>();
+    friendRequests.forEach((r) => {
+      if (r.status !== 'accepted') return;
+      if (r.fromUid === currentUid) set.add(r.toUid);
+      else if (r.toUid === currentUid) set.add(r.fromUid);
+    });
+    return Array.from(set);
+  }, [friendRequests, currentUid]);
+
+  const followingUids = useMemo(() => {
+    if (!currentUid) return [];
+    const set = new Set<string>();
+    follows.forEach((f) => {
+      if (f.followerUid === currentUid) set.add(f.followingUid);
+    });
+    return Array.from(set);
+  }, [follows, currentUid]);
+
+  // Serialize dependency keys so scoped queries only resubscribe when actual lists change
+  const friendKey = friendUids.slice().sort().join(',');
+  const followingKey = followingUids.slice().sort().join(',');
+
+  // Shared real-time streams
   useEffect(() => {
-    const unsubProfiles = subscribePublicCommunityProfiles(setPublicProfiles);
-    const unsubPosts = subscribeCommunityPosts(isAdmin, setPosts);
+    const unsubProfiles = subscribePublicCommunityProfiles(setPublicProfiles, isAdmin);
     const unsubComments = subscribeCommunityComments(isAdmin, setComments);
     const unsubQuestions = subscribeCommunityQuestions(isAdmin, setQuestions);
     const unsubAnswers = subscribeCommunityAnswers(isAdmin, setAnswers);
     const unsubReactions = subscribeCommunityReactions(setReactions);
+    const unsubPollVotes = subscribeSocialPollVotes(setPollVotes);
+    const unsubFollows = subscribeSocialFollows(setFollows);
+    const unsubGroups = subscribeSocialGroups(isAdmin, setSocialGroups);
+    const unsubGuidelines = subscribeSocialGuidelines(setGuidelines);
 
     return () => {
       unsubProfiles();
-      unsubPosts();
       unsubComments();
       unsubQuestions();
       unsubAnswers();
       unsubReactions();
+      unsubPollVotes();
+      unsubFollows();
+      unsubGroups();
+      unsubGuidelines();
     };
   }, [isAdmin]);
 
-  // Authenticated private & user-scoped real-time streams
+  // Audience-scoped Posts & 24h Stories subscriptions
+  useEffect(() => {
+    const unsubPosts = subscribeSocialFeedPosts(
+      currentUid,
+      friendUids,
+      followingUids,
+      isAdmin,
+      setPosts
+    );
+    const unsubStories = subscribeSocialStories(currentUid, friendUids, isAdmin, setStories);
+    return () => {
+      unsubPosts();
+      unsubStories();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUid, friendKey, followingKey, isAdmin]);
+
+  // Authenticated private & user-scoped real-time streams + Presence heartbeat
   useEffect(() => {
     if (!fbUser) {
       setOwnProfileDoc(null);
+      setFriendRequests([]);
+      setChats([]);
       setNotifications([]);
       setReports([]);
       setPrivatePrefs({
@@ -190,18 +299,27 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
 
     const unsubOwnProfile = subscribeOwnCommunityProfile(fbUser.uid, setOwnProfileDoc);
     const unsubPrefs = subscribeCommunityPrivatePrefs(fbUser.uid, setPrivatePrefs);
+    const unsubRequests = subscribeSocialFriendRequests(fbUser.uid, isAdmin, setFriendRequests);
+    const unsubChats = subscribeSocialChats(fbUser.uid, setChats);
     const unsubNotifs = subscribeCommunityNotifications(fbUser.uid, setNotifications);
     const unsubReports = subscribeCommunityReports(fbUser, isAdmin, setReports);
 
+    void updateSocialPresence(fbUser);
+    const hb = window.setInterval(() => {
+      void updateSocialPresence(fbUser);
+    }, 60_000);
+
     return () => {
+      window.clearInterval(hb);
       unsubOwnProfile();
       unsubPrefs();
+      unsubRequests();
+      unsubChats();
       unsubNotifs();
       unsubReports();
     };
   }, [fbUser, isAdmin]);
 
-  // Build fallback profile merged with user account defaults
   const baseMyProfile = useMemo<CommunityProfile>(() => {
     if (ownProfileDoc) return ownProfileDoc;
     return createDefaultCommunityProfile(
@@ -213,7 +331,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     );
   }, [ownProfileDoc, currentUid, fbUser, ownerName, avatarUrl, academicLevel, favouriteSubjects]);
 
-  // Compute live anti-farming contribution counts across all active community records
+  // Live contribution metrics
   const liveMetricsByUid = useMemo(() => {
     const map = new Map<string, { posts: number; answers: number; helpful: number }>();
     const bump = (uid: string, field: 'posts' | 'answers' | 'helpful', delta = 1) => {
@@ -258,6 +376,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
 
     const merged: CommunityProfile = {
       ...p,
+      handle: p.handle || makeSocialHandle(p.username, p.uid),
       postsCount,
       answersCount,
       helpfulCount,
@@ -288,9 +407,18 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     [publicProfiles, liveMetricsByUid, streakDays, baseMyProfile.uid]
   );
 
+  const suspendedUidSet = useMemo(() => {
+    const s = new Set<string>();
+    enrichedPublicProfiles.forEach((p) => {
+      if (p.suspended) s.add(p.uid);
+    });
+    return s;
+  }, [enrichedPublicProfiles]);
+
   const enrichedPosts = useMemo(() => {
     const likesMap = new Map<string, number>();
     const commentsMap = new Map<string, number>();
+    const sharesMap = new Map<string, number>();
     reactions.forEach((r) => {
       if (r.targetType === 'post') likesMap.set(r.targetId, (likesMap.get(r.targetId) || 0) + 1);
     });
@@ -299,12 +427,20 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
         commentsMap.set(c.targetId, (commentsMap.get(c.targetId) || 0) + 1);
       }
     });
-    return posts.map((p) => ({
-      ...p,
-      likesCount: likesMap.get(p.id) || 0,
-      commentsCount: commentsMap.get(p.id) || 0,
-    }));
-  }, [posts, reactions, comments]);
+    posts.forEach((p) => {
+      if (p.sharedPostId && p.moderationStatus === 'active') {
+        sharesMap.set(p.sharedPostId, (sharesMap.get(p.sharedPostId) || 0) + 1);
+      }
+    });
+    return posts
+      .filter((p) => isAdmin || !suspendedUidSet.has(p.authorUid))
+      .map((p) => ({
+        ...p,
+        likesCount: likesMap.get(p.id) || 0,
+        commentsCount: commentsMap.get(p.id) || 0,
+        sharesCount: sharesMap.get(p.id) || p.sharesCount || 0,
+      }));
+  }, [posts, reactions, comments, isAdmin, suspendedUidSet]);
 
   const enrichedQuestions = useMemo(() => {
     const answersMap = new Map<string, number>();
@@ -337,6 +473,61 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     isFocusSessionActive && privatePrefs.notificationPrefs.blockDuringFocus;
   const unreadNotificationsCount = notifications.filter((n) => !n.read).length;
   const pendingReportsCount = reports.filter((r) => r.status === 'pending').length;
+  const pendingFriendReqCount = useMemo(
+    () =>
+      friendRequests.filter((r) => r.status === 'pending' && r.toUid === currentUid).length,
+    [friendRequests, currentUid]
+  );
+  const unreadChatsCount = useMemo(() => {
+    if (!currentUid) return 0;
+    return chats.filter(
+      (c) =>
+        c.lastSenderUid &&
+        c.lastSenderUid !== currentUid &&
+        c.lastMessageAt > (c.readBy?.[currentUid] || 0)
+    ).length;
+  }, [chats, currentUid]);
+
+  // Right sidebar data: Online friends, Suggested friends, Trending hashtags
+  const onlineFriends = useMemo(() => {
+    const now = Date.now();
+    const fSet = new Set(friendUids);
+    return enrichedPublicProfiles.filter(
+      (p) => fSet.has(p.uid) && now - (p.lastSeenAt || 0) < 3 * 60 * 1000
+    );
+  }, [enrichedPublicProfiles, friendUids]);
+
+  const suggestedFriends = useMemo(() => {
+    const excluded = new Set<string>([
+      ...(currentUid ? [currentUid] : []),
+      ...friendUids,
+      ...privatePrefs.blockedUserIds,
+    ]);
+    friendRequests.forEach((r) => {
+      if (r.status === 'pending') {
+        excluded.add(r.fromUid);
+        excluded.add(r.toUid);
+      }
+    });
+    return enrichedPublicProfiles
+      .filter((p) => !excluded.has(p.uid) && !p.suspended)
+      .slice(0, 4);
+  }, [enrichedPublicProfiles, currentUid, friendUids, friendRequests, privatePrefs.blockedUserIds]);
+
+  const trendingHashtags = useMemo(() => {
+    const counts = new Map<string, number>();
+    enrichedPosts.forEach((p) => {
+      if (p.moderationStatus !== 'active') return;
+      const tags = p.hashtags && p.hashtags.length > 0 ? p.hashtags : extractHashtags(`${p.title} ${p.content}`);
+      tags.forEach((t) => {
+        const clean = t.replace(/^#/, '').toLowerCase();
+        if (clean) counts.set(clean, (counts.get(clean) || 0) + 1);
+      });
+    });
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 8);
+  }, [enrichedPosts]);
 
   const showToast = (msg: string) => {
     if (quietMode || focusSessionBlockingActive) return;
@@ -346,7 +537,6 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     }, 3600);
   };
 
-  // Ensure profile doc exists before/after user actions
   const persistOwnProfile = async (nextProfile: CommunityProfile) => {
     if (!fbUser) return;
     await saveCommunityProfile(fbUser, nextProfile, streakDays);
@@ -376,15 +566,61 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     });
   };
 
+  const notifyMentionedUsers = async (
+    textMentions: string[],
+    targetSection: CommunitySectionTab,
+    targetId: string,
+    excerpt: string
+  ) => {
+    if (!fbUser || textMentions.length === 0) return;
+    const mentionSet = new Set(textMentions.map((m) => m.toLowerCase()));
+    const targets = enrichedPublicProfiles
+      .filter(
+        (p) =>
+          p.uid !== fbUser.uid &&
+          (mentionSet.has((p.handle || '').toLowerCase()) ||
+            mentionSet.has(p.username.toLowerCase().replace(/\s+/g, '_')))
+      )
+      .slice(0, 5);
+    await Promise.all(
+      targets.map((rec) =>
+        sendCommunityNotification(fbUser, myProfile.username, {
+          recipientUid: rec.uid,
+          kind: 'mention',
+          title: isBn
+            ? `${myProfile.username} আপনাকে মেনশন করেছেন`
+            : `${myProfile.username} mentioned you`,
+          body: excerpt.slice(0, 120),
+          targetSection,
+          targetId,
+        })
+      )
+    );
+  };
+
   const handleCreatePost = async (payload: {
     category: CommunityPostCategory;
     subject: string;
-    groupId: CommunitySubjectGroupId | 'none';
+    groupId: string;
+    postType: SocialPostType;
+    audience: SocialPostAudience;
+    feeling?: string;
     title: string;
     content: string;
+    mediaItems?: SocialMediaAttachment[];
+    linkUrl?: string;
+    linkTitle?: string;
+    pollOptions?: SocialPollOption[];
+    hashtags?: string[];
+    mentions?: string[];
+    sharedPostId?: string;
     achievementSummary?: string;
   }) => {
     if (!fbUser) return;
+    if (myProfile.suspended) {
+      showToast(isBn ? 'আপনার অ্যাকাউন্ট সাময়িকভাবে সীমিত রয়েছে।' : 'Your account is currently suspended.');
+      return;
+    }
     const prevBadges = new Set<CommunityBadgeId>(myProfile.earnedBadges);
     const postId = await createCommunityPost(fbUser, myProfile, payload);
     const updatedProfile: CommunityProfile = {
@@ -393,7 +629,6 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     };
     await persistOwnProfile(updatedProfile);
 
-    // Check newly unlocked badges
     const newBadges = computeEarnedBadges(updatedProfile, streakDays);
     const unlockedNow = newBadges.find((b) => !prevBadges.has(b));
     if (unlockedNow) {
@@ -404,30 +639,79 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
           : `Badge Unlocked: ${meta?.titleEn || unlockedNow}!`
       );
     } else {
-      showToast(isBn ? 'পোস্ট সফলভাবে প্রকাশিত হয়েছে।' : 'Post published to community.');
+      showToast(isBn ? 'পোস্ট সফলভাবে প্রকাশিত হয়েছে।' : 'Post published.');
     }
 
-    // Notify group members if group post
-    if (payload.groupId !== 'none') {
-      const groupMeta = COMMUNITY_STUDY_GROUPS.find((g) => g.id === payload.groupId);
-      const recipients = enrichedPublicProfiles
-        .filter((p) => p.uid !== fbUser.uid && p.joinedGroups.includes(payload.groupId as CommunitySubjectGroupId))
-        .slice(0, 6);
-      await Promise.all(
-        recipients.map((rec) =>
-          sendCommunityNotification(fbUser, myProfile.username, {
-            recipientUid: rec.uid,
-            kind: 'group',
-            title: isBn
-              ? `${groupMeta?.nameBn || payload.subject} গ্রুপে নতুন আলোচনা`
-              : `New discussion in ${groupMeta?.nameEn || payload.subject}`,
-            body: payload.title,
-            targetSection: 'groups',
-            targetId: postId,
-          })
-        )
+    // Notify mentions
+    if (payload.mentions && payload.mentions.length > 0) {
+      void notifyMentionedUsers(
+        payload.mentions,
+        'feed',
+        postId,
+        payload.content || payload.title
       );
     }
+
+    // Notify original author if shared
+    if (payload.sharedPostId) {
+      const orig = posts.find((p) => p.id === payload.sharedPostId);
+      if (orig && orig.authorUid !== fbUser.uid) {
+        void sendCommunityNotification(fbUser, myProfile.username, {
+          recipientUid: orig.authorUid,
+          kind: 'share',
+          title: isBn
+            ? `${myProfile.username} আপনার পোস্ট শেয়ার করেছেন`
+            : `${myProfile.username} shared your post`,
+          body: (payload.content || orig.content || orig.title).slice(0, 120),
+          targetSection: 'feed',
+          targetId: postId,
+        });
+      }
+    }
+
+    // Notify subject group members if academic subject group post
+    if (payload.groupId !== 'none') {
+      const groupMeta = COMMUNITY_STUDY_GROUPS.find((g) => g.id === payload.groupId);
+      if (groupMeta) {
+        const recipients = enrichedPublicProfiles
+          .filter(
+            (p) =>
+              p.uid !== fbUser.uid &&
+              p.joinedGroups.includes(payload.groupId as CommunitySubjectGroupId)
+          )
+          .slice(0, 6);
+        await Promise.all(
+          recipients.map((rec) =>
+            sendCommunityNotification(fbUser, myProfile.username, {
+              recipientUid: rec.uid,
+              kind: 'group',
+              title: isBn
+                ? `${groupMeta.nameBn} গ্রুপে নতুন আলোচনা`
+                : `New post in ${groupMeta.nameEn}`,
+              body: (payload.title || payload.content).slice(0, 120),
+              targetSection: 'groups',
+              targetId: postId,
+            })
+          )
+        );
+      }
+    }
+  };
+
+  const handleUpdatePost = async (
+    postId: string,
+    payload: {
+      title: string;
+      content: string;
+      audience: SocialPostAudience;
+      feeling?: string;
+      hashtags?: string[];
+      mentions?: string[];
+    }
+  ) => {
+    if (!fbUser) return;
+    await updateCommunityPost(postId, payload);
+    showToast(isBn ? 'পোস্ট আপডেট হয়েছে।' : 'Post updated.');
   };
 
   const handleDeletePost = async (postId: string) => {
@@ -436,12 +720,38 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     showToast(isBn ? 'পোস্ট মুছে ফেলা হয়েছে।' : 'Post deleted.');
   };
 
-  const handleToggleLike = async (post: CommunityPost, currentlyLiked: boolean) => {
+  const handleSetReaction = async (
+    targetType: 'post' | 'comment' | 'answer' | 'story',
+    targetId: string,
+    targetAuthorUid: string,
+    nextReaction: SocialReactionKind | null,
+    excerpt: string
+  ) => {
     if (!fbUser) {
       onRequestSignIn();
       return;
     }
-    await toggleCommunityReaction(fbUser, 'post', post.id, currentlyLiked);
+    await setSocialReaction(fbUser, targetType, targetId, nextReaction);
+    if (nextReaction && targetAuthorUid && targetAuthorUid !== fbUser.uid) {
+      void sendCommunityNotification(fbUser, myProfile.username, {
+        recipientUid: targetAuthorUid,
+        kind: targetType === 'story' ? 'reaction' : nextReaction === 'like' ? 'like' : 'reaction',
+        title: isBn
+          ? `${myProfile.username} আপনার ${targetType === 'comment' ? 'মন্তব্যে' : targetType === 'story' ? 'স্টোরিতে' : 'পোস্টে'} রিঅ্যাক্ট করেছেন`
+          : `${myProfile.username} reacted (${nextReaction}) to your ${targetType}`,
+        body: excerpt.slice(0, 120),
+        targetSection: 'feed',
+        targetId,
+      });
+    }
+  };
+
+  const handleVotePoll = async (postId: string, optionId: string) => {
+    if (!fbUser) {
+      onRequestSignIn();
+      return;
+    }
+    await castSocialPollVote(fbUser, postId, optionId);
   };
 
   const handleToggleBookmark = async (postId: string) => {
@@ -460,6 +770,11 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     };
     setPrivatePrefs(nextPrefs);
     await saveCommunityPrivatePrefs(fbUser, nextPrefs);
+    showToast(
+      exists
+        ? isBn ? 'সেভড থেকে সরানো হয়েছে।' : 'Removed from saved posts.'
+        : isBn ? 'পোস্ট সেভ করা হয়েছে।' : 'Post saved.'
+    );
   };
 
   const handleCreateComment = async (post: CommunityPost, parentCommentId: string, body: string) => {
@@ -471,6 +786,11 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
       parentCommentId,
       body,
     });
+
+    const bodyMentions = extractMentions(body);
+    if (bodyMentions.length > 0) {
+      void notifyMentionedUsers(bodyMentions, 'feed', post.id, body);
+    }
 
     if (parentCommentId) {
       const parentComment = comments.find((c) => c.id === parentCommentId);
@@ -492,12 +812,22 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
         kind: 'comment',
         title: isBn
           ? `${myProfile.username} আপনার পোস্টে মন্তব্য করেছেন`
-          : `${myProfile.username} commented on "${post.title.slice(0, 40)}"`,
+          : `${myProfile.username} commented on your post`,
         body: body.slice(0, 120),
         targetSection: 'feed',
         targetId: post.id,
       });
     }
+  };
+
+  const handleEditComment = async (commentId: string, body: string) => {
+    if (!fbUser) return;
+    await editCommunityComment(commentId, body);
+  };
+
+  const handleDeleteComment = async (commentId: string) => {
+    if (!fbUser) return;
+    await deleteCommunityComment(commentId);
   };
 
   const handleCreateQuestion = async (payload: {
@@ -604,8 +934,8 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
         recipientUid: answer.authorUid,
         kind: 'helpful',
         title: isBn
-          ? `আপনার উত্তরটি সেরা সমাধান হিসেবে নির্বাচিত হয়েছে!`
-          : `Your answer was highlighted as Most Helpful!`,
+          ? 'আপনার উত্তরটি সেরা সমাধান হিসেবে নির্বাচিত হয়েছে!'
+          : 'Your answer was highlighted as Most Helpful!',
         body: question.title.slice(0, 120),
         targetSection: 'qa',
         targetId: question.id,
@@ -631,10 +961,10 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
       exists
         ? isBn
           ? `${meta?.nameBn || groupId} গ্রুপ থেকে বের হয়েছেন।`
-          : `Left ${meta?.nameEn || groupId} Study Group.`
+          : `Left ${meta?.nameEn || groupId} Circle.`
         : isBn
           ? `${meta?.nameBn || groupId} স্টাডি গ্রুপে যুক্ত হয়েছেন!`
-          : `Joined ${meta?.nameEn || groupId} Study Group!`
+          : `Joined ${meta?.nameEn || groupId} Circle!`
     );
   };
 
@@ -720,7 +1050,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     };
     setPrivatePrefs(nextPrefs);
     await saveCommunityPrivatePrefs(fbUser, nextPrefs);
-    showToast(isBn ? 'ব্যবহারকারীকে ব্লক করা হয়েছে।' : 'User hidden from your community feeds.');
+    showToast(isBn ? 'ব্যবহারকারীকে ব্লক করা হয়েছে।' : 'User blocked.');
   };
 
   const handleUnblockUser = async (targetUid: string) => {
@@ -732,6 +1062,85 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     };
     setPrivatePrefs(nextPrefs);
     await saveCommunityPrivatePrefs(fbUser, nextPrefs);
+  };
+
+  const handleMuteUser = async (targetUid: string) => {
+    if (!fbUser || !targetUid || targetUid === fbUser.uid) return;
+    const existing = privatePrefs.mutedUserIds || [];
+    if (existing.includes(targetUid)) return;
+    const nextPrefs: CommunityPrivatePrefs = {
+      ...privatePrefs,
+      mutedUserIds: [...existing, targetUid],
+      updatedAt: Date.now(),
+    };
+    setPrivatePrefs(nextPrefs);
+    await saveCommunityPrivatePrefs(fbUser, nextPrefs);
+    showToast(isBn ? 'ব্যবহারকারীর পোস্ট মিউট করা হয়েছে।' : 'User muted.');
+  };
+
+  const handleUnmuteUser = async (targetUid: string) => {
+    if (!fbUser) return;
+    const existing = privatePrefs.mutedUserIds || [];
+    const nextPrefs: CommunityPrivatePrefs = {
+      ...privatePrefs,
+      mutedUserIds: existing.filter((id) => id !== targetUid),
+      updatedAt: Date.now(),
+    };
+    setPrivatePrefs(nextPrefs);
+    await saveCommunityPrivatePrefs(fbUser, nextPrefs);
+  };
+
+  // Friend & Follow actions
+  const handleSendFriendRequest = async (targetUid: string) => {
+    if (!fbUser) {
+      onRequestSignIn();
+      return;
+    }
+    await sendFriendRequest(fbUser, myProfile.username, targetUid);
+    showToast(isBn ? 'ফ্রেন্ড রিকোয়েস্ট পাঠানো হয়েছে।' : 'Friend request sent.');
+  };
+
+  const handleRespondFriendRequest = async (
+    req: SocialFriendRequest,
+    decision: 'accepted' | 'rejected'
+  ) => {
+    if (!fbUser) return;
+    await respondFriendRequest(fbUser, myProfile.username, req, decision);
+    showToast(
+      decision === 'accepted'
+        ? isBn ? 'ফ্রেন্ড রিকোয়েস্ট গ্রহণ করা হয়েছে!' : 'Friend request accepted!'
+        : isBn ? 'রিকোয়েস্ট প্রত্যাখ্যান করা হয়েছে।' : 'Friend request declined.'
+    );
+  };
+
+  const handleCancelOrRemoveFriend = async (reqId: string) => {
+    if (!fbUser) return;
+    await removeFriendOrCancelRequest(reqId);
+    showToast(isBn ? 'আপডেট সম্পন্ন হয়েছে।' : 'Friend connection updated.');
+  };
+
+  const handleToggleFollow = async (targetUid: string, currentlyFollowing: boolean) => {
+    if (!fbUser) {
+      onRequestSignIn();
+      return;
+    }
+    await toggleFollowUser(fbUser, myProfile.username, targetUid, currentlyFollowing);
+    showToast(
+      currentlyFollowing
+        ? isBn ? 'আনফলো করা হয়েছে।' : 'Unfollowed.'
+        : isBn ? 'ফলো করা শুরু হয়েছে!' : 'Following!'
+    );
+  };
+
+  const handleOpenMessage = async (targetUid: string, targetName: string) => {
+    if (!fbUser) {
+      onRequestSignIn();
+      return;
+    }
+    const chatId = await getOrCreateDirectChat(fbUser, targetUid, targetName);
+    setActiveChatId(chatId);
+    setInspectedProfileUid(null);
+    setActiveTab('messenger');
   };
 
   const handleReportItem = async (
@@ -767,10 +1176,28 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   ) => {
     await moderateCommunityContent(targetType, targetId, status);
     await updateCommunityReportStatus(reportId, 'resolved');
+    showToast(isBn ? 'মডারেশন অ্যাকশন সম্পন্ন হয়েছে।' : 'Moderation action applied.');
   };
 
   const handleDismissReport = async (reportId: string) => {
     await updateCommunityReportStatus(reportId, 'dismissed');
+  };
+
+  const handleSetUserSuspended = async (uid: string, suspended: boolean) => {
+    await adminSetUserSuspended(uid, suspended);
+    showToast(
+      suspended
+        ? isBn ? 'ব্যবহারকারীকে সাসপেন্ড করা হয়েছে।' : 'User suspended.'
+        : isBn ? 'সাসপেনশন প্রত্যাহার করা হয়েছে।' : 'User unsuspended.'
+    );
+  };
+
+  const handleModerateGroupDirect = async (
+    groupId: string,
+    status: CommunityModerationStatus
+  ) => {
+    await moderateCommunityContent('group', groupId, status);
+    showToast(isBn ? 'গ্রুপ স্ট্যাটাস আপডেট হয়েছে।' : 'Group status updated.');
   };
 
   const handleTogglePinPost = async (postId: string, nextPinned: boolean) => {
@@ -778,13 +1205,36 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   };
 
   const handleOpenAuthorProfile = (uid: string, fallbackName: string) => {
-    const found =
-      uid === myProfile.uid
-        ? myProfile
-        : enrichedPublicProfiles.find((p) => p.uid === uid) ||
-          createDefaultCommunityProfile(uid, fallbackName, null, 'hsc', []);
-    setInspectedProfile(found);
+    if (!uid) return;
+    if (uid === currentUid) {
+      setInspectedProfileUid(null);
+      setActiveTab('profile');
+      return;
+    }
+    setInspectedFallbackName(fallbackName);
+    setInspectedProfileUid(uid);
   };
+
+  const handleSelectNavTab = (tab: CommunitySectionTab) => {
+    setInspectedProfileUid(null);
+    if (tab !== 'feed') setFeedHashtagFilter('');
+    setActiveTab(tab);
+  };
+
+  const inspectedProfileObj = useMemo(() => {
+    if (!inspectedProfileUid) return null;
+    if (inspectedProfileUid === myProfile.uid) return myProfile;
+    return (
+      enrichedPublicProfiles.find((p) => p.uid === inspectedProfileUid) ||
+      createDefaultCommunityProfile(
+        inspectedProfileUid,
+        inspectedFallbackName || 'ZIHNORA Scholar',
+        null,
+        'hsc',
+        []
+      )
+    );
+  }, [inspectedProfileUid, myProfile, enrichedPublicProfiles, inspectedFallbackName]);
 
   const navItems: {
     id: CommunitySectionTab;
@@ -793,44 +1243,74 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     icon: React.ReactNode;
     badgeCount?: number;
   }[] = [
-    { id: 'home', labelEn: 'Community Home', labelBn: 'কমিউনিটি হোম', icon: <Home className="w-3.5 h-3.5" /> },
-    { id: 'feed', labelEn: 'Community Feed', labelBn: 'ফিড', icon: <MessageSquare className="w-3.5 h-3.5" /> },
-    { id: 'groups', labelEn: 'Study Groups', labelBn: 'স্টাডি গ্রুপ', icon: <Users className="w-3.5 h-3.5" /> },
-    { id: 'qa', labelEn: 'Ask & Learn', labelBn: 'প্রশ্ন ও উত্তর', icon: <HelpCircle className="w-3.5 h-3.5" /> },
-    { id: 'challenges', labelEn: 'Challenges', labelBn: 'চ্যালেঞ্জ', icon: <Target className="w-3.5 h-3.5" /> },
-    { id: 'leaderboard', labelEn: 'Leaderboard', labelBn: 'লিডারবোর্ড', icon: <Trophy className="w-3.5 h-3.5" /> },
+    { id: 'feed', labelEn: 'News Feed', labelBn: 'নিউজ ফিড', icon: <MessageSquare className="w-4 h-4" /> },
+    {
+      id: 'friends',
+      labelEn: 'Friends',
+      labelBn: 'বন্ধু ও ফলো',
+      icon: <UserPlus className="w-4 h-4" />,
+      badgeCount: pendingFriendReqCount,
+    },
+    {
+      id: 'messenger',
+      labelEn: 'Messenger',
+      labelBn: 'মেসেঞ্জার',
+      icon: <MessageCircle className="w-4 h-4" />,
+      badgeCount: unreadChatsCount,
+    },
+    { id: 'groups', labelEn: 'Groups', labelBn: 'গ্রুপস', icon: <Users className="w-4 h-4" /> },
+    { id: 'explore', labelEn: 'Explore', labelBn: 'এক্সপ্লোর', icon: <Compass className="w-4 h-4" /> },
+    { id: 'qa', labelEn: 'Ask & Learn', labelBn: 'প্রশ্ন ও উত্তর', icon: <HelpCircle className="w-4 h-4" /> },
+    { id: 'challenges', labelEn: 'Challenges', labelBn: 'চ্যালেঞ্জ', icon: <Target className="w-4 h-4" /> },
+    { id: 'leaderboard', labelEn: 'Leaderboard', labelBn: 'লিডারবোর্ড', icon: <Trophy className="w-4 h-4" /> },
+    { id: 'home', labelEn: 'Hub Overview', labelBn: 'ওভারভিউ', icon: <Home className="w-4 h-4" /> },
     {
       id: 'notifications',
       labelEn: 'Notifications',
       labelBn: 'নোটিফিকেশন',
-      icon: quietMode || focusSessionBlockingActive ? <BellOff className="w-3.5 h-3.5" /> : <Bell className="w-3.5 h-3.5" />,
+      icon:
+        quietMode || focusSessionBlockingActive ? (
+          <BellOff className="w-4 h-4" />
+        ) : (
+          <Bell className="w-4 h-4" />
+        ),
       badgeCount: unreadNotificationsCount,
     },
-    { id: 'profile', labelEn: 'My Profile', labelBn: 'আমার প্রোফাইল', icon: <UserIcon className="w-3.5 h-3.5" /> },
+    { id: 'profile', labelEn: 'My Profile', labelBn: 'প্রোফাইল', icon: <UserIcon className="w-4 h-4" /> },
     ...(isAdmin
       ? [
           {
             id: 'moderation' as CommunitySectionTab,
-            labelEn: 'Moderation',
+            labelEn: 'Admin',
             labelBn: 'মডারেশন',
-            icon: <ShieldAlert className="w-3.5 h-3.5" />,
+            icon: <ShieldAlert className="w-4 h-4" />,
             badgeCount: pendingReportsCount,
           },
         ]
       : []),
   ];
 
+  // Decide when right sidebar is useful (feed / explore / home / challenges)
+  const showRightSidebar =
+    !inspectedProfileObj &&
+    (activeTab === 'feed' ||
+      activeTab === 'home' ||
+      activeTab === 'explore' ||
+      activeTab === 'challenges');
+
   return (
-    <div className="space-y-5">
-      {/* Top Bar: Identity, Quiet/Focus Status & Horizontal Navigation */}
+    <div className="space-y-4 pb-20 lg:pb-6">
+      {/* Top Bar */}
       <header
-        className="fm-card p-4 sm:p-5 space-y-4"
+        className="fm-card p-3.5 sm:p-4 space-y-3"
         style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
       >
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div
-              className="w-10 h-10 rounded-xl border flex items-center justify-center shrink-0"
+            <button
+              type="button"
+              onClick={() => handleSelectNavTab('feed')}
+              className="w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer"
               style={{
                 background: 'var(--fm-accent-soft)',
                 borderColor: 'var(--fm-accent)',
@@ -838,40 +1318,77 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
               }}
             >
               <Users className="w-5 h-5" />
-            </div>
+            </button>
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="font-display text-lg sm:text-xl font-extrabold tracking-tight" style={{ color: 'var(--fm-text)' }}>
-                  ZIHNORA COMMUNITY
+                <h1
+                  className="font-display text-lg sm:text-xl font-extrabold tracking-tight"
+                  style={{ color: 'var(--fm-text)' }}
+                >
+                  ZIHNORA SOCIAL
                 </h1>
                 <span className="text-[11px] font-semibold" style={{ color: 'var(--fm-cyan)' }}>
-                  · {isBn ? 'কম স্ক্রলিং, বেশি শেখা' : 'Less distraction. More discipline.'}
+                  · {isBn ? 'সংযুক্ত হোন · শেয়ার করুন · শিখুন · এগিয়ে যান' : 'Connect. Share. Learn. Grow.'}
                 </span>
               </div>
-              <p className="text-xs" style={{ color: 'var(--fm-muted)' }}>
+              <p className="text-[11px]" style={{ color: 'var(--fm-muted)' }}>
                 {isBn
-                  ? 'আপনার ফোকাস। আপনার কমিউনিটি। আপনার অগ্রগতি।'
-                  : 'Your Focus. Your Community. Your Growth.'}
+                  ? 'স্টাডি-বান্ধব সোশ্যাল নেটওয়ার্ক — স্টোরি, মিডিয়া ফিড, মেসেঞ্জার ও একাডেমিক গ্রুপ'
+                  : 'Focused student social network — News Feed, Stories, Friends, Messenger & Study Groups'}
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {(quietMode || focusSessionBlockingActive) && (
-              <button
-                type="button"
-                onClick={() => setActiveTab('notifications')}
-                className="fm-btn-secondary px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                style={{ color: 'var(--fm-cyan)', borderColor: 'var(--fm-cyan)' }}
-              >
-                <BellOff className="w-3.5 h-3.5" />
-                <span>
-                  {focusSessionBlockingActive
-                    ? isBn ? 'ফোকাস ব্লক সক্রিয়' : 'Focus Blocking On'
-                    : isBn ? 'কোয়ায়েট মোড চালু' : 'Quiet Mode On'}
+            {/* Quick jump to Search & Explore */}
+            <button
+              type="button"
+              onClick={() => handleSelectNavTab('explore')}
+              className="fm-btn-secondary px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Search className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{isBn ? 'সার্চ ও এক্সপ্লোর' : 'Search'}</span>
+            </button>
+
+            {/* Quick Messenger shortcut */}
+            <button
+              type="button"
+              onClick={() => handleSelectNavTab('messenger')}
+              className="fm-btn-secondary px-2.5 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer relative"
+              aria-label="Messenger"
+            >
+              <MessageCircle className="w-3.5 h-3.5" />
+              {unreadChatsCount > 0 && (
+                <span
+                  className="px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums"
+                  style={{ background: 'var(--fm-accent)', color: '#fff' }}
+                >
+                  {unreadChatsCount}
                 </span>
-              </button>
-            )}
+              )}
+            </button>
+
+            {/* Quick Notifications shortcut */}
+            <button
+              type="button"
+              onClick={() => handleSelectNavTab('notifications')}
+              className="fm-btn-secondary px-2.5 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              aria-label="Notifications"
+            >
+              {quietMode || focusSessionBlockingActive ? (
+                <BellOff className="w-3.5 h-3.5" style={{ color: 'var(--fm-cyan)' }} />
+              ) : (
+                <Bell className="w-3.5 h-3.5" />
+              )}
+              {unreadNotificationsCount > 0 && (
+                <span
+                  className="px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums"
+                  style={{ background: 'var(--fm-gold)', color: '#111' }}
+                >
+                  {unreadNotificationsCount}
+                </span>
+              )}
+            </button>
 
             {!isSignedIn ? (
               <button
@@ -880,37 +1397,43 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                 className="fm-btn-primary px-3.5 py-1.5 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
                 <LogIn className="w-3.5 h-3.5" />
-                <span>{isBn ? 'অংশ নিতে সাইন-ইন করুন' : 'Sign In to Participate'}</span>
+                <span>{isBn ? 'অংশ নিতে সাইন-ইন' : 'Sign In'}</span>
               </button>
             ) : (
-              <div
-                className="px-3 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-2 tabular-nums whitespace-nowrap"
-                style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)', color: 'var(--fm-text)' }}
+              <button
+                type="button"
+                onClick={() => handleSelectNavTab('profile')}
+                className="px-3 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-2 tabular-nums whitespace-nowrap cursor-pointer"
+                style={{
+                  background: 'var(--fm-surface-2)',
+                  borderColor: 'var(--fm-line)',
+                  color: 'var(--fm-text)',
+                }}
               >
                 <Flame className="w-3.5 h-3.5" style={{ color: 'var(--fm-gold)' }} />
                 <span>{myProfile.contributionScore} pts</span>
                 <span style={{ color: 'var(--fm-muted)' }}>·</span>
                 <Award className="w-3.5 h-3.5" style={{ color: 'var(--fm-cyan)' }} />
                 <span>{myProfile.earnedBadges.length}/5</span>
-              </div>
+              </button>
             )}
           </div>
         </div>
 
-        {/* 8 (+1 Admin) Section Navigation */}
+        {/* Scrollable top tab bar on small/tablet screens */}
         <nav
-          aria-label="ZIHNORA Community sections"
-          className="flex items-center gap-1.5 overflow-x-auto pt-2 border-t pb-0.5"
+          aria-label="ZIHNORA Social sections"
+          className="flex lg:hidden items-center gap-1.5 overflow-x-auto pt-2 border-t pb-0.5"
           style={{ borderColor: 'var(--fm-line)' }}
         >
           {navItems.map((tab) => {
-            const active = activeTab === tab.id;
+            const active = !inspectedProfileObj && activeTab === tab.id;
             return (
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className="px-3 py-2 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-all"
+                onClick={() => handleSelectNavTab(tab.id)}
+                className="px-3 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-all"
                 style={{
                   background: active ? 'var(--fm-accent-soft)' : 'transparent',
                   borderColor: active ? 'var(--fm-accent)' : 'transparent',
@@ -936,11 +1459,15 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
         </nav>
       </header>
 
-      {/* Non-intrusive status confirmation (muted in Quiet Mode / Active Focus) */}
+      {/* Non-intrusive toast confirmation */}
       {statusNotice && !quietMode && !focusSessionBlockingActive && (
         <div
           className="px-4 py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-between gap-3"
-          style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-green)', color: 'var(--fm-green)' }}
+          style={{
+            background: 'var(--fm-surface)',
+            borderColor: 'var(--fm-green)',
+            color: 'var(--fm-green)',
+          }}
         >
           <span className="inline-flex items-center gap-2">
             <ShieldCheck className="w-4 h-4 shrink-0" />
@@ -957,272 +1484,632 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
         </div>
       )}
 
-      {/* Active Section View */}
-      {activeTab === 'home' && (
-        <CommunityHomeView
-          language={language}
-          isSignedIn={isSignedIn}
-          quietMode={quietMode}
-          focusSessionBlockingActive={focusSessionBlockingActive}
-          todayFocusMinutes={todayFocusMinutes}
-          streakDays={streakDays}
-          myProfile={myProfile}
-          posts={enrichedPosts.filter((p) => p.moderationStatus === 'active')}
-          questions={enrichedQuestions.filter((q) => q.moderationStatus === 'active')}
-          publicProfiles={enrichedPublicProfiles}
-          onNavigateSection={setActiveTab}
-          onToggleQuietMode={handleToggleQuietMode}
-          onOpenUserProfile={setInspectedProfile}
-        />
-      )}
-
-      {activeTab === 'feed' && (
-        <CommunityFeedView
-          language={language}
-          isSignedIn={isSignedIn}
-          isAdmin={isAdmin}
-          currentUid={currentUid}
-          todayFocusMinutes={todayFocusMinutes}
-          streakDays={streakDays}
-          posts={enrichedPosts.filter((p) => p.moderationStatus === 'active' || isAdmin)}
-          comments={comments.filter((c) => c.moderationStatus === 'active')}
-          reactions={reactions}
-          bookmarkedPostIds={privatePrefs.bookmarkedPostIds}
-          blockedUserIds={privatePrefs.blockedUserIds}
-          publicProfiles={enrichedPublicProfiles}
-          onCreatePost={handleCreatePost}
-          onDeletePost={handleDeletePost}
-          onToggleLike={handleToggleLike}
-          onToggleBookmark={handleToggleBookmark}
-          onCreateComment={handleCreateComment}
-          onReportItem={handleReportItem}
-          onBlockUser={handleBlockUser}
-          onTogglePinPost={handleTogglePinPost}
-          onOpenAuthorProfile={handleOpenAuthorProfile}
-        />
-      )}
-
-      {activeTab === 'groups' && (
-        <CommunityGroupsView
-          language={language}
-          isSignedIn={isSignedIn}
-          myProfile={myProfile}
-          publicProfiles={enrichedPublicProfiles}
-          posts={enrichedPosts.filter((p) => p.moderationStatus === 'active')}
-          questions={enrichedQuestions.filter((q) => q.moderationStatus === 'active')}
-          onToggleJoinGroup={handleToggleJoinGroup}
-          onCreateGroupPost={handleCreatePost}
-          onCreateGroupQuestion={handleCreateQuestion}
-          onNavigateToQA={() => setActiveTab('qa')}
-        />
-      )}
-
-      {activeTab === 'qa' && (
-        <CommunityQAView
-          language={language}
-          isSignedIn={isSignedIn}
-          isAdmin={isAdmin}
-          currentUid={currentUid}
-          questions={enrichedQuestions.filter((q) => q.moderationStatus === 'active')}
-          answers={enrichedAnswers.filter((a) => a.moderationStatus === 'active')}
-          comments={comments.filter((c) => c.moderationStatus === 'active')}
-          reactions={reactions}
-          blockedUserIds={privatePrefs.blockedUserIds}
-          onCreateQuestion={handleCreateQuestion}
-          onCreateAnswer={handleCreateAnswer}
-          onReplyToAnswer={handleReplyToAnswer}
-          onToggleHelpfulVote={handleToggleHelpfulVote}
-          onMarkMostHelpful={handleMarkMostHelpful}
-          onReportItem={handleReportItem}
-        />
-      )}
-
-      {activeTab === 'challenges' && (
-        <CommunityChallengesView
-          language={language}
-          isSignedIn={isSignedIn}
-          todayDateKey={todayDateKey}
-          todayFocusMinutes={todayFocusMinutes}
-          myProfile={myProfile}
-          publicProfiles={enrichedPublicProfiles}
-          onJoinOrLeaveChallenge={handleJoinOrLeaveChallenge}
-          onCheckInChallenge={handleCheckInChallenge}
-        />
-      )}
-
-      {activeTab === 'leaderboard' && (
-        <CommunityLeaderboardView
-          language={language}
-          currentUid={currentUid}
-          myProfile={myProfile}
-          publicProfiles={enrichedPublicProfiles}
-          scholarRows={scholarRows}
-          onOpenUserProfile={setInspectedProfile}
-        />
-      )}
-
-      {activeTab === 'notifications' && (
-        <CommunityNotificationsView
-          language={language}
-          isSignedIn={isSignedIn}
-          focusSessionBlockingActive={focusSessionBlockingActive}
-          notifications={notifications}
-          prefs={privatePrefs.notificationPrefs}
-          onUpdatePrefs={handleUpdatePrefs}
-          onMarkRead={markCommunityNotificationRead}
-          onMarkAllRead={() =>
-            markAllCommunityNotificationsRead(notifications.filter((n) => !n.read).map((n) => n.id))
-          }
-          onNavigateTarget={setActiveTab}
-        />
-      )}
-
-      {activeTab === 'profile' && (
-        <CommunityProfileView
-          language={language}
-          isSignedIn={isSignedIn}
-          myProfile={myProfile}
-          blockedUserIds={privatePrefs.blockedUserIds}
-          onSaveProfile={persistOwnProfile}
-          onUnblockUser={handleUnblockUser}
-        />
-      )}
-
-      {activeTab === 'moderation' && isAdmin && (
-        <CommunityModerationView
-          language={language}
-          reports={reports}
-          onModerateTarget={handleModerateTarget}
-          onDismissReport={handleDismissReport}
-        />
-      )}
-
-      {/* Fellow Scholar Profile Preview Modal (honors user privacy flags) */}
-      {inspectedProfile && (
-        <div
-          className="fixed inset-0 z-[105] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => setInspectedProfile(null)}
-        >
-          <div
-            className="fm-card w-full max-w-md p-5 space-y-4"
-            onClick={(e) => e.stopPropagation()}
+      {/* 3-Column Desktop Social Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        {/* Left Navigation Column (Desktop) */}
+        <aside className="hidden lg:block lg:col-span-3 space-y-3 sticky top-4">
+          {/* Quick Profile Card */}
+          <button
+            type="button"
+            onClick={() => handleSelectNavTab('profile')}
+            className="w-full fm-card p-3.5 flex items-center gap-3 text-left cursor-pointer hover:opacity-95 transition-opacity"
           >
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <div
-                  className="w-12 h-12 rounded-full overflow-hidden border flex items-center justify-center font-display font-bold shrink-0"
-                  style={{ background: 'var(--fm-accent-soft)', borderColor: 'var(--fm-accent)', color: 'var(--fm-accent)' }}
-                >
-                  {inspectedProfile.avatarUrl ? (
-                    <img
-                      src={inspectedProfile.avatarUrl}
-                      alt={inspectedProfile.username}
-                      className="w-full h-full object-cover"
-                      referrerPolicy="no-referrer"
-                    />
-                  ) : (
-                    inspectedProfile.username.charAt(0).toUpperCase()
-                  )}
-                </div>
-                <div className="min-w-0">
-                  <h3 className="font-display text-base font-extrabold truncate" style={{ color: 'var(--fm-text)' }}>
-                    {inspectedProfile.username}
-                  </h3>
-                  <div className="text-xs" style={{ color: 'var(--fm-muted)' }}>
-                    {inspectedProfile.showAcademicLevel
-                      ? `${inspectedProfile.academicLevel.toUpperCase()} · `
-                      : ''}
-                    {inspectedProfile.contributionScore} {isBn ? 'কমিউনিটি পয়েন্ট' : 'community pts'}
-                  </div>
-                </div>
+            <div
+              className="w-11 h-11 rounded-full overflow-hidden border flex items-center justify-center font-bold shrink-0"
+              style={{
+                background: 'var(--fm-accent-soft)',
+                borderColor: 'var(--fm-accent)',
+                color: 'var(--fm-accent)',
+              }}
+            >
+              {myProfile.avatarUrl ? (
+                <SocialMediaImage
+                  src={myProfile.avatarUrl}
+                  alt={myProfile.username}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                myProfile.username.charAt(0).toUpperCase()
+              )}
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="text-xs font-extrabold truncate" style={{ color: 'var(--fm-text)' }}>
+                {myProfile.username}
               </div>
-              <button
-                type="button"
-                onClick={() => setInspectedProfile(null)}
-                className="p-1.5 rounded-lg cursor-pointer"
-                style={{ color: 'var(--fm-muted)' }}
-                aria-label="Close scholar modal"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div className="text-[11px] truncate" style={{ color: 'var(--fm-muted)' }}>
+                @{myProfile.handle}
+              </div>
+              <div className="text-[10px] mt-0.5 tabular-nums" style={{ color: 'var(--fm-cyan)' }}>
+                {friendUids.length} {isBn ? 'বন্ধু' : 'friends'} · {myProfile.postsCount}{' '}
+                {isBn ? 'পোস্ট' : 'posts'}
+              </div>
+            </div>
+          </button>
+
+          {/* Left Nav Items */}
+          <nav
+            aria-label="Desktop Social Navigation"
+            className="fm-card p-2 space-y-0.5"
+          >
+            {navItems.map((tab) => {
+              const active = !inspectedProfileObj && activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => handleSelectNavTab(tab.id)}
+                  className="w-full px-3 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-between gap-2 cursor-pointer transition-all"
+                  style={{
+                    background: active ? 'var(--fm-accent-soft)' : 'transparent',
+                    color: active ? 'var(--fm-accent)' : 'var(--fm-text)',
+                  }}
+                >
+                  <span className="inline-flex items-center gap-2.5 min-w-0">
+                    {tab.icon}
+                    <span className="truncate">{isBn ? tab.labelBn : tab.labelEn}</span>
+                  </span>
+                  {typeof tab.badgeCount === 'number' && tab.badgeCount > 0 && (
+                    <span
+                      className="px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums shrink-0"
+                      style={{
+                        background:
+                          tab.id === 'moderation' ? 'rgba(255,107,107,0.18)' : 'var(--fm-accent)',
+                        color: tab.id === 'moderation' ? 'var(--fm-red)' : '#fff',
+                      }}
+                    >
+                      {tab.badgeCount}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+        </aside>
+
+        {/* Center Main Content */}
+        <main className={showRightSidebar ? 'lg:col-span-6 space-y-4' : 'lg:col-span-9 space-y-4'}>
+          {inspectedProfileObj ? (
+            <CommunityProfileView
+              language={language}
+              fbUser={fbUser}
+              isSignedIn={isSignedIn}
+              currentUid={currentUid}
+              profile={inspectedProfileObj}
+              isOwnProfile={inspectedProfileObj.uid === currentUid}
+              allProfiles={enrichedPublicProfiles}
+              posts={enrichedPosts.filter((p) => p.moderationStatus === 'active')}
+              friendRequests={friendRequests}
+              follows={follows}
+              blockedUserIds={privatePrefs.blockedUserIds}
+              mutedUserIds={privatePrefs.mutedUserIds || []}
+              onBack={() => setInspectedProfileUid(null)}
+              onSaveProfile={persistOwnProfile}
+              onUnblockUser={handleUnblockUser}
+              onUnmuteUser={handleUnmuteUser}
+              onSendFriendRequest={handleSendFriendRequest}
+              onRespondFriendRequest={handleRespondFriendRequest}
+              onCancelOrRemoveFriend={handleCancelOrRemoveFriend}
+              onToggleFollow={handleToggleFollow}
+              onOpenMessage={handleOpenMessage}
+              onOpenUserProfile={handleOpenAuthorProfile}
+              onReportProfile={(uid, name, reason) =>
+                handleReportItem('profile', uid, uid, `${name} profile`, reason)
+              }
+              onStatusToast={showToast}
+            />
+          ) : (
+            <>
+              {activeTab === 'feed' && (
+                <CommunityFeedView
+                  language={language}
+                  fbUser={fbUser}
+                  isSignedIn={isSignedIn}
+                  isAdmin={isAdmin}
+                  currentUid={currentUid}
+                  myProfile={myProfile}
+                  todayFocusMinutes={todayFocusMinutes}
+                  streakDays={streakDays}
+                  posts={enrichedPosts.filter((p) => p.moderationStatus === 'active' || isAdmin)}
+                  allPostsForShareLookup={enrichedPosts}
+                  comments={comments.filter((c) => c.moderationStatus === 'active')}
+                  reactions={reactions}
+                  pollVotes={pollVotes}
+                  stories={stories}
+                  groups={socialGroups}
+                  friendUids={friendUids}
+                  followingUids={followingUids}
+                  bookmarkedPostIds={privatePrefs.bookmarkedPostIds}
+                  blockedUserIds={privatePrefs.blockedUserIds}
+                  mutedUserIds={privatePrefs.mutedUserIds || []}
+                  publicProfiles={enrichedPublicProfiles}
+                  initialHashtagFilter={feedHashtagFilter}
+                  onRequestSignIn={onRequestSignIn}
+                  onStatusToast={showToast}
+                  onCreatePost={handleCreatePost}
+                  onUpdatePost={handleUpdatePost}
+                  onDeletePost={handleDeletePost}
+                  onSetReaction={handleSetReaction}
+                  onVotePoll={handleVotePoll}
+                  onToggleBookmark={handleToggleBookmark}
+                  onCreateComment={handleCreateComment}
+                  onEditComment={handleEditComment}
+                  onDeleteComment={handleDeleteComment}
+                  onReportItem={handleReportItem}
+                  onBlockUser={handleBlockUser}
+                  onMuteUser={handleMuteUser}
+                  onTogglePinPost={handleTogglePinPost}
+                  onOpenAuthorProfile={handleOpenAuthorProfile}
+                />
+              )}
+
+              {activeTab === 'friends' && (
+                <SocialFriendsView
+                  language={language}
+                  isSignedIn={isSignedIn}
+                  currentUid={currentUid}
+                  myProfile={myProfile}
+                  profiles={enrichedPublicProfiles}
+                  friendRequests={friendRequests}
+                  follows={follows}
+                  blockedUserIds={privatePrefs.blockedUserIds}
+                  onRequestSignIn={onRequestSignIn}
+                  onSendFriendRequest={handleSendFriendRequest}
+                  onRespondFriendRequest={handleRespondFriendRequest}
+                  onCancelOrRemoveFriend={handleCancelOrRemoveFriend}
+                  onToggleFollow={handleToggleFollow}
+                  onOpenMessage={handleOpenMessage}
+                  onOpenUserProfile={handleOpenAuthorProfile}
+                />
+              )}
+
+              {activeTab === 'messenger' && (
+                <SocialMessengerView
+                  language={language}
+                  fbUser={fbUser}
+                  myProfile={myProfile}
+                  profiles={enrichedPublicProfiles}
+                  chats={chats}
+                  activeChatId={activeChatId}
+                  blockedUserIds={privatePrefs.blockedUserIds}
+                  onSelectChat={setActiveChatId}
+                  onRequestSignIn={onRequestSignIn}
+                  onStatusToast={showToast}
+                />
+              )}
+
+              {activeTab === 'groups' && (
+                <CommunityGroupsView
+                  language={language}
+                  fbUser={fbUser}
+                  isSignedIn={isSignedIn}
+                  isAdmin={isAdmin}
+                  currentUid={currentUid}
+                  myProfile={myProfile}
+                  todayFocusMinutes={todayFocusMinutes}
+                  streakDays={streakDays}
+                  publicProfiles={enrichedPublicProfiles}
+                  socialGroups={socialGroups}
+                  posts={enrichedPosts.filter((p) => p.moderationStatus === 'active' || isAdmin)}
+                  comments={comments.filter((c) => c.moderationStatus === 'active')}
+                  reactions={reactions}
+                  pollVotes={pollVotes}
+                  questions={enrichedQuestions.filter((q) => q.moderationStatus === 'active')}
+                  bookmarkedPostIds={privatePrefs.bookmarkedPostIds}
+                  blockedUserIds={privatePrefs.blockedUserIds}
+                  mutedUserIds={privatePrefs.mutedUserIds || []}
+                  friendUids={friendUids}
+                  followingUids={followingUids}
+                  onRequestSignIn={onRequestSignIn}
+                  onStatusToast={showToast}
+                  onToggleJoinSubjectGroup={handleToggleJoinGroup}
+                  onCreatePost={handleCreatePost}
+                  onUpdatePost={handleUpdatePost}
+                  onDeletePost={handleDeletePost}
+                  onSetReaction={handleSetReaction}
+                  onVotePoll={handleVotePoll}
+                  onToggleBookmark={handleToggleBookmark}
+                  onCreateComment={handleCreateComment}
+                  onEditComment={handleEditComment}
+                  onDeleteComment={handleDeleteComment}
+                  onReportItem={handleReportItem}
+                  onBlockUser={handleBlockUser}
+                  onMuteUser={handleMuteUser}
+                  onTogglePinPost={handleTogglePinPost}
+                  onCreateGroupQuestion={handleCreateQuestion}
+                  onNavigateToQA={() => handleSelectNavTab('qa')}
+                  onOpenAuthorProfile={handleOpenAuthorProfile}
+                />
+              )}
+
+              {activeTab === 'explore' && (
+                <SocialExploreView
+                  language={language}
+                  currentUid={currentUid}
+                  profiles={enrichedPublicProfiles}
+                  posts={enrichedPosts.filter((p) => p.moderationStatus === 'active')}
+                  groups={socialGroups}
+                  blockedUserIds={privatePrefs.blockedUserIds}
+                  onOpenUserProfile={handleOpenAuthorProfile}
+                  onSelectHashtagForFeed={(tag) => {
+                    setFeedHashtagFilter(tag);
+                    setActiveTab('feed');
+                  }}
+                  onNavigateGroups={() => handleSelectNavTab('groups')}
+                />
+              )}
+
+              {activeTab === 'home' && (
+                <CommunityHomeView
+                  language={language}
+                  isSignedIn={isSignedIn}
+                  quietMode={quietMode}
+                  focusSessionBlockingActive={focusSessionBlockingActive}
+                  todayFocusMinutes={todayFocusMinutes}
+                  streakDays={streakDays}
+                  myProfile={myProfile}
+                  posts={enrichedPosts.filter((p) => p.moderationStatus === 'active')}
+                  questions={enrichedQuestions.filter((q) => q.moderationStatus === 'active')}
+                  publicProfiles={enrichedPublicProfiles}
+                  onNavigateSection={handleSelectNavTab}
+                  onToggleQuietMode={handleToggleQuietMode}
+                  onOpenUserProfile={(p) => handleOpenAuthorProfile(p.uid, p.username)}
+                />
+              )}
+
+              {activeTab === 'qa' && (
+                <CommunityQAView
+                  language={language}
+                  isSignedIn={isSignedIn}
+                  isAdmin={isAdmin}
+                  currentUid={currentUid}
+                  questions={enrichedQuestions.filter((q) => q.moderationStatus === 'active')}
+                  answers={enrichedAnswers.filter((a) => a.moderationStatus === 'active')}
+                  comments={comments.filter((c) => c.moderationStatus === 'active')}
+                  reactions={reactions}
+                  blockedUserIds={privatePrefs.blockedUserIds}
+                  onCreateQuestion={handleCreateQuestion}
+                  onCreateAnswer={handleCreateAnswer}
+                  onReplyToAnswer={handleReplyToAnswer}
+                  onToggleHelpfulVote={handleToggleHelpfulVote}
+                  onMarkMostHelpful={handleMarkMostHelpful}
+                  onReportItem={handleReportItem}
+                />
+              )}
+
+              {activeTab === 'challenges' && (
+                <CommunityChallengesView
+                  language={language}
+                  isSignedIn={isSignedIn}
+                  todayDateKey={todayDateKey}
+                  todayFocusMinutes={todayFocusMinutes}
+                  myProfile={myProfile}
+                  publicProfiles={enrichedPublicProfiles}
+                  onJoinOrLeaveChallenge={handleJoinOrLeaveChallenge}
+                  onCheckInChallenge={handleCheckInChallenge}
+                />
+              )}
+
+              {activeTab === 'leaderboard' && (
+                <CommunityLeaderboardView
+                  language={language}
+                  currentUid={currentUid}
+                  myProfile={myProfile}
+                  publicProfiles={enrichedPublicProfiles}
+                  scholarRows={scholarRows}
+                  onOpenUserProfile={(p) => handleOpenAuthorProfile(p.uid, p.username)}
+                />
+              )}
+
+              {activeTab === 'notifications' && (
+                <CommunityNotificationsView
+                  language={language}
+                  isSignedIn={isSignedIn}
+                  focusSessionBlockingActive={focusSessionBlockingActive}
+                  notifications={notifications}
+                  prefs={privatePrefs.notificationPrefs}
+                  onUpdatePrefs={handleUpdatePrefs}
+                  onMarkRead={markCommunityNotificationRead}
+                  onMarkAllRead={() =>
+                    markAllCommunityNotificationsRead(
+                      notifications.filter((n) => !n.read).map((n) => n.id)
+                    )
+                  }
+                  onNavigateTarget={handleSelectNavTab}
+                />
+              )}
+
+              {activeTab === 'profile' && (
+                <CommunityProfileView
+                  language={language}
+                  fbUser={fbUser}
+                  isSignedIn={isSignedIn}
+                  currentUid={currentUid}
+                  profile={myProfile}
+                  isOwnProfile={true}
+                  allProfiles={enrichedPublicProfiles}
+                  posts={enrichedPosts.filter((p) => p.moderationStatus === 'active')}
+                  friendRequests={friendRequests}
+                  follows={follows}
+                  blockedUserIds={privatePrefs.blockedUserIds}
+                  mutedUserIds={privatePrefs.mutedUserIds || []}
+                  onSaveProfile={persistOwnProfile}
+                  onUnblockUser={handleUnblockUser}
+                  onUnmuteUser={handleUnmuteUser}
+                  onSendFriendRequest={handleSendFriendRequest}
+                  onRespondFriendRequest={handleRespondFriendRequest}
+                  onCancelOrRemoveFriend={handleCancelOrRemoveFriend}
+                  onToggleFollow={handleToggleFollow}
+                  onOpenMessage={handleOpenMessage}
+                  onOpenUserProfile={handleOpenAuthorProfile}
+                  onReportProfile={(uid, name, reason) =>
+                    handleReportItem('profile', uid, uid, `${name} profile`, reason)
+                  }
+                  onStatusToast={showToast}
+                />
+              )}
+
+              {activeTab === 'moderation' && isAdmin && (
+                <CommunityModerationView
+                  language={language}
+                  reports={reports}
+                  profiles={enrichedPublicProfiles}
+                  posts={posts}
+                  stories={stories}
+                  groups={socialGroups}
+                  guidelines={guidelines}
+                  onModerateTarget={handleModerateTarget}
+                  onDismissReport={handleDismissReport}
+                  onSetUserSuspended={handleSetUserSuspended}
+                  onModerateGroupDirect={handleModerateGroupDirect}
+                  onStatusToast={showToast}
+                />
+              )}
+            </>
+          )}
+        </main>
+
+        {/* Right Sidebar (Desktop Widgets) */}
+        {showRightSidebar && (
+          <aside className="hidden lg:block lg:col-span-3 space-y-4 sticky top-4">
+            {/* Online Friends */}
+            <div className="fm-card p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-extrabold" style={{ color: 'var(--fm-text)' }}>
+                  {isBn ? 'অনলাইন বন্ধু' : 'Online Friends'}
+                </h3>
+                <span className="text-[11px] font-bold" style={{ color: 'var(--fm-green)' }}>
+                  {onlineFriends.length}
+                </span>
+              </div>
+              {onlineFriends.length === 0 ? (
+                <p className="text-[11px]" style={{ color: 'var(--fm-muted)' }}>
+                  {isBn
+                    ? 'এই মুহূর্তে কোনো বন্ধু সক্রিয় নেই।'
+                    : 'No friends active right now.'}
+                </p>
+              ) : (
+                <div className="space-y-1.5">
+                  {onlineFriends.slice(0, 6).map((f) => (
+                    <button
+                      key={f.uid}
+                      type="button"
+                      onClick={() => handleOpenMessage(f.uid, f.username)}
+                      className="w-full p-2 rounded-xl flex items-center gap-2.5 text-left cursor-pointer hover:opacity-90"
+                      style={{ background: 'var(--fm-surface-2)' }}
+                    >
+                      <div className="relative shrink-0">
+                        <div
+                          className="w-8 h-8 rounded-full overflow-hidden border flex items-center justify-center text-[11px] font-bold"
+                          style={{ borderColor: 'var(--fm-line)' }}
+                        >
+                          {f.avatarUrl ? (
+                            <SocialMediaImage
+                              src={f.avatarUrl}
+                              alt={f.username}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            f.username.charAt(0).toUpperCase()
+                          )}
+                        </div>
+                        <span
+                          className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2"
+                          style={{ background: 'var(--fm-green)', borderColor: 'var(--fm-surface-2)' }}
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-semibold truncate" style={{ color: 'var(--fm-text)' }}>
+                          {f.username}
+                        </div>
+                        <div className="text-[10px]" style={{ color: 'var(--fm-muted)' }}>
+                          {isBn ? 'মেসেজ পাঠান' : 'Tap to message'}
+                        </div>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
-            {inspectedProfile.bio && (
-              <p className="text-xs leading-relaxed" style={{ color: 'var(--fm-muted)' }}>
-                {inspectedProfile.bio}
-              </p>
-            )}
-
-            {inspectedProfile.showStudyStats && (
-              <div className="grid grid-cols-3 gap-2 text-center">
-                <div className="p-2.5 rounded-xl border" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>
-                  <div className="text-[11px]" style={{ color: 'var(--fm-muted)' }}>{isBn ? 'উত্তর' : 'Answers'}</div>
-                  <div className="text-sm font-bold tabular-nums" style={{ color: 'var(--fm-text)' }}>{inspectedProfile.answersCount}</div>
+            {/* Suggested Friends */}
+            {suggestedFriends.length > 0 && (
+              <div className="fm-card p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-extrabold" style={{ color: 'var(--fm-text)' }}>
+                    {isBn ? 'প্রস্তাবিত বন্ধু' : 'People You May Know'}
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectNavTab('friends')}
+                    className="text-[11px] font-semibold cursor-pointer"
+                    style={{ color: 'var(--fm-accent)' }}
+                  >
+                    {isBn ? 'সব দেখুন' : 'See all'}
+                  </button>
                 </div>
-                <div className="p-2.5 rounded-xl border" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>
-                  <div className="text-[11px]" style={{ color: 'var(--fm-muted)' }}>{isBn ? 'সহায়ক' : 'Helpful'}</div>
-                  <div className="text-sm font-bold tabular-nums" style={{ color: 'var(--fm-green)' }}>{inspectedProfile.helpfulCount}</div>
-                </div>
-                <div className="p-2.5 rounded-xl border" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>
-                  <div className="text-[11px]" style={{ color: 'var(--fm-muted)' }}>{isBn ? 'চ্যালেঞ্জ' : 'Challenges'}</div>
-                  <div className="text-sm font-bold tabular-nums" style={{ color: 'var(--fm-gold)' }}>{inspectedProfile.completedChallengesCount}</div>
+                <div className="space-y-2">
+                  {suggestedFriends.map((p) => (
+                    <div
+                      key={p.uid}
+                      className="p-2 rounded-xl border flex items-center justify-between gap-2"
+                      style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleOpenAuthorProfile(p.uid, p.username)}
+                        className="flex items-center gap-2 min-w-0 text-left cursor-pointer"
+                      >
+                        <div
+                          className="w-8 h-8 rounded-full overflow-hidden border flex items-center justify-center text-[11px] font-bold shrink-0"
+                          style={{ borderColor: 'var(--fm-line)' }}
+                        >
+                          {p.avatarUrl ? (
+                            <SocialMediaImage
+                              src={p.avatarUrl}
+                              alt={p.username}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            p.username.charAt(0).toUpperCase()
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold truncate" style={{ color: 'var(--fm-text)' }}>
+                            {p.username}
+                          </div>
+                          <div className="text-[10px] truncate" style={{ color: 'var(--fm-muted)' }}>
+                            @{p.handle}
+                          </div>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSendFriendRequest(p.uid)}
+                        className="fm-btn-secondary px-2 py-1 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                      >
+                        <UserPlus className="w-3 h-3" />
+                        <span>{isBn ? 'অ্যাড' : 'Add'}</span>
+                      </button>
+                    </div>
+                  ))}
                 </div>
               </div>
             )}
 
-            {inspectedProfile.earnedBadges.length > 0 && (
-              <div className="space-y-1.5">
-                <div className="text-[11px] font-bold" style={{ color: 'var(--fm-text)' }}>
-                  {isBn ? 'অর্জিত ব্যাজ' : 'Earned Badges'}
-                </div>
-                <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs" style={{ color: 'var(--fm-gold)' }}>
-                  {inspectedProfile.earnedBadges.map((bId) => {
-                    const meta = COMMUNITY_BADGES.find((m) => m.id === bId);
-                    return (
-                      <span key={bId} className="inline-flex items-center gap-1">
-                        <Award className="w-3.5 h-3.5" />
-                        {isBn ? meta?.titleBn || bId : meta?.titleEn || bId}
-                      </span>
-                    );
-                  })}
+            {/* Trending Hashtags */}
+            {trendingHashtags.length > 0 && (
+              <div className="fm-card p-4 space-y-2.5">
+                <h3 className="text-xs font-extrabold flex items-center gap-1.5" style={{ color: 'var(--fm-text)' }}>
+                  <Hash className="w-3.5 h-3.5" style={{ color: 'var(--fm-cyan)' }} />
+                  <span>{isBn ? 'ট্রেন্ডিং হ্যাশট্যাগ' : 'Trending Hashtags'}</span>
+                </h3>
+                <div className="flex flex-wrap gap-1.5">
+                  {trendingHashtags.map(([tag, count]) => (
+                    <button
+                      key={tag}
+                      type="button"
+                      onClick={() => {
+                        setFeedHashtagFilter(`#${tag}`);
+                        setActiveTab('feed');
+                      }}
+                      className="px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer"
+                      style={{
+                        background:
+                          feedHashtagFilter.replace(/^#/, '').toLowerCase() === tag
+                            ? 'var(--fm-accent-soft)'
+                            : 'var(--fm-surface-2)',
+                        borderColor:
+                          feedHashtagFilter.replace(/^#/, '').toLowerCase() === tag
+                            ? 'var(--fm-accent)'
+                            : 'var(--fm-line)',
+                        color: 'var(--fm-cyan)',
+                      }}
+                    >
+                      #{tag} <span style={{ color: 'var(--fm-muted)' }}>({count})</span>
+                    </button>
+                  ))}
                 </div>
               </div>
             )}
 
-            {inspectedProfile.showJoinedGroups && inspectedProfile.joinedGroups.length > 0 && (
-              <div className="space-y-1 text-xs">
-                <div className="text-[11px] font-bold" style={{ color: 'var(--fm-text)' }}>
-                  {isBn ? 'যুক্ত স্টাডি গ্রুপ' : 'Joined Study Groups'}
-                </div>
-                <div style={{ color: 'var(--fm-muted)' }}>
-                  {inspectedProfile.joinedGroups
-                    .map((gid) => {
-                      const gm = COMMUNITY_STUDY_GROUPS.find((g) => g.id === gid);
-                      return isBn ? gm?.nameBn || gid : gm?.nameEn || gid;
-                    })
-                    .join(' · ')}
-                </div>
-              </div>
-            )}
-
-            {currentUid && inspectedProfile.uid !== currentUid && (
-              <div className="pt-2 border-t flex justify-end" style={{ borderColor: 'var(--fm-line)' }}>
+            {/* Focus Mode & Guidelines */}
+            <div className="fm-card p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-extrabold" style={{ color: 'var(--fm-text)' }}>
+                  {isBn ? 'কমিউনিটি গাইডলাইন' : 'Community Focus & Rules'}
+                </h3>
                 <button
                   type="button"
-                  onClick={() => {
-                    void handleBlockUser(inspectedProfile.uid);
-                    setInspectedProfile(null);
-                  }}
-                  className="text-xs font-semibold cursor-pointer hover:underline"
-                  style={{ color: 'var(--fm-red)' }}
+                  onClick={handleToggleQuietMode}
+                  className="text-[11px] font-semibold cursor-pointer"
+                  style={{ color: quietMode ? 'var(--fm-cyan)' : 'var(--fm-muted)' }}
                 >
-                  {isBn ? 'এই ব্যবহারকারীকে ব্লক করুন' : 'Block User'}
+                  {quietMode
+                    ? isBn ? 'কোয়ায়েট অন' : 'Quiet On'
+                    : isBn ? 'কোয়ায়েট অফ' : 'Quiet Off'}
                 </button>
               </div>
-            )}
-          </div>
-        </div>
-      )}
+              <ul className="space-y-1.5 text-[11px]" style={{ color: 'var(--fm-muted)' }}>
+                {(isBn ? guidelines.bn : guidelines.en).slice(0, 4).map((rule, idx) => (
+                  <li key={idx} className="leading-snug">
+                    • {rule}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </aside>
+        )}
+      </div>
+
+      {/* Mobile Bottom Navigation Bar */}
+      <nav
+        aria-label="Mobile Social Quick Bar"
+        className="lg:hidden fixed bottom-2 left-2 right-2 z-[60] rounded-2xl border px-2 py-1.5 flex items-center justify-around shadow-xl backdrop-blur-md"
+        style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
+      >
+        {(
+          [
+            { id: 'feed', label: isBn ? 'ফিড' : 'Feed', icon: <MessageSquare className="w-4 h-4" /> },
+            {
+              id: 'friends',
+              label: isBn ? 'বন্ধু' : 'Friends',
+              icon: <UserPlus className="w-4 h-4" />,
+              badge: pendingFriendReqCount,
+            },
+            {
+              id: 'messenger',
+              label: isBn ? 'চ্যাট' : 'Chat',
+              icon: <MessageCircle className="w-4 h-4" />,
+              badge: unreadChatsCount,
+            },
+            { id: 'groups', label: isBn ? 'গ্রুপ' : 'Groups', icon: <Users className="w-4 h-4" /> },
+            { id: 'explore', label: isBn ? 'সার্চ' : 'Explore', icon: <Compass className="w-4 h-4" /> },
+            { id: 'profile', label: isBn ? 'প্রোফাইল' : 'Profile', icon: <UserIcon className="w-4 h-4" /> },
+          ] as const
+        ).map((item) => {
+          const active = !inspectedProfileObj && activeTab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => handleSelectNavTab(item.id)}
+              className="relative px-2 py-1 rounded-xl flex flex-col items-center gap-0.5 text-[10px] font-semibold cursor-pointer"
+              style={{ color: active ? 'var(--fm-accent)' : 'var(--fm-muted)' }}
+            >
+              {item.icon}
+              <span>{item.label}</span>
+              {'badge' in item && typeof item.badge === 'number' && item.badge > 0 && (
+                <span
+                  className="absolute top-0 right-1 w-4 h-4 rounded-full text-[9px] font-bold flex items-center justify-center"
+                  style={{ background: 'var(--fm-accent)', color: '#fff' }}
+                >
+                  {item.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
     </div>
   );
 };

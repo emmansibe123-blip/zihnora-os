@@ -888,6 +888,173 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "reporterUid", "reporterName", "targetType", "targetId", "targetAuthorUid", "targetExcerpt", "reason", "status", "createdAt", "updatedAt"]
+    },
+    "SocialMedia": {
+      "title": "ZIHNORA Social Media Asset",
+      "description": "Metadata for uploaded photos and videos shared on posts, stories, profiles, or Messenger.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["image", "video"] },
+        "mimeType": { "type": "string", "enum": ["image/jpeg", "image/png", "image/webp", "video/mp4", "video/webm"] },
+        "chunkCount": { "type": "integer" },
+        "byteSize": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "kind", "mimeType", "chunkCount", "byteSize", "createdAt"]
+    },
+    "SocialMediaChunk": {
+      "title": "ZIHNORA Social Media Chunk",
+      "description": "Bounded base64 slice of a validated photo or video file.",
+      "type": "object",
+      "properties": {
+        "index": { "type": "integer" },
+        "payload": { "type": "string", "minLength": 1, "maxLength": 750000 }
+      },
+      "required": ["index", "payload"]
+    },
+    "SocialFriendRequest": {
+      "title": "ZIHNORA Social Friend Request",
+      "description": "Friend connection edge between two users (fromUid_toUid).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 260, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "toUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["pending", "accepted", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "fromUid", "toUid", "status", "createdAt", "updatedAt"]
+    },
+    "SocialFollow": {
+      "title": "ZIHNORA Social Follow Edge",
+      "description": "One-way follow relationship (followerUid_followingUid).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 260, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "followerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "followingUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "followerUid", "followingUid", "createdAt"]
+    },
+    "SocialPollVote": {
+      "title": "ZIHNORA Social Poll Vote",
+      "description": "Deterministic per-user vote on a post poll.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 260, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "postId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "optionId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "postId", "optionId", "uid", "createdAt"]
+    },
+    "SocialStory": {
+      "title": "ZIHNORA Social 24h Story",
+      "description": "Ephemeral 24-hour photo, video, or text story with privacy controls.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "authorAvatar": { "type": "string", "maxLength": 1000 },
+        "mediaKind": { "type": "string", "enum": ["image", "video", "text"] },
+        "mediaUrl": { "type": "string", "maxLength": 1200 },
+        "caption": { "type": "string", "maxLength": 400 },
+        "bgGradient": { "type": "string", "maxLength": 120 },
+        "audience": { "type": "string", "enum": ["public", "friends", "only_me"] },
+        "moderationStatus": { "type": "string", "enum": ["active", "hidden", "removed"] },
+        "expiresAt": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "authorUid", "authorName", "mediaKind", "mediaUrl", "caption", "bgGradient", "audience", "moderationStatus", "expiresAt", "createdAt"]
+    },
+    "SocialStoryView": {
+      "title": "ZIHNORA Social Story View & Reply",
+      "description": "Viewer receipt, reaction, and optional reply on a story.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "viewerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "viewerAvatar": { "type": "string", "maxLength": 1000 },
+        "reaction": { "type": "string", "maxLength": 20 },
+        "replyText": { "type": "string", "maxLength": 400 },
+        "viewedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "viewerName", "viewedAt"]
+    },
+    "SocialGroup": {
+      "title": "ZIHNORA Social Group",
+      "description": "Public or private social/academic group with cover photo and roles.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 600 },
+        "coverUrl": { "type": "string", "maxLength": 1000 },
+        "subjectTag": { "type": "string", "maxLength": 60 },
+        "privacy": { "type": "string", "enum": ["public", "private"] },
+        "creatorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberCount": { "type": "integer" },
+        "moderationStatus": { "type": "string", "enum": ["active", "hidden", "removed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "description", "coverUrl", "subjectTag", "privacy", "creatorUid", "memberCount", "moderationStatus", "createdAt", "updatedAt"]
+    },
+    "SocialGroupMember": {
+      "title": "ZIHNORA Social Group Member",
+      "description": "Group membership record with admin/moderator/member roles.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "avatarUrl": { "type": "string", "maxLength": 1000 },
+        "role": { "type": "string", "enum": ["admin", "moderator", "member"] },
+        "status": { "type": "string", "enum": ["active", "pending"] },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "groupId", "displayName", "role", "status", "joinedAt"]
+    },
+    "SocialChatThread": {
+      "title": "ZIHNORA Social Messenger Thread",
+      "description": "Private 1-to-1 or group chat thread with live typing indicators and read receipts.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["direct", "group"] },
+        "title": { "type": "string", "maxLength": 100 },
+        "participantUids": { "type": "array" },
+        "lastMessageText": { "type": "string", "maxLength": 300 },
+        "lastMessageAt": { "type": "integer" },
+        "lastSenderUid": { "type": "string", "maxLength": 128 },
+        "typingBy": { "type": "object" },
+        "readBy": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "type", "title", "participantUids", "lastMessageText", "lastMessageAt", "lastSenderUid", "typingBy", "readBy", "createdAt"]
+    },
+    "SocialChatMessage": {
+      "title": "ZIHNORA Social Messenger Message",
+      "description": "Real-time text, photo, or video message inside a chat thread.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "chatId": { "type": "string", "minLength": 1, "maxLength": 160, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "senderAvatar": { "type": "string", "maxLength": 1000 },
+        "text": { "type": "string", "maxLength": 4000 },
+        "mediaKind": { "type": "string", "enum": ["none", "image", "video"] },
+        "mediaUrl": { "type": "string", "maxLength": 1200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "chatId", "senderUid", "senderName", "text", "mediaKind", "mediaUrl", "createdAt"]
     }
   },
   "firestore": {
@@ -945,19 +1112,19 @@
     },
     "/communityProfiles/{userId}": {
       "schema": { "$ref": "#/entities/CommunityProfile" },
-      "description": "Publicly opt-in non-PII community scholar profile, groups, badges, challenge progress, and contributions."
+      "description": "Publicly opt-in non-PII social profile, handle, cover photo, groups, badges, challenge progress, and contributions."
     },
     "/communityProfiles/{userId}/private/{docId}": {
       "schema": { "$ref": "#/entities/CommunityPrivatePrefs" },
-      "description": "Strictly owner-private community bookmarks, blocked users, and notification/quiet mode settings."
+      "description": "Strictly owner-private social bookmarks, blocked/muted users, and notification/quiet mode settings."
     },
     "/communityPosts/{postId}": {
       "schema": { "$ref": "#/entities/CommunityPost" },
-      "description": "ZIHNORA Community feed and study group discussion posts."
+      "description": "ZIHNORA Social news feed and group posts with media, polls, links, hashtags, mentions, and audience privacy."
     },
     "/communityComments/{commentId}": {
       "schema": { "$ref": "#/entities/CommunityComment" },
-      "description": "Comments and nested replies on community posts and Q&A answers."
+      "description": "Comments and nested replies on social posts and Q&A answers."
     },
     "/communityQuestions/{questionId}": {
       "schema": { "$ref": "#/entities/CommunityQuestion" },
@@ -969,15 +1136,59 @@
     },
     "/communityReactions/{reactionId}": {
       "schema": { "$ref": "#/entities/CommunityReaction" },
-      "description": "Per-user likes on posts and helpful votes on answers."
+      "description": "Per-user 7-type reactions on posts, comments, stories, and helpful votes on answers."
     },
     "/communityNotifications/{notifId}": {
       "schema": { "$ref": "#/entities/CommunityNotification" },
-      "description": "User-scoped notifications for comments, replies, helpful votes, group updates, challenges, and badges."
+      "description": "User-scoped notifications for social interactions, messages, friend requests, and groups."
     },
     "/communityReports/{reportId}": {
       "schema": { "$ref": "#/entities/CommunityReport" },
       "description": "Safety and moderation reports reviewed by Creator Admin."
+    },
+    "/socialMedia/{mediaId}": {
+      "schema": { "$ref": "#/entities/SocialMedia" },
+      "description": "Validated photo and video metadata assets."
+    },
+    "/socialMedia/{mediaId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/SocialMediaChunk" },
+      "description": "Chunked media binary slices for photos and videos."
+    },
+    "/socialFriendRequests/{reqId}": {
+      "schema": { "$ref": "#/entities/SocialFriendRequest" },
+      "description": "Friend request and confirmed friend edges."
+    },
+    "/socialFollows/{followId}": {
+      "schema": { "$ref": "#/entities/SocialFollow" },
+      "description": "Follower-following directed social graph."
+    },
+    "/socialPollVotes/{voteId}": {
+      "schema": { "$ref": "#/entities/SocialPollVote" },
+      "description": "Per-user votes on social feed polls."
+    },
+    "/socialStories/{storyId}": {
+      "schema": { "$ref": "#/entities/SocialStory" },
+      "description": "24-hour expiring photo, video, and text stories."
+    },
+    "/socialStories/{storyId}/views/{viewerUid}": {
+      "schema": { "$ref": "#/entities/SocialStoryView" },
+      "description": "Viewer receipts, reactions, and replies on stories."
+    },
+    "/socialGroups/{groupId}": {
+      "schema": { "$ref": "#/entities/SocialGroup" },
+      "description": "Public and private social/academic groups."
+    },
+    "/socialGroups/{groupId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/SocialGroupMember" },
+      "description": "Group membership and admin/moderator roles."
+    },
+    "/socialChats/{chatId}": {
+      "schema": { "$ref": "#/entities/SocialChatThread" },
+      "description": "Private 1-to-1 and group Messenger threads."
+    },
+    "/socialChats/{chatId}/messages/{msgId}": {
+      "schema": { "$ref": "#/entities/SocialChatMessage" },
+      "description": "Real-time Messenger messages with text, photos, and videos."
     }
   }
 }

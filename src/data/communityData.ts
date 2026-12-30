@@ -345,9 +345,88 @@ export const DEFAULT_COMMUNITY_NOTIFICATION_PREFS: CommunityNotificationPrefs = 
   groupActivities: true,
   challengeUpdates: true,
   achievements: true,
+  friendRequests: true,
+  reactions: true,
+  mentions: true,
+  shares: true,
+  messages: true,
   quietMode: false,
   blockDuringFocus: true,
 };
+
+export interface SocialReactionMeta {
+  id: 'like' | 'love' | 'care' | 'haha' | 'wow' | 'sad' | 'angry';
+  emoji: string;
+  labelEn: string;
+  labelBn: string;
+  color: string;
+}
+
+export const SOCIAL_REACTIONS: SocialReactionMeta[] = [
+  { id: 'like', emoji: '👍', labelEn: 'Like', labelBn: 'লাইক', color: '#3b82f6' },
+  { id: 'love', emoji: '❤️', labelEn: 'Love', labelBn: 'ভালোবাসা', color: '#ef4444' },
+  { id: 'care', emoji: '🤗', labelEn: 'Care', labelBn: 'কেয়ার', color: '#f59e0b' },
+  { id: 'haha', emoji: '😂', labelEn: 'Haha', labelBn: 'হাহা', color: '#eab308' },
+  { id: 'wow', emoji: '😮', labelEn: 'Wow', labelBn: 'বাহ', color: '#06b6d4' },
+  { id: 'sad', emoji: '😢', labelEn: 'Sad', labelBn: 'দুঃখিত', color: '#64748b' },
+  { id: 'angry', emoji: '😡', labelEn: 'Angry', labelBn: 'রাগ', color: '#ea580c' },
+];
+
+export const SOCIAL_FEELINGS: { id: string; emoji: string; labelEn: string; labelBn: string }[] = [
+  { id: 'focused', emoji: '🎯', labelEn: 'Focused', labelBn: 'মনোযোগী' },
+  { id: 'motivated', emoji: '🔥', labelEn: 'Motivated', labelBn: 'অনুপ্রাণিত' },
+  { id: 'studying', emoji: '📚', labelEn: 'Studying hard', labelBn: 'পড়াশোনায় ব্যস্ত' },
+  { id: 'grateful', emoji: '🌿', labelEn: 'Grateful', labelBn: 'কৃতজ্ঞ' },
+  { id: 'curious', emoji: '💡', labelEn: 'Curious', labelBn: 'জিজ্ঞাসু' },
+  { id: 'proud', emoji: '🏆', labelEn: 'Accomplished', labelBn: 'সফল অনুভব' },
+];
+
+export const SOCIAL_STORY_GRADIENTS: { id: string; label: string; css: string }[] = [
+  { id: 'aurora', label: 'Aurora', css: 'linear-gradient(135deg, #1d4ed8 0%, #6366f1 55%, #06b6d4 100%)' },
+  { id: 'midnight', label: 'Midnight', css: 'linear-gradient(145deg, #0f172a 0%, #1e293b 50%, #312e81 100%)' },
+  { id: 'emerald', label: 'Emerald', css: 'linear-gradient(135deg, #065f46 0%, #059669 50%, #0ea5e9 100%)' },
+  { id: 'amber', label: 'Amber Dusk', css: 'linear-gradient(135deg, #b45309 0%, #d97706 50%, #e11d48 100%)' },
+  { id: 'plum', label: 'Plum Glow', css: 'linear-gradient(135deg, #581c87 0%, #7c3aed 55%, #db2777 100%)' },
+];
+
+export function makeSocialHandle(displayName: string, uid: string): string {
+  const clean = (displayName || 'scholar')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 20);
+  const suffix = uid.slice(0, 4).toLowerCase().replace(/[^a-z0-9]/g, 'x');
+  return `${clean || 'scholar'}_${suffix}`;
+}
+
+export function extractHashtags(text: string): string[] {
+  const matches = text.match(/#[a-zA-Z0-9_\u0980-\u09FF]{2,36}/g) || [];
+  const uniq = new Set<string>();
+  for (const m of matches) {
+    uniq.add(m.slice(1).toLowerCase());
+    if (uniq.size >= 12) break;
+  }
+  return Array.from(uniq);
+}
+
+export function extractMentions(text: string): string[] {
+  const matches = text.match(/@[a-zA-Z0-9_]{2,36}/g) || [];
+  const uniq = new Set<string>();
+  for (const m of matches) {
+    uniq.add(m.slice(1).toLowerCase());
+    if (uniq.size >= 12) break;
+  }
+  return Array.from(uniq);
+}
+
+export function sanitizeHttpUrl(rawUrl: string): string {
+  const clean = rawUrl.trim().slice(0, 1200);
+  if (!clean) return '';
+  if (/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(clean)) {
+    return clean;
+  }
+  return '';
+}
 
 export function validateCommunitySubmission(
   text: string,

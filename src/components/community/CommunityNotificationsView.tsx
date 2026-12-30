@@ -1,13 +1,19 @@
 import React from 'react';
 import {
+  AtSign,
   Award,
   Bell,
   BellOff,
   CheckCheck,
+  Heart,
   HelpCircle,
+  MessageCircle,
   MessageSquare,
+  Share2,
   SlidersHorizontal,
   Target,
+  UserCheck,
+  UserPlus,
   Users,
 } from 'lucide-react';
 import type {
@@ -44,19 +50,40 @@ export const CommunityNotificationsView: React.FC<CommunityNotificationsViewProp
   const unreadCount = notifications.filter((n) => !n.read).length;
 
   const prefItems: { key: keyof CommunityNotificationPrefs; labelEn: string; labelBn: string }[] = [
+    { key: 'friendRequests', labelEn: 'Friend requests & accepted friends', labelBn: 'ফ্রেন্ড রিকোয়েস্ট ও বন্ধু গ্রহণ' },
+    { key: 'reactions', labelEn: 'Likes & post reactions', labelBn: 'লাইক ও রিঅ্যাকশন' },
     { key: 'comments', labelEn: 'New comments on your posts', labelBn: 'আপনার পোস্টে নতুন মন্তব্য' },
-    { key: 'replies', labelEn: 'Replies to your comments & answers', labelBn: 'আপনার মন্তব্য বা উত্তরে রিপ্লাই' },
-    { key: 'helpfulAnswers', labelEn: 'Helpful answer recognitions', labelBn: 'উত্তর "সহায়ক" হিসেবে চিহ্নিত হলে' },
-    { key: 'groupActivities', labelEn: 'Study group activities', labelBn: 'স্টাডি গ্রুপের নতুন কার্যক্রম' },
+    { key: 'replies', labelEn: 'Replies to comments, stories & answers', labelBn: 'মন্তব্য বা স্টোরিতে রিপ্লাই' },
+    { key: 'mentions', labelEn: '@Mentions in posts & comments', labelBn: '@মেনশন নোটিফিকেশন' },
+    { key: 'shares', labelEn: 'Post shares to timeline or groups', labelBn: 'পোস্ট শেয়ার' },
+    { key: 'messages', labelEn: 'Direct & group chat messages', labelBn: 'মেসেঞ্জার চ্যাট মেসেজ' },
+    { key: 'helpfulAnswers', labelEn: 'Helpful answer recognitions', labelBn: 'উত্তর "সহায়ক" চিহ্নিত হলে' },
+    { key: 'groupActivities', labelEn: 'Group join & activity updates', labelBn: 'গ্রুপের কার্যক্রম' },
     { key: 'challengeUpdates', labelEn: 'Challenge milestones & check-ins', labelBn: 'চ্যালেঞ্জ অগ্রগতি ও আপডেট' },
-    { key: 'achievements', labelEn: 'Community achievement badge unlocks', labelBn: 'নতুন অ্যাচিভমেন্ট ব্যাজ আনলক' },
+    { key: 'achievements', labelEn: 'Achievement badge unlocks', labelBn: 'নতুন ব্যাজ আনলক' },
   ];
 
   const iconForKind = (kind: CommunityNotification['kind']) => {
-    if (kind === 'helpful') return <HelpCircle className="w-4 h-4" style={{ color: 'var(--fm-green)' }} />;
-    if (kind === 'group') return <Users className="w-4 h-4" style={{ color: 'var(--fm-cyan)' }} />;
-    if (kind === 'challenge') return <Target className="w-4 h-4" style={{ color: 'var(--fm-gold)' }} />;
-    if (kind === 'achievement') return <Award className="w-4 h-4" style={{ color: 'var(--fm-gold)' }} />;
+    if (kind === 'friend_request' || kind === 'friend_accepted')
+      return <UserPlus className="w-4 h-4" style={{ color: 'var(--fm-accent)' }} />;
+    if (kind === 'follow')
+      return <UserCheck className="w-4 h-4" style={{ color: 'var(--fm-cyan)' }} />;
+    if (kind === 'like' || kind === 'reaction')
+      return <Heart className="w-4 h-4" style={{ color: '#ef4444' }} />;
+    if (kind === 'mention')
+      return <AtSign className="w-4 h-4" style={{ color: 'var(--fm-gold)' }} />;
+    if (kind === 'share')
+      return <Share2 className="w-4 h-4" style={{ color: 'var(--fm-green)' }} />;
+    if (kind === 'message')
+      return <MessageCircle className="w-4 h-4" style={{ color: 'var(--fm-accent)' }} />;
+    if (kind === 'helpful')
+      return <HelpCircle className="w-4 h-4" style={{ color: 'var(--fm-green)' }} />;
+    if (kind === 'group')
+      return <Users className="w-4 h-4" style={{ color: 'var(--fm-cyan)' }} />;
+    if (kind === 'challenge')
+      return <Target className="w-4 h-4" style={{ color: 'var(--fm-gold)' }} />;
+    if (kind === 'achievement')
+      return <Award className="w-4 h-4" style={{ color: 'var(--fm-gold)' }} />;
     return <MessageSquare className="w-4 h-4" style={{ color: 'var(--fm-accent)' }} />;
   };
 
@@ -72,7 +99,7 @@ export const CommunityNotificationsView: React.FC<CommunityNotificationsViewProp
               <Bell className="w-4 h-4" style={{ color: 'var(--fm-gold)' }} />
             )}
             <h2 className="font-display text-base font-extrabold" style={{ color: 'var(--fm-text)' }}>
-              {isBn ? 'কমিউনিটি নোটিফিকেশন' : 'Community Notifications'}
+              {isBn ? 'নোটিফিকেশন সেন্টার' : 'Notifications'}
             </h2>
             <span className="text-xs tabular-nums" style={{ color: 'var(--fm-muted)' }}>
               · {unreadCount} {isBn ? 'অপঠিত' : 'unread'}
@@ -101,10 +128,10 @@ export const CommunityNotificationsView: React.FC<CommunityNotificationsViewProp
               {focusSessionBlockingActive
                 ? isBn
                   ? 'সক্রিয় ফোকাস সেশন চলছে — পড়ার সময় পপআপ নোটিফিকেশন ব্লক রাখা হয়েছে।'
-                  : 'Active Study Session Blocking is on — distracting alerts are suppressed while you focus.'
+                  : 'Active Study Session Blocking is on — alerts are muted while you focus.'
                 : isBn
                   ? 'কোয়ায়েট মোড চালু আছে — সব কমিউনিটি অ্যালার্ট নীরব রাখা হয়েছে।'
-                  : 'Quiet Mode is enabled — non-urgent community alerts are muted.'}
+                  : 'Quiet Mode is enabled — non-urgent social alerts are muted.'}
             </span>
           </div>
         )}
@@ -114,8 +141,8 @@ export const CommunityNotificationsView: React.FC<CommunityNotificationsViewProp
             <Bell className="w-6 h-6 mx-auto" style={{ color: 'var(--fm-muted)' }} />
             <p className="text-xs" style={{ color: 'var(--fm-muted)' }}>
               {isBn
-                ? 'এখনো কোনো কমিউনিটি নোটিফিকেশন আসেনি।'
-                : 'No community notifications yet. Answers, replies, and badge unlocks appear here.'}
+                ? 'এখনো কোনো নোটিফিকেশন আসেনি। ফ্রেন্ড রিকোয়েস্ট, রিঅ্যাকশন, কমেন্ট ও মেসেজ এখানে দেখা যাবে।'
+                : 'No notifications yet. Friend requests, reactions, comments, shares, and messages appear here.'}
             </p>
           </div>
         ) : (
@@ -150,7 +177,7 @@ export const CommunityNotificationsView: React.FC<CommunityNotificationsViewProp
                     }}
                     className="fm-btn-secondary px-2.5 py-1 text-[11px] font-semibold cursor-pointer whitespace-nowrap"
                   >
-                    {isBn ? 'দেখুন' : 'Open'}
+                    {isBn ? 'খুলুন' : 'Open'}
                   </button>
                 </div>
               </div>
@@ -197,7 +224,7 @@ export const CommunityNotificationsView: React.FC<CommunityNotificationsViewProp
               <span style={{ color: 'var(--fm-muted)' }}>{isBn ? item.labelBn : item.labelEn}</span>
               <input
                 type="checkbox"
-                checked={Boolean(prefs[item.key])}
+                checked={prefs[item.key] !== false}
                 onChange={(e) => void onUpdatePrefs({ ...prefs, [item.key]: e.target.checked })}
               />
             </label>

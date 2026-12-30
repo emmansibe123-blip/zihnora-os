@@ -1,16 +1,31 @@
 import React, { useMemo, useState } from 'react';
+import type { User } from 'firebase/auth';
 import {
   Bookmark,
+  Check,
+  Copy,
   CornerDownRight,
+  Edit3,
+  ExternalLink,
   Flag,
+  Globe,
+  Hash,
   Heart,
-  MessageSquare,
+  Lock,
+  MessageCircle,
+  MoreHorizontal,
   Pin,
   Search,
   Send,
+  Share2,
   ShieldAlert,
+  ThumbsUp,
   Trash2,
+  UserCheck,
+  Users,
   UserX,
+  VolumeX,
+  X,
 } from 'lucide-react';
 import type {
   CommunityComment,
@@ -19,84 +34,200 @@ import type {
   CommunityProfile,
   CommunityReaction,
   Language,
+  SocialGroup,
+  SocialMediaAttachment,
+  SocialPollOption,
+  SocialPollVote,
+  SocialPostAudience,
+  SocialPostType,
+  SocialReactionKind,
+  SocialStory,
 } from '../../types';
-import { COMMUNITY_CATEGORIES, validateCommunitySubmission } from '../../data/communityData';
+import {
+  COMMUNITY_CATEGORIES,
+  extractHashtags,
+  extractMentions,
+  sanitizeHttpUrl,
+  SOCIAL_REACTIONS,
+  validateCommunitySubmission,
+} from '../../data/communityData';
+import { SocialMediaImage, SocialMediaVideo } from '../../socialMedia';
+import { MediaViewerModal } from './MediaViewerModal';
+import { SocialStoriesBar } from './SocialStoriesBar';
+import { SocialPostComposer } from './SocialPostComposer';
 
 interface CommunityFeedViewProps {
   language: Language;
+  fbUser: User | null;
   isSignedIn: boolean;
   isAdmin: boolean;
   currentUid: string | null;
+  myProfile: CommunityProfile;
   todayFocusMinutes: number;
   streakDays: number;
   posts: CommunityPost[];
+  allPostsForShareLookup?: CommunityPost[];
   comments: CommunityComment[];
   reactions: CommunityReaction[];
+  pollVotes: SocialPollVote[];
+  stories: SocialStory[];
+  groups: SocialGroup[];
+  friendUids: string[];
+  followingUids: string[];
   bookmarkedPostIds: string[];
   blockedUserIds: string[];
+  mutedUserIds: string[];
   publicProfiles: CommunityProfile[];
+  initialHashtagFilter?: string;
+  hideStories?: boolean;
+  fixedGroupId?: string;
+  fixedSubject?: string;
+  onRequestSignIn: () => void;
+  onStatusToast: (msg: string) => void;
   onCreatePost: (payload: {
     category: CommunityPostCategory;
     subject: string;
-    groupId: 'none';
+    groupId: string;
+    postType: SocialPostType;
+    audience: SocialPostAudience;
+    feeling?: string;
     title: string;
     content: string;
+    mediaItems?: SocialMediaAttachment[];
+    linkUrl?: string;
+    linkTitle?: string;
+    pollOptions?: SocialPollOption[];
+    hashtags?: string[];
+    mentions?: string[];
+    sharedPostId?: string;
     achievementSummary?: string;
   }) => Promise<void>;
+  onUpdatePost: (
+    postId: string,
+    payload: {
+      title: string;
+      content: string;
+      audience: SocialPostAudience;
+      feeling?: string;
+      hashtags?: string[];
+      mentions?: string[];
+    }
+  ) => Promise<void>;
   onDeletePost: (postId: string) => Promise<void>;
-  onToggleLike: (post: CommunityPost, currentlyLiked: boolean) => Promise<void>;
+  onSetReaction: (
+    targetType: 'post' | 'comment' | 'answer' | 'story',
+    targetId: string,
+    targetAuthorUid: string,
+    nextReaction: SocialReactionKind | null,
+    excerpt: string
+  ) => Promise<void>;
+  onVotePoll: (postId: string, optionId: string) => Promise<void>;
   onToggleBookmark: (postId: string) => Promise<void>;
   onCreateComment: (post: CommunityPost, parentCommentId: string, body: string) => Promise<void>;
-  onReportItem: (targetType: 'post' | 'comment', targetId: string, targetAuthorUid: string, excerpt: string, reason: string) => Promise<void>;
+  onEditComment: (commentId: string, body: string) => Promise<void>;
+  onDeleteComment: (commentId: string) => Promise<void>;
+  onReportItem: (
+    targetType: 'post' | 'comment',
+    targetId: string,
+    targetAuthorUid: string,
+    excerpt: string,
+    reason: string
+  ) => Promise<void>;
   onBlockUser: (targetUid: string) => Promise<void>;
+  onMuteUser: (targetUid: string) => Promise<void>;
   onTogglePinPost: (postId: string, nextPinned: boolean) => Promise<void>;
   onOpenAuthorProfile: (uid: string, fallbackName: string) => void;
 }
 
+function formatRelativeTime(ts: number, isBn: boolean): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return isBn ? 'এইমাত্র' : 'Just now';
+  if (diffSec < 3600) {
+    const m = Math.floor(diffSec / 60);
+    return isBn ? `${m} মি.` : `${m}m`;
+  }
+  if (diffSec < 86400) {
+    const h = Math.floor(diffSec / 3600);
+    return isBn ? `${h} ঘ.` : `${h}h`;
+  }
+  const d = Math.floor(diffSec / 86400);
+  if (d <= 7) return isBn ? `${d} দিন` : `${d}d`;
+  return new Date(ts).toLocaleDateString();
+}
+
 export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
   language,
+  fbUser,
   isSignedIn,
   isAdmin,
   currentUid,
+  myProfile,
   todayFocusMinutes,
   streakDays,
   posts,
+  allPostsForShareLookup,
   comments,
   reactions,
+  pollVotes,
+  stories,
+  groups,
+  friendUids,
+  followingUids,
   bookmarkedPostIds,
   blockedUserIds,
+  mutedUserIds,
+  initialHashtagFilter = '',
+  hideStories = false,
+  fixedGroupId = 'none',
+  fixedSubject,
+  onRequestSignIn,
+  onStatusToast,
   onCreatePost,
+  onUpdatePost,
   onDeletePost,
-  onToggleLike,
+  onSetReaction,
+  onVotePoll,
   onToggleBookmark,
   onCreateComment,
+  onEditComment,
+  onDeleteComment,
   onReportItem,
   onBlockUser,
+  onMuteUser,
   onTogglePinPost,
   onOpenAuthorProfile,
 }) => {
   const isBn = language === 'bn';
-  const [selectedCategory, setSelectedCategory] = useState<'All' | 'Bookmarked' | CommunityPostCategory>('All');
+  const [feedFilter, setFeedFilter] = useState<'All' | 'Connections' | 'Bookmarked' | CommunityPostCategory>('All');
+  const [hashtagFilter, setHashtagFilter] = useState(initialHashtagFilter.toLowerCase());
   const [searchQuery, setSearchQuery] = useState('');
-  const [composerOpen, setComposerOpen] = useState(false);
 
-  // Composer state
-  const [category, setCategory] = useState<CommunityPostCategory>('Academic Discussion');
-  const [subject, setSubject] = useState('Physics');
-  const [title, setTitle] = useState('');
-  const [content, setContent] = useState('');
-  const [attachAchievement, setAttachAchievement] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [lastPostAt, setLastPostAt] = useState(0);
+  // Menu, edit, share, media viewer, reaction picker, comments & report states
+  const [openMenuPostId, setOpenMenuPostId] = useState<string | null>(null);
+  const [editingPost, setEditingPost] = useState<CommunityPost | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editContent, setEditContent] = useState('');
+  const [editAudience, setEditAudience] = useState<SocialPostAudience>('public');
 
-  // Comment & reply state
+  const [reactionPickerPostId, setReactionPickerPostId] = useState<string | null>(null);
   const [expandedCommentsPostId, setExpandedCommentsPostId] = useState<string | null>(null);
   const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
   const [replyingTo, setReplyingTo] = useState<{ postId: string; commentId: string; authorName: string } | null>(null);
+  const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
+  const [editingCommentBody, setEditingCommentBody] = useState('');
   const [lastCommentAt, setLastCommentAt] = useState(0);
 
-  // Report modal state
+  const [viewerState, setViewerState] = useState<{
+    items: SocialMediaAttachment[];
+    index: number;
+    title: string;
+  } | null>(null);
+
+  const [sharingPost, setSharingPost] = useState<CommunityPost | null>(null);
+  const [shareCaption, setShareCaption] = useState('');
+  const [shareGroupId, setShareGroupId] = useState('none');
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
   const [reportingTarget, setReportingTarget] = useState<{
     type: 'post' | 'comment';
     id: string;
@@ -105,313 +236,520 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
   } | null>(null);
   const [reportReason, setReportReason] = useState('');
 
+  const lookupSource = allPostsForShareLookup || posts;
+  const postsById = useMemo(() => {
+    const m = new Map<string, CommunityPost>();
+    lookupSource.forEach((p) => m.set(p.id, p));
+    return m;
+  }, [lookupSource]);
+
+  const connectionsSet = useMemo(
+    () => new Set([...friendUids, ...followingUids, ...(currentUid ? [currentUid] : [])]),
+    [friendUids, followingUids, currentUid]
+  );
+
   const visiblePosts = useMemo(() => {
-    const blockedSet = new Set(blockedUserIds);
+    const blockedSet = new Set([...blockedUserIds, ...mutedUserIds]);
     const q = searchQuery.trim().toLowerCase();
+
     return posts.filter((p) => {
-      if (p.groupId !== 'none') return false; // Group-specific posts appear in Study Groups
+      if (fixedGroupId !== 'none') {
+        if (p.groupId !== fixedGroupId) return false;
+      } else if (p.groupId !== 'none' && feedFilter === 'Connections') {
+        // Allow connected posts in feed
+      } else if (p.groupId !== 'none' && !groups.some((g) => g.id === p.groupId)) {
+        // Subject group posts stay inside Study Groups unless user explicitly searches/views group
+        return false;
+      }
+
       if (blockedSet.has(p.authorUid)) return false;
-      if (selectedCategory === 'Bookmarked' && !bookmarkedPostIds.includes(p.id)) return false;
-      if (selectedCategory !== 'All' && selectedCategory !== 'Bookmarked' && p.category !== selectedCategory) return false;
+      if (feedFilter === 'Bookmarked' && !bookmarkedPostIds.includes(p.id)) return false;
+      if (feedFilter === 'Connections' && !connectionsSet.has(p.authorUid)) return false;
+      if (
+        feedFilter !== 'All' &&
+        feedFilter !== 'Connections' &&
+        feedFilter !== 'Bookmarked' &&
+        p.category !== feedFilter
+      ) {
+        return false;
+      }
+      if (hashtagFilter) {
+        const tags = (p.hashtags || []).map((t) => t.toLowerCase());
+        if (!tags.includes(hashtagFilter) && !p.content.toLowerCase().includes(`#${hashtagFilter}`)) {
+          return false;
+        }
+      }
       if (q) {
         return (
           p.title.toLowerCase().includes(q) ||
           p.content.toLowerCase().includes(q) ||
           p.subject.toLowerCase().includes(q) ||
-          p.authorName.toLowerCase().includes(q)
+          p.authorName.toLowerCase().includes(q) ||
+          (p.hashtags || []).some((h) => h.toLowerCase().includes(q))
         );
       }
       return true;
     });
-  }, [posts, blockedUserIds, selectedCategory, bookmarkedPostIds, searchQuery]);
+  }, [
+    posts,
+    fixedGroupId,
+    blockedUserIds,
+    mutedUserIds,
+    feedFilter,
+    bookmarkedPostIds,
+    connectionsSet,
+    hashtagFilter,
+    searchQuery,
+    groups,
+  ]);
 
-  const handleSubmitPost = async (e: React.FormEvent) => {
+  const reactionsByTarget = useMemo(() => {
+    const m = new Map<string, CommunityReaction[]>();
+    reactions.forEach((r) => {
+      const k = `${r.targetType}:${r.targetId}`;
+      const list = m.get(k) || [];
+      list.push(r);
+      m.set(k, list);
+    });
+    return m;
+  }, [reactions]);
+
+  const shareCountMap = useMemo(() => {
+    const m = new Map<string, number>();
+    lookupSource.forEach((p) => {
+      if (p.sharedPostId) {
+        m.set(p.sharedPostId, (m.get(p.sharedPostId) || 0) + 1);
+      }
+    });
+    return m;
+  }, [lookupSource]);
+
+  const pollVotesByPost = useMemo(() => {
+    const m = new Map<string, SocialPollVote[]>();
+    pollVotes.forEach((v) => {
+      const arr = m.get(v.postId) || [];
+      arr.push(v);
+      m.set(v.postId, arr);
+    });
+    return m;
+  }, [pollVotes]);
+
+  const commentsByPost = useMemo(() => {
+    const m = new Map<string, CommunityComment[]>();
+    comments.forEach((c) => {
+      if (c.targetType !== 'post') return;
+      const arr = m.get(c.targetId) || [];
+      arr.push(c);
+      m.set(c.targetId, arr);
+    });
+    return m;
+  }, [comments]);
+
+  const handleSavePostEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setErrorMsg(null);
-    if (!isSignedIn) {
-      setErrorMsg(isBn ? 'পোস্ট করতে Google দিয়ে সাইন-ইন করুন।' : 'Please sign in with Google to publish a post.');
-      return;
-    }
-    const titleCheck = validateCommunitySubmission(title, 4, lastPostAt, 8000, isBn);
-    if (!titleCheck.ok) {
-      setErrorMsg(titleCheck.error || null);
-      return;
-    }
-    const bodyCheck = validateCommunitySubmission(content, 10, lastPostAt, 8000, isBn);
-    if (!bodyCheck.ok) {
-      setErrorMsg(bodyCheck.error || null);
-      return;
-    }
-
-    setSubmitting(true);
-    try {
-      const achievementSummary = attachAchievement
-        ? isBn
-          ? `আজ ${todayFocusMinutes} মিনিট ফোকাস · ${streakDays} দিনের স্ট্রিক`
-          : `${todayFocusMinutes}m focused today · ${streakDays}d study streak`
-        : undefined;
-      await onCreatePost({
-        category,
-        subject,
-        groupId: 'none',
-        title: title.trim(),
-        content: content.trim(),
-        achievementSummary,
-      });
-      setLastPostAt(Date.now());
-      setTitle('');
-      setContent('');
-      setAttachAchievement(false);
-      setComposerOpen(false);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to post');
-    } finally {
-      setSubmitting(false);
-    }
+    if (!editingPost) return;
+    await onUpdatePost(editingPost.id, {
+      title: editTitle,
+      content: editContent,
+      audience: editAudience,
+      feeling: editingPost.feeling,
+      hashtags: extractHashtags(`${editTitle} ${editContent}`),
+      mentions: extractMentions(`${editTitle} ${editContent}`),
+    });
+    setEditingPost(null);
+    onStatusToast(isBn ? 'পোস্ট আপডেট হয়েছে।' : 'Post updated.');
   };
 
   const handleSubmitComment = async (post: CommunityPost) => {
-    const draftKey = replyingTo?.postId === post.id ? replyingTo.commentId : post.id;
-    const raw = (commentDrafts[draftKey] || '').trim();
-    const check = validateCommunitySubmission(raw, 2, lastCommentAt, 4000, isBn);
-    if (!check.ok) {
-      setErrorMsg(check.error || null);
+    if (!isSignedIn) {
+      onRequestSignIn();
       return;
     }
-    setErrorMsg(null);
-    await onCreateComment(post, replyingTo?.postId === post.id ? replyingTo.commentId : '', raw);
-    setLastCommentAt(Date.now());
-    setCommentDrafts((prev) => ({ ...prev, [draftKey]: '' }));
+    const draft = (commentDrafts[post.id] || '').trim();
+    const check = validateCommunitySubmission(draft, 2, lastCommentAt, 4000, isBn);
+    if (!check.ok) {
+      onStatusToast(check.error || 'Invalid comment.');
+      return;
+    }
+    const parentId =
+      replyingTo && replyingTo.postId === post.id ? replyingTo.commentId : '';
+    await onCreateComment(post, parentId, draft);
+    setCommentDrafts((prev) => ({ ...prev, [post.id]: '' }));
     setReplyingTo(null);
+    setLastCommentAt(Date.now());
+  };
+
+  const handleShareToTimelineOrGroup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!sharingPost) return;
+    if (!isSignedIn) {
+      onRequestSignIn();
+      return;
+    }
+    const targetGroup = groups.find((g) => g.id === shareGroupId);
+    await onCreatePost({
+      category: sharingPost.category,
+      subject: sharingPost.subject || 'General',
+      groupId: shareGroupId,
+      postType: 'shared',
+      audience: 'public',
+      title: '',
+      content:
+        shareCaption.trim() ||
+        (targetGroup
+          ? `Shared to ${targetGroup.name}`
+          : isBn
+            ? 'এই পোস্টটি শেয়ার করেছেন'
+            : 'Shared a post'),
+      sharedPostId: sharingPost.sharedPostId || sharingPost.id,
+      hashtags: extractHashtags(shareCaption),
+      mentions: extractMentions(shareCaption),
+    });
+    setSharingPost(null);
+    setShareCaption('');
+    setShareGroupId('none');
+    onStatusToast(isBn ? 'পোস্ট শেয়ার করা হয়েছে!' : 'Post shared!');
+  };
+
+  const handleCopyPostLink = async (post: CommunityPost) => {
+    const url = `${window.location.origin}${window.location.pathname}#social-post-${post.id}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedId(post.id);
+      window.setTimeout(() => setCopiedId(null), 2000);
+      onStatusToast(isBn ? 'পোস্ট লিংক কপি হয়েছে!' : 'Post link copied to clipboard.');
+    } catch {
+      onStatusToast(url);
+    }
+  };
+
+  const handleSubmitReport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reportingTarget || reportReason.trim().length < 3) return;
+    await onReportItem(
+      reportingTarget.type,
+      reportingTarget.id,
+      reportingTarget.authorUid,
+      reportingTarget.excerpt,
+      reportReason.trim()
+    );
+    setReportingTarget(null);
+    setReportReason('');
+  };
+
+  const renderAudienceIcon = (aud?: SocialPostAudience) => {
+    if (aud === 'friends') return <span title="Friends only" className="inline-flex"><Users className="w-3 h-3" /></span>;
+    if (aud === 'followers') return <span title="Followers" className="inline-flex"><UserCheck className="w-3 h-3" /></span>;
+    if (aud === 'only_me') return <span title="Only me" className="inline-flex"><Lock className="w-3 h-3" /></span>;
+    return <span title="Public" className="inline-flex"><Globe className="w-3 h-3" /></span>;
+  };
+
+  const renderFormattedContent = (text: string) => {
+    const parts = text.split(/(#[a-zA-Z0-9_\u0980-\u09FF]{2,36}|@[a-zA-Z0-9_]{2,36})/g);
+    return parts.map((part, i) => {
+      if (part.startsWith('#') && part.length > 2) {
+        const tag = part.slice(1).toLowerCase();
+        return (
+          <button
+            key={i}
+            type="button"
+            onClick={() => setHashtagFilter(tag)}
+            className="font-semibold hover:underline cursor-pointer"
+            style={{ color: 'var(--fm-cyan)' }}
+          >
+            {part}
+          </button>
+        );
+      }
+      if (part.startsWith('@') && part.length > 2) {
+        return (
+          <span key={i} className="font-semibold" style={{ color: 'var(--fm-accent)' }}>
+            {part}
+          </span>
+        );
+      }
+      return <React.Fragment key={i}>{part}</React.Fragment>;
+    });
+  };
+
+  const renderMediaGrid = (post: CommunityPost) => {
+    const items = post.mediaItems || [];
+    if (items.length === 0) return null;
+
+    const videos = items.filter((m) => m.kind === 'video');
+    const photos = items.filter((m) => m.kind === 'image');
+
+    return (
+      <div className="space-y-2">
+        {videos.map((v, idx) => (
+          <div
+            key={v.id || idx}
+            className="rounded-xl overflow-hidden border bg-black"
+            style={{ borderColor: 'var(--fm-line)' }}
+          >
+            <SocialMediaVideo
+              src={v.url}
+              thumbSrc={v.thumbUrl}
+              controls
+              className="w-full max-h-[420px] object-contain"
+            />
+          </div>
+        ))}
+
+        {photos.length === 1 && (
+          <button
+            type="button"
+            onClick={() =>
+              setViewerState({ items: photos, index: 0, title: post.title || post.authorName })
+            }
+            className="w-full rounded-xl overflow-hidden border cursor-pointer block bg-black/10"
+            style={{ borderColor: 'var(--fm-line)' }}
+          >
+            <SocialMediaImage
+              src={photos[0].url}
+              alt={photos[0].name || 'Post photo'}
+              className="w-full max-h-[460px] object-cover hover:opacity-95 transition-opacity"
+            />
+          </button>
+        )}
+
+        {photos.length > 1 && (
+          <div className="grid grid-cols-2 gap-1.5">
+            {photos.slice(0, 4).map((photo, idx) => {
+              const remaining = photos.length - 4;
+              const isLastOverflow = idx === 3 && remaining > 0;
+              return (
+                <button
+                  key={photo.id || idx}
+                  type="button"
+                  onClick={() =>
+                    setViewerState({ items: photos, index: idx, title: post.title || post.authorName })
+                  }
+                  className={`relative rounded-xl overflow-hidden border cursor-pointer ${
+                    photos.length === 3 && idx === 0 ? 'col-span-2 h-60' : 'h-48'
+                  }`}
+                  style={{ borderColor: 'var(--fm-line)' }}
+                >
+                  <SocialMediaImage
+                    src={photo.url}
+                    alt={photo.name || `Photo ${idx + 1}`}
+                    className="w-full h-full object-cover"
+                  />
+                  {isLastOverflow && (
+                    <div className="absolute inset-0 bg-black/55 flex items-center justify-center text-white font-display text-xl font-extrabold">
+                      +{remaining + 1}
+                    </div>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
   };
 
   return (
-    <div className="space-y-5">
-      {/* Toolbar: Search + Create Post */}
-      <div className="fm-card p-4 space-y-3.5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <div className="space-y-4">
+      {/* 24h Stories Row */}
+      {!hideStories && (
+        <SocialStoriesBar
+          language={language}
+          fbUser={fbUser}
+          isAdmin={isAdmin}
+          myProfile={myProfile}
+          stories={stories}
+          onRequestSignIn={onRequestSignIn}
+          onStatusToast={onStatusToast}
+        />
+      )}
+
+      {/* Facebook-style Post Composer */}
+      <SocialPostComposer
+        language={language}
+        fbUser={fbUser}
+        myProfile={myProfile}
+        todayFocusMinutes={todayFocusMinutes}
+        streakDays={streakDays}
+        fixedGroupId={fixedGroupId}
+        fixedSubject={fixedSubject}
+        onRequestSignIn={onRequestSignIn}
+        onPublishPost={onCreatePost}
+      />
+
+      {/* Filter & Search Bar */}
+      <div
+        className="fm-card p-3 sm:p-4 space-y-3"
+        style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
+      >
+        <div className="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center justify-between">
           <div className="relative flex-1">
-            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--fm-muted)' }} />
+            <Search
+              className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2"
+              style={{ color: 'var(--fm-muted)' }}
+            />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={isBn ? 'ফিড পোস্ট, বিষয় বা শিক্ষার্থীর নাম খুঁজুন...' : 'Search feed posts, subjects, or authors...'}
-              className="w-full pl-9 pr-3 py-2 rounded-xl border text-xs outline-none"
-              style={{
-                background: 'var(--fm-input)',
-                borderColor: 'var(--fm-line)',
-                color: 'var(--fm-text)',
-              }}
-            />
-          </div>
-          <button
-            type="button"
-            onClick={() => setComposerOpen((v) => !v)}
-            className="fm-btn-primary px-4 py-2 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <Send className="w-3.5 h-3.5" />
-            <span>{composerOpen ? (isBn ? 'বন্ধ করুন' : 'Close Composer') : isBn ? 'নতুন পোস্ট লিখুন' : 'Create Post'}</span>
-          </button>
-        </div>
-
-        {/* Category filter bar */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-          <button
-            type="button"
-            onClick={() => setSelectedCategory('All')}
-            className="px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-colors"
-            style={{
-              background: selectedCategory === 'All' ? 'var(--fm-accent-soft)' : 'var(--fm-surface-2)',
-              color: selectedCategory === 'All' ? 'var(--fm-accent)' : 'var(--fm-muted)',
-              border: selectedCategory === 'All' ? '1px solid var(--fm-accent)' : '1px solid var(--fm-line)',
-            }}
-          >
-            {isBn ? 'সব পোস্ট' : 'All Posts'}
-          </button>
-          {COMMUNITY_CATEGORIES.map((cat) => {
-            const active = selectedCategory === cat.id;
-            return (
-              <button
-                key={cat.id}
-                type="button"
-                onClick={() => setSelectedCategory(cat.id)}
-                className="px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-colors"
-                style={{
-                  background: active ? 'var(--fm-accent-soft)' : 'var(--fm-surface-2)',
-                  color: active ? 'var(--fm-accent)' : 'var(--fm-muted)',
-                  border: active ? '1px solid var(--fm-accent)' : '1px solid var(--fm-line)',
-                }}
-              >
-                {isBn ? cat.labelBn : cat.labelEn}
-              </button>
-            );
-          })}
-          <button
-            type="button"
-            onClick={() => setSelectedCategory('Bookmarked')}
-            className="px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
-            style={{
-              background: selectedCategory === 'Bookmarked' ? 'var(--fm-accent-soft)' : 'var(--fm-surface-2)',
-              color: selectedCategory === 'Bookmarked' ? 'var(--fm-gold)' : 'var(--fm-muted)',
-              border: selectedCategory === 'Bookmarked' ? '1px solid var(--fm-gold)' : '1px solid var(--fm-line)',
-            }}
-          >
-            <Bookmark className="w-3.5 h-3.5" />
-            <span>{isBn ? 'সংরক্ষিত' : 'Saved'} ({bookmarkedPostIds.length})</span>
-          </button>
-        </div>
-      </div>
-
-      {errorMsg && (
-        <div
-          className="p-3 rounded-xl border text-xs flex items-center gap-2"
-          style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-red)', color: 'var(--fm-red)' }}
-        >
-          <ShieldAlert className="w-4 h-4 shrink-0" />
-          <span>{errorMsg}</span>
-        </div>
-      )}
-
-      {/* Composer Card */}
-      {composerOpen && (
-        <form onSubmit={handleSubmitPost} className="fm-card p-5 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <h3 className="font-display text-sm font-bold" style={{ color: 'var(--fm-text)' }}>
-              {isBn ? 'অর্থবহ একাডেমিক পোস্ট শেয়ার করুন' : 'Share an Academic Update or Resource'}
-            </h3>
-            <span className="text-[11px]" style={{ color: 'var(--fm-muted)' }}>
-              {isBn ? 'স্প্যাম ও অপ্রাসঙ্গিক লেখা নিষিদ্ধ' : 'Focused, constructive study content only'}
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--fm-muted)' }}>
-                {isBn ? 'ক্যাটাগরি' : 'Category'}
-              </label>
-              <select
-                value={category}
-                onChange={(e) => setCategory(e.target.value as CommunityPostCategory)}
-                className="w-full px-3 py-2 rounded-xl border text-xs outline-none"
-                style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-text)' }}
-              >
-                {COMMUNITY_CATEGORIES.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {isBn ? c.labelBn : c.labelEn}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--fm-muted)' }}>
-                {isBn ? 'বিষয় / টপিক' : 'Subject / Topic'}
-              </label>
-              <input
-                type="text"
-                value={subject}
-                onChange={(e) => setSubject(e.target.value)}
-                maxLength={60}
-                placeholder={isBn ? 'যেমন: পদার্থবিজ্ঞান, ক্যালকুলাস' : 'e.g. Physics, Calculus, Study Habit'}
-                className="w-full px-3 py-2 rounded-xl border text-xs outline-none"
-                style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-text)' }}
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--fm-muted)' }}>
-              {isBn ? 'শিরোনাম' : 'Headline'}
-            </label>
-            <input
-              type="text"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              maxLength={160}
-              required
-              placeholder={isBn ? 'সংক্ষিপ্ত ও স্পষ্ট শিরোনাম লিখুন...' : 'Write a concise, clear title...'}
-              className="w-full px-3 py-2 rounded-xl border text-xs outline-none"
-              style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-text)' }}
-            />
-          </div>
-
-          <div>
-            <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--fm-muted)' }}>
-              {isBn ? 'বিস্তারিত' : 'Details'}
-            </label>
-            <textarea
-              value={content}
-              onChange={(e) => setContent(e.target.value)}
-              rows={4}
-              maxLength={4000}
-              required
               placeholder={
-                isBn
-                  ? 'আপনার ধারণা, প্রশ্ন, টিপস বা অর্জনের অভিজ্ঞতা লিখুন...'
-                  : 'Explain your reflection, solution strategy, study tip, or resource...'
+                isBn ? 'পোস্ট, #হ্যাশট্যাগ বা লেখক খুঁজুন...' : 'Search posts, #hashtags, or people...'
               }
-              className="w-full px-3 py-2 rounded-xl border text-xs outline-none resize-y"
-              style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-text)' }}
+              className="fm-input w-full pl-9 pr-3 py-2 text-xs sm:text-sm"
             />
           </div>
 
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <label className="inline-flex items-center gap-2 text-xs cursor-pointer" style={{ color: 'var(--fm-muted)' }}>
-              <input
-                type="checkbox"
-                checked={attachAchievement}
-                onChange={(e) => setAttachAchievement(e.target.checked)}
-              />
-              <span>
-                {isBn
-                  ? `আজকের ফোকাস স্ট্যাটাস যুক্ত করুন (${todayFocusMinutes}m · ${streakDays} দিন)`
-                  : `Attach today's verified study stats (${todayFocusMinutes}m · ${streakDays}d streak)`}
-              </span>
-            </label>
-            <button
-              type="submit"
-              disabled={submitting || !isSignedIn}
-              className="fm-btn-primary px-5 py-2 text-xs font-bold cursor-pointer whitespace-nowrap disabled:opacity-50"
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { id: 'All', en: 'All Feed', bn: 'সব পোস্ট' },
+                { id: 'Connections', en: 'Friends & Following', bn: 'বন্ধু ও ফলোয়িং' },
+                { id: 'Bookmarked', en: 'Saved', bn: 'সংরক্ষিত' },
+              ] as const
+            ).map((tab) => {
+              const active = feedFilter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setFeedFilter(tab.id)}
+                  className="px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer"
+                  style={{
+                    background: active ? 'var(--fm-accent-soft)' : 'var(--fm-surface-2)',
+                    borderColor: active ? 'var(--fm-accent)' : 'var(--fm-line)',
+                    color: active ? 'var(--fm-accent)' : 'var(--fm-muted)',
+                  }}
+                >
+                  {isBn ? tab.bn : tab.en}
+                </button>
+              );
+            })}
+
+            <select
+              value={
+                feedFilter !== 'All' && feedFilter !== 'Connections' && feedFilter !== 'Bookmarked'
+                  ? feedFilter
+                  : ''
+              }
+              onChange={(e) =>
+                setFeedFilter((e.target.value as CommunityPostCategory) || 'All')
+              }
+              className="fm-input px-2.5 py-1.5 text-xs font-semibold"
+              aria-label="Filter by category"
             >
-              {submitting ? (isBn ? 'পোস্ট হচ্ছে...' : 'Publishing...') : isBn ? 'পোস্ট প্রকাশ করুন' : 'Publish Post'}
+              <option value="">{isBn ? 'ক্যাটাগরি...' : 'Category...'}</option>
+              {COMMUNITY_CATEGORIES.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {isBn ? c.labelBn : c.labelEn}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {hashtagFilter && (
+          <div className="flex items-center gap-2 text-xs">
+            <span style={{ color: 'var(--fm-muted)' }}>
+              {isBn ? 'ফিল্টারকৃত হ্যাশট্যাগ:' : 'Filtering by tag:'}
+            </span>
+            <button
+              type="button"
+              onClick={() => setHashtagFilter('')}
+              className="px-2.5 py-1 rounded-full border font-semibold inline-flex items-center gap-1 cursor-pointer"
+              style={{
+                background: 'var(--fm-accent-soft)',
+                borderColor: 'var(--fm-accent)',
+                color: 'var(--fm-accent)',
+              }}
+            >
+              <Hash className="w-3 h-3" />
+              {hashtagFilter}
+              <X className="w-3 h-3 ml-1" />
             </button>
           </div>
-        </form>
-      )}
+        )}
+      </div>
 
-      {/* Feed List */}
+      {/* Feed Cards */}
       {visiblePosts.length === 0 ? (
-        <div className="fm-card p-10 text-center space-y-2">
-          <MessageSquare className="w-7 h-7 mx-auto" style={{ color: 'var(--fm-muted)' }} />
-          <div className="text-sm font-semibold" style={{ color: 'var(--fm-text)' }}>
-            {isBn ? 'এই ফিল্টারে কোনো পোস্ট পাওয়া যায়নি' : 'No posts match this view yet'}
-          </div>
+        <div
+          className="fm-card p-8 text-center space-y-2"
+          style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
+        >
+          <p className="text-sm font-semibold" style={{ color: 'var(--fm-text)' }}>
+            {isBn ? 'এখনও কোনো পোস্ট দেখাচ্ছে না' : 'No posts match this view yet'}
+          </p>
           <p className="text-xs" style={{ color: 'var(--fm-muted)' }}>
             {isBn
-              ? 'উপরে "নতুন পোস্ট লিখুন" বাটনে ক্লিক করে আলোচনা শুরু করুন।'
-              : 'Use Create Post above to share a study insight, tip, or achievement.'}
+              ? 'উপরে প্রথম ছবি, ভিডিও, পোল বা স্টাডি আপডেট শেয়ার করুন!'
+              : 'Be the first to share a photo, video, poll, or study reflection above!'}
           </p>
         </div>
       ) : (
         <div className="space-y-4">
           {visiblePosts.map((post) => {
-            const postLikes = reactions.filter((r) => r.targetType === 'post' && r.targetId === post.id);
-            const likedByMe = Boolean(currentUid && postLikes.some((r) => r.uid === currentUid));
-            const bookmarked = bookmarkedPostIds.includes(post.id);
-            const postComments = comments.filter((c) => c.targetType === 'post' && c.targetId === post.id);
+            const postReacts = reactionsByTarget.get(`post:${post.id}`) || [];
+            const myReactionDoc = currentUid
+              ? postReacts.find((r) => r.uid === currentUid)
+              : undefined;
+            const myReactionKind = myReactionDoc?.reactionType || null;
+            const myReactionMeta = myReactionKind
+              ? SOCIAL_REACTIONS.find((rx) => rx.id === myReactionKind)
+              : null;
+
+            // Top reaction emojis present on post
+            const reactCounts = new Map<SocialReactionKind, number>();
+            postReacts.forEach((r) => {
+              const rk = r.reactionType || 'like';
+              reactCounts.set(rk, (reactCounts.get(rk) || 0) + 1);
+            });
+            const topReactionEmojis = Array.from(reactCounts.entries())
+              .sort((a, b) => b[1] - a[1])
+              .slice(0, 3)
+              .map(([rk]) => SOCIAL_REACTIONS.find((x) => x.id === rk)?.emoji || '👍');
+
+            const postComments = commentsByPost.get(post.id) || [];
             const topComments = postComments.filter((c) => !c.parentCommentId);
+            const repliesMap = new Map<string, CommunityComment[]>();
+            postComments
+              .filter((c) => Boolean(c.parentCommentId))
+              .forEach((c) => {
+                const arr = repliesMap.get(c.parentCommentId) || [];
+                arr.push(c);
+                repliesMap.set(c.parentCommentId, arr);
+              });
+
+            const votes = pollVotesByPost.get(post.id) || [];
+            const myVote = currentUid ? votes.find((v) => v.uid === currentUid) : undefined;
+            const sharedOriginal = post.sharedPostId ? postsById.get(post.sharedPostId) : undefined;
+            const postGroup =
+              post.groupId && post.groupId !== 'none'
+                ? groups.find((g) => g.id === post.groupId)
+                : undefined;
+
+            const isOwn = currentUid === post.authorUid;
+            const isBookmarked = bookmarkedPostIds.includes(post.id);
+            const sharesTotal = shareCountMap.get(post.id) || 0;
             const isCommentsOpen = expandedCommentsPostId === post.id;
-            const isOwnPost = Boolean(currentUid && post.authorUid === currentUid);
+            const safeExternalUrl = post.linkUrl ? sanitizeHttpUrl(post.linkUrl) : '';
 
             return (
-              <article key={post.id} className="fm-card p-5 space-y-3.5">
-                {/* Author & unboxed metadata header */}
+              <article
+                key={post.id}
+                id={`social-post-${post.id}`}
+                className="fm-card p-4 sm:p-5 space-y-3"
+                style={{
+                  background: 'var(--fm-surface)',
+                  borderColor: post.pinned ? 'var(--fm-gold)' : 'var(--fm-line)',
+                }}
+              >
+                {/* Header */}
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
                     <button
                       type="button"
                       onClick={() => onOpenAuthorProfile(post.authorUid, post.authorName)}
-                      className="w-9 h-9 rounded-full overflow-hidden border flex items-center justify-center font-bold text-xs shrink-0 cursor-pointer"
+                      className="w-10 h-10 rounded-full overflow-hidden border flex items-center justify-center font-display font-bold shrink-0 cursor-pointer"
                       style={{
                         background: 'var(--fm-accent-soft)',
                         borderColor: 'var(--fm-line)',
@@ -419,312 +757,754 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
                       }}
                     >
                       {post.authorAvatar ? (
-                        <img src={post.authorAvatar} alt={post.authorName} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                        <SocialMediaImage
+                          src={post.authorAvatar}
+                          alt={post.authorName}
+                          className="w-full h-full object-cover"
+                        />
                       ) : (
                         post.authorName.charAt(0).toUpperCase()
                       )}
                     </button>
+
                     <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5 text-sm">
                         <button
                           type="button"
                           onClick={() => onOpenAuthorProfile(post.authorUid, post.authorName)}
-                          className="text-xs font-bold hover:underline cursor-pointer truncate"
+                          className="font-bold hover:underline cursor-pointer truncate"
                           style={{ color: 'var(--fm-text)' }}
                         >
                           {post.authorName}
                         </button>
-                        <span className="text-xs" style={{ color: 'var(--fm-muted)' }}>·</span>
-                        <span className="text-xs font-semibold" style={{ color: 'var(--fm-cyan)' }}>
-                          {post.category}
-                        </span>
+                        {post.feeling && (
+                          <span className="text-xs font-medium" style={{ color: 'var(--fm-muted)' }}>
+                            · {post.feeling}
+                          </span>
+                        )}
+                        {postGroup && (
+                          <span className="text-xs font-semibold" style={{ color: 'var(--fm-cyan)' }}>
+                            ▸ {postGroup.name}
+                          </span>
+                        )}
+                      </div>
+
+                      <div
+                        className="flex flex-wrap items-center gap-1.5 text-[11px]"
+                        style={{ color: 'var(--fm-muted)' }}
+                      >
+                        {post.authorHandle && <span>@{post.authorHandle}</span>}
+                        <span>·</span>
+                        <span>{formatRelativeTime(post.createdAt, isBn)}</span>
+                        <span>·</span>
+                        {renderAudienceIcon(post.audience)}
+                        {post.subject && (
+                          <>
+                            <span>·</span>
+                            <span style={{ color: 'var(--fm-cyan)' }}>{post.subject}</span>
+                          </>
+                        )}
                         {post.pinned && (
                           <>
-                            <span className="text-xs" style={{ color: 'var(--fm-muted)' }}>·</span>
-                            <span className="text-xs font-semibold inline-flex items-center gap-1" style={{ color: 'var(--fm-gold)' }}>
-                              <Pin className="w-3 h-3" /> {isBn ? 'পিন করা' : 'Pinned'}
+                            <span>·</span>
+                            <span className="inline-flex items-center gap-0.5 font-bold" style={{ color: 'var(--fm-gold)' }}>
+                              <Pin className="w-3 h-3" /> {isBn ? 'পিনড' : 'Pinned'}
                             </span>
                           </>
                         )}
                       </div>
-                      <div className="text-[11px] flex flex-wrap items-center gap-2" style={{ color: 'var(--fm-muted)' }}>
-                        <span>{post.authorLevel.toUpperCase()}</span>
-                        {post.subject && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span>{post.subject}</span>
-                          </>
-                        )}
-                        <span aria-hidden="true">·</span>
-                        <span className="tabular-nums">
-                          {new Date(post.createdAt).toLocaleDateString()}
-                        </span>
-                      </div>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1 shrink-0">
-                    {isAdmin && (
-                      <button
-                        type="button"
-                        onClick={() => void onTogglePinPost(post.id, !post.pinned)}
-                        className="p-1.5 rounded-lg cursor-pointer hover:opacity-80"
-                        style={{ color: post.pinned ? 'var(--fm-gold)' : 'var(--fm-muted)' }}
-                        title={post.pinned ? 'Unpin post' : 'Pin post'}
+                  {/* Three-dot Menu */}
+                  <div className="relative shrink-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setOpenMenuPostId((prev) => (prev === post.id ? null : post.id))
+                      }
+                      className="p-1.5 rounded-lg hover:bg-[var(--fm-surface-2)] cursor-pointer"
+                      style={{ color: 'var(--fm-muted)' }}
+                      aria-label="Post options"
+                    >
+                      <MoreHorizontal className="w-4 h-4" />
+                    </button>
+
+                    {openMenuPostId === post.id && (
+                      <div
+                        className="absolute right-0 mt-1 w-48 rounded-xl border shadow-xl z-30 py-1 text-xs"
+                        style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
                       >
-                        <Pin className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                    {(isOwnPost || isAdmin) && (
-                      <button
-                        type="button"
-                        onClick={() => void onDeletePost(post.id)}
-                        className="p-1.5 rounded-lg cursor-pointer hover:opacity-80"
-                        style={{ color: 'var(--fm-red)' }}
-                        title={isBn ? 'পোস্ট মুছুন' : 'Delete post'}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                    {!isOwnPost && isSignedIn && (
-                      <>
                         <button
                           type="button"
-                          onClick={() =>
-                            setReportingTarget({
-                              type: 'post',
-                              id: post.id,
-                              authorUid: post.authorUid,
-                              excerpt: `${post.title}: ${post.content.slice(0, 120)}`,
-                            })
-                          }
-                          className="p-1.5 rounded-lg cursor-pointer hover:opacity-80"
-                          style={{ color: 'var(--fm-muted)' }}
-                          title={isBn ? 'রিপোর্ট করুন' : 'Report content'}
+                          onClick={() => {
+                            setOpenMenuPostId(null);
+                            void onToggleBookmark(post.id);
+                          }}
+                          className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-[var(--fm-surface-2)] cursor-pointer"
+                          style={{ color: isBookmarked ? 'var(--fm-gold)' : 'var(--fm-text)' }}
                         >
-                          <Flag className="w-3.5 h-3.5" />
+                          <Bookmark className="w-3.5 h-3.5" />
+                          <span>
+                            {isBookmarked
+                              ? isBn ? 'সেভ সরান' : 'Remove bookmark'
+                              : isBn ? 'পোস্ট সেভ করুন' : 'Save post'}
+                          </span>
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => void onBlockUser(post.authorUid)}
-                          className="p-1.5 rounded-lg cursor-pointer hover:opacity-80"
-                          style={{ color: 'var(--fm-muted)' }}
-                          title={isBn ? 'ব্যবহারকারীকে ব্লক করুন' : 'Block user'}
-                        >
-                          <UserX className="w-3.5 h-3.5" />
-                        </button>
-                      </>
+
+                        {isOwn && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenMenuPostId(null);
+                              setEditingPost(post);
+                              setEditTitle(post.title);
+                              setEditContent(post.content);
+                              setEditAudience(post.audience || 'public');
+                            }}
+                            className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-[var(--fm-surface-2)] cursor-pointer"
+                            style={{ color: 'var(--fm-text)' }}
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                            <span>{isBn ? 'পোস্ট এডিট করুন' : 'Edit post'}</span>
+                          </button>
+                        )}
+
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenMenuPostId(null);
+                              void onTogglePinPost(post.id, !post.pinned);
+                            }}
+                            className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-[var(--fm-surface-2)] cursor-pointer"
+                            style={{ color: 'var(--fm-gold)' }}
+                          >
+                            <Pin className="w-3.5 h-3.5" />
+                            <span>{post.pinned ? 'Unpin post' : 'Pin post'}</span>
+                          </button>
+                        )}
+
+                        {(isOwn || isAdmin) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenMenuPostId(null);
+                              void onDeletePost(post.id);
+                            }}
+                            className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-[var(--fm-surface-2)] cursor-pointer"
+                            style={{ color: 'var(--fm-red)' }}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>{isBn ? 'পোস্ট মুছুন' : 'Delete post'}</span>
+                          </button>
+                        )}
+
+                        {!isOwn && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenMenuPostId(null);
+                                void onMuteUser(post.authorUid);
+                              }}
+                              className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-[var(--fm-surface-2)] cursor-pointer"
+                              style={{ color: 'var(--fm-muted)' }}
+                            >
+                              <VolumeX className="w-3.5 h-3.5" />
+                              <span>{isBn ? 'মিউট করুন' : 'Mute user'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenMenuPostId(null);
+                                void onBlockUser(post.authorUid);
+                              }}
+                              className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-[var(--fm-surface-2)] cursor-pointer"
+                              style={{ color: 'var(--fm-muted)' }}
+                            >
+                              <UserX className="w-3.5 h-3.5" />
+                              <span>{isBn ? 'ব্লক করুন' : 'Block user'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenMenuPostId(null);
+                                setReportingTarget({
+                                  type: 'post',
+                                  id: post.id,
+                                  authorUid: post.authorUid,
+                                  excerpt: (post.title || post.content).slice(0, 200),
+                                });
+                              }}
+                              className="w-full px-3 py-2 text-left flex items-center gap-2 hover:bg-[var(--fm-surface-2)] cursor-pointer"
+                              style={{ color: 'var(--fm-red)' }}
+                            >
+                              <Flag className="w-3.5 h-3.5" />
+                              <span>{isBn ? 'রিপোর্ট করুন' : 'Report post'}</span>
+                            </button>
+                          </>
+                        )}
+                      </div>
                     )}
                   </div>
                 </div>
 
-                {/* Body */}
-                <div className="space-y-1.5">
-                  <h4 className="font-display text-base font-bold leading-snug" style={{ color: 'var(--fm-text)' }}>
-                    {post.title}
-                  </h4>
-                  <p className="text-xs sm:text-sm leading-relaxed whitespace-pre-wrap" style={{ color: 'var(--fm-text)', opacity: 0.9 }}>
-                    {post.content}
-                  </p>
+                {/* Title & Body */}
+                <div className="space-y-2">
+                  {post.title && (
+                    <h3 className="font-display text-base font-bold leading-snug" style={{ color: 'var(--fm-text)' }}>
+                      {post.title}
+                    </h3>
+                  )}
+
+                  {post.content && (
+                    <p
+                      className="text-sm leading-relaxed whitespace-pre-wrap break-words"
+                      style={{ color: 'var(--fm-text)' }}
+                    >
+                      {renderFormattedContent(post.content)}
+                    </p>
+                  )}
+
                   {post.achievementSummary && (
                     <div
-                      className="mt-2 px-3 py-2 rounded-lg border text-xs font-medium inline-block"
+                      className="inline-flex items-center gap-2 px-3 py-1 rounded-xl border text-xs font-semibold"
                       style={{
                         background: 'var(--fm-surface-2)',
-                        borderColor: 'var(--fm-line)',
+                        borderColor: 'var(--fm-green)',
                         color: 'var(--fm-green)',
                       }}
                     >
-                      {post.achievementSummary}
+                      <span>✓ {post.achievementSummary}</span>
                     </div>
                   )}
+
+                  {/* Attached Link Preview */}
+                  {safeExternalUrl && (
+                    <a
+                      href={safeExternalUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="block p-3 rounded-xl border hover:border-[var(--fm-accent)] transition-colors"
+                      style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold truncate" style={{ color: 'var(--fm-text)' }}>
+                            {post.linkTitle || safeExternalUrl}
+                          </div>
+                          <div className="text-[11px] truncate" style={{ color: 'var(--fm-cyan)' }}>
+                            {safeExternalUrl}
+                          </div>
+                        </div>
+                        <ExternalLink className="w-4 h-4 shrink-0" style={{ color: 'var(--fm-muted)' }} />
+                      </div>
+                    </a>
+                  )}
+
+                  {/* Interactive Poll */}
+                  {post.pollOptions && post.pollOptions.length >= 2 && (
+                    <div
+                      className="p-3 rounded-xl border space-y-2"
+                      style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}
+                    >
+                      {post.pollOptions.map((opt) => {
+                        const optVotes = votes.filter((v) => v.optionId === opt.id).length;
+                        const pct = votes.length > 0 ? Math.round((optVotes / votes.length) * 100) : 0;
+                        const picked = myVote?.optionId === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              if (!isSignedIn) {
+                                onRequestSignIn();
+                                return;
+                              }
+                              void onVotePoll(post.id, opt.id);
+                            }}
+                            className="w-full relative rounded-lg border overflow-hidden text-left px-3 py-2 text-xs font-semibold cursor-pointer"
+                            style={{
+                              borderColor: picked ? 'var(--fm-accent)' : 'var(--fm-line)',
+                              color: 'var(--fm-text)',
+                              background: 'var(--fm-surface)',
+                            }}
+                          >
+                            <div
+                              className="absolute inset-y-0 left-0 transition-all opacity-25"
+                              style={{
+                                width: `${pct}%`,
+                                background: picked ? 'var(--fm-accent)' : 'var(--fm-cyan)',
+                              }}
+                            />
+                            <div className="relative z-10 flex items-center justify-between gap-2">
+                              <span>
+                                {picked ? '✓ ' : ''}
+                                {opt.text}
+                              </span>
+                              <span className="tabular-nums text-[11px]" style={{ color: 'var(--fm-muted)' }}>
+                                {pct}% ({optVotes})
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                      <div className="text-[11px]" style={{ color: 'var(--fm-muted)' }}>
+                        {votes.length} {isBn ? 'টি ভোট' : votes.length === 1 ? 'vote' : 'votes'}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Shared Post Embedded Quote */}
+                  {post.sharedPostId && (
+                    <div
+                      className="p-3 rounded-xl border space-y-2"
+                      style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}
+                    >
+                      {sharedOriginal ? (
+                        <>
+                          <div className="flex items-center gap-2 text-xs">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onOpenAuthorProfile(sharedOriginal.authorUid, sharedOriginal.authorName)
+                              }
+                              className="font-bold hover:underline cursor-pointer"
+                              style={{ color: 'var(--fm-text)' }}
+                            >
+                              {sharedOriginal.authorName}
+                            </button>
+                            <span style={{ color: 'var(--fm-muted)' }}>
+                              · {formatRelativeTime(sharedOriginal.createdAt, isBn)}
+                            </span>
+                          </div>
+                          {sharedOriginal.title && (
+                            <div className="text-xs font-bold" style={{ color: 'var(--fm-text)' }}>
+                              {sharedOriginal.title}
+                            </div>
+                          )}
+                          {sharedOriginal.content && (
+                            <p className="text-xs line-clamp-4" style={{ color: 'var(--fm-muted)' }}>
+                              {sharedOriginal.content}
+                            </p>
+                          )}
+                          {renderMediaGrid(sharedOriginal)}
+                        </>
+                      ) : (
+                        <div className="text-xs italic" style={{ color: 'var(--fm-muted)' }}>
+                          {isBn ? 'মূল পোস্টটি পাওয়া যায়নি।' : 'Original shared post unavailable.'}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Attached Photos / Videos */}
+                  {renderMediaGrid(post)}
                 </div>
 
-                {/* Action bar */}
+                {/* Reaction / Comment / Share Counts Row */}
+                {(postReacts.length > 0 || postComments.length > 0 || sharesTotal > 0) && (
+                  <div
+                    className="flex items-center justify-between text-xs pt-1"
+                    style={{ color: 'var(--fm-muted)' }}
+                  >
+                    <div className="flex items-center gap-1.5">
+                      {topReactionEmojis.length > 0 && (
+                        <span className="inline-flex items-center -space-x-1">
+                          {topReactionEmojis.map((em, i) => (
+                            <span key={i}>{em}</span>
+                          ))}
+                        </span>
+                      )}
+                      {postReacts.length > 0 && <span className="tabular-nums">{postReacts.length}</span>}
+                    </div>
+                    <div className="flex items-center gap-3 tabular-nums">
+                      {postComments.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedCommentsPostId((p) => (p === post.id ? null : post.id))
+                          }
+                          className="hover:underline cursor-pointer"
+                        >
+                          {postComments.length} {isBn ? 'টি মন্তব্য' : 'comments'}
+                        </button>
+                      )}
+                      {sharesTotal > 0 && (
+                        <span>
+                          {sharesTotal} {isBn ? 'শেয়ার' : 'shares'}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Action Bar: 7 Reactions, Comment, Share */}
                 <div
-                  className="pt-3 border-t flex items-center justify-between gap-3"
+                  className="grid grid-cols-3 gap-1.5 pt-2 border-t relative"
                   style={{ borderColor: 'var(--fm-line)' }}
                 >
-                  <div className="flex items-center gap-4">
+                  {/* Reaction Trigger + Picker Popover */}
+                  <div
+                    className="relative"
+                    onMouseEnter={() => setReactionPickerPostId(post.id)}
+                    onMouseLeave={() =>
+                      setReactionPickerPostId((prev) => (prev === post.id ? null : prev))
+                    }
+                  >
                     <button
                       type="button"
-                      onClick={() => void onToggleLike(post, likedByMe)}
-                      disabled={!isSignedIn}
-                      className="inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer disabled:opacity-50"
-                      style={{ color: likedByMe ? 'var(--fm-red)' : 'var(--fm-muted)' }}
+                      onClick={() => {
+                        if (!isSignedIn) {
+                          onRequestSignIn();
+                          return;
+                        }
+                        const nextKind = myReactionKind ? null : 'like';
+                        void onSetReaction(
+                          'post',
+                          post.id,
+                          post.authorUid,
+                          nextKind,
+                          (post.title || post.content).slice(0, 120)
+                        );
+                      }}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        setReactionPickerPostId((p) => (p === post.id ? null : post.id));
+                      }}
+                      className="w-full py-2 rounded-xl hover:bg-[var(--fm-surface-2)] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      style={{ color: myReactionMeta ? myReactionMeta.color : 'var(--fm-muted)' }}
                     >
-                      <Heart className={`w-4 h-4 ${likedByMe ? 'fill-current' : ''}`} />
-                      <span className="tabular-nums">{postLikes.length}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setExpandedCommentsPostId(isCommentsOpen ? null : post.id)}
-                      className="inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer"
-                      style={{ color: isCommentsOpen ? 'var(--fm-accent)' : 'var(--fm-muted)' }}
-                    >
-                      <MessageSquare className="w-4 h-4" />
-                      <span className="tabular-nums">
-                        {postComments.length} {isBn ? 'মন্তব্য' : 'Comments'}
+                      {myReactionMeta ? (
+                        <span className="text-sm">{myReactionMeta.emoji}</span>
+                      ) : (
+                        <ThumbsUp className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {myReactionMeta
+                          ? isBn
+                            ? myReactionMeta.labelBn
+                            : myReactionMeta.labelEn
+                          : isBn
+                            ? 'লাইক'
+                            : 'Like'}
                       </span>
                     </button>
+
+                    {reactionPickerPostId === post.id && (
+                      <div
+                        className="absolute bottom-full left-0 mb-1 px-2 py-1.5 rounded-full border shadow-xl flex items-center gap-1 z-30"
+                        style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
+                      >
+                        {SOCIAL_REACTIONS.map((rx) => (
+                          <button
+                            key={rx.id}
+                            type="button"
+                            onClick={() => {
+                              setReactionPickerPostId(null);
+                              if (!isSignedIn) {
+                                onRequestSignIn();
+                                return;
+                              }
+                              void onSetReaction(
+                                'post',
+                                post.id,
+                                post.authorUid,
+                                myReactionKind === rx.id ? null : rx.id,
+                                (post.title || post.content).slice(0, 120)
+                              );
+                            }}
+                            className="w-8 h-8 rounded-full hover:scale-125 transition-transform flex items-center justify-center text-base cursor-pointer"
+                            title={isBn ? rx.labelBn : rx.labelEn}
+                          >
+                            {rx.emoji}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
                   <button
                     type="button"
-                    onClick={() => void onToggleBookmark(post.id)}
-                    disabled={!isSignedIn}
-                    className="inline-flex items-center gap-1 text-xs font-semibold cursor-pointer disabled:opacity-50"
-                    style={{ color: bookmarked ? 'var(--fm-gold)' : 'var(--fm-muted)' }}
+                    onClick={() =>
+                      setExpandedCommentsPostId((p) => (p === post.id ? null : post.id))
+                    }
+                    className="py-2 rounded-xl hover:bg-[var(--fm-surface-2)] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    style={{ color: isCommentsOpen ? 'var(--fm-accent)' : 'var(--fm-muted)' }}
                   >
-                    <Bookmark className={`w-4 h-4 ${bookmarked ? 'fill-current' : ''}`} />
-                    <span>{bookmarked ? (isBn ? 'সংরক্ষিত' : 'Saved') : isBn ? 'সেভ' : 'Save'}</span>
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    <span>{isBn ? 'মন্তব্য' : 'Comment'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setSharingPost(post)}
+                    className="py-2 rounded-xl hover:bg-[var(--fm-surface-2)] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    style={{ color: 'var(--fm-muted)' }}
+                  >
+                    <Share2 className="w-3.5 h-3.5" />
+                    <span>{isBn ? 'শেয়ার' : 'Share'}</span>
                   </button>
                 </div>
 
-                {/* Expandable Comments & Nested Replies */}
+                {/* Quick Reaction Selector Bar for Touch Mobile Devices */}
+                <div className="flex sm:hidden items-center gap-1.5 overflow-x-auto pt-1">
+                  {SOCIAL_REACTIONS.map((rx) => (
+                    <button
+                      key={rx.id}
+                      type="button"
+                      onClick={() => {
+                        if (!isSignedIn) {
+                          onRequestSignIn();
+                          return;
+                        }
+                        void onSetReaction(
+                          'post',
+                          post.id,
+                          post.authorUid,
+                          myReactionKind === rx.id ? null : rx.id,
+                          (post.title || post.content).slice(0, 120)
+                        );
+                      }}
+                      className="px-2 py-1 rounded-full border text-xs cursor-pointer shrink-0"
+                      style={{
+                        background:
+                          myReactionKind === rx.id ? 'var(--fm-accent-soft)' : 'var(--fm-surface-2)',
+                        borderColor:
+                          myReactionKind === rx.id ? 'var(--fm-accent)' : 'var(--fm-line)',
+                      }}
+                    >
+                      {rx.emoji}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Comments & Nested Replies */}
                 {isCommentsOpen && (
                   <div
                     className="pt-3 border-t space-y-3"
                     style={{ borderColor: 'var(--fm-line)' }}
                   >
-                    {topComments.length === 0 ? (
-                      <p className="text-xs" style={{ color: 'var(--fm-muted)' }}>
-                        {isBn ? 'এখনো কোনো মন্তব্য নেই।' : 'No comments yet. Add a constructive thought below.'}
-                      </p>
-                    ) : (
-                      <div className="space-y-2.5">
-                        {topComments.map((cmt) => {
-                          const replies = postComments.filter((r) => r.parentCommentId === cmt.id);
-                          return (
-                            <div
-                              key={cmt.id}
-                              className="p-3 rounded-xl border space-y-2"
-                              style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <div className="flex items-center gap-2 text-xs">
-                                  <span className="font-bold" style={{ color: 'var(--fm-text)' }}>
-                                    {cmt.authorName}
-                                  </span>
-                                  <span style={{ color: 'var(--fm-muted)' }}>·</span>
-                                  <span className="text-[11px] tabular-nums" style={{ color: 'var(--fm-muted)' }}>
-                                    {new Date(cmt.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                                  </span>
-                                </div>
-                                <div className="flex items-center gap-2">
-                                  {isSignedIn && (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setReplyingTo({
-                                          postId: post.id,
-                                          commentId: cmt.id,
-                                          authorName: cmt.authorName,
-                                        })
-                                      }
-                                      className="text-[11px] font-semibold cursor-pointer hover:underline"
-                                      style={{ color: 'var(--fm-accent)' }}
-                                    >
-                                      {isBn ? 'রিপ্লাই' : 'Reply'}
-                                    </button>
-                                  )}
-                                  {currentUid && cmt.authorUid !== currentUid && (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setReportingTarget({
-                                          type: 'comment',
-                                          id: cmt.id,
-                                          authorUid: cmt.authorUid,
-                                          excerpt: cmt.body.slice(0, 120),
-                                        })
-                                      }
-                                      className="p-1 cursor-pointer"
-                                      style={{ color: 'var(--fm-muted)' }}
-                                      title="Report comment"
-                                    >
-                                      <Flag className="w-3 h-3" />
-                                    </button>
-                                  )}
-                                </div>
-                              </div>
-                              <p className="text-xs leading-relaxed" style={{ color: 'var(--fm-text)' }}>
-                                {cmt.body}
-                              </p>
+                    {topComments.map((cmt) => {
+                      const replies = repliesMap.get(cmt.id) || [];
+                      const cmtReacts = reactionsByTarget.get(`comment:${cmt.id}`) || [];
+                      const cmtLikedByMe = Boolean(
+                        currentUid && cmtReacts.some((r) => r.uid === currentUid)
+                      );
+                      const isCmtOwner = currentUid === cmt.authorUid;
 
-                              {/* Replies */}
-                              {replies.length > 0 && (
-                                <div className="pl-4 pt-1.5 space-y-2 border-t" style={{ borderColor: 'var(--fm-line)' }}>
-                                  {replies.map((rep) => (
-                                    <div key={rep.id} className="flex items-start gap-2 text-xs">
-                                      <CornerDownRight className="w-3.5 h-3.5 mt-0.5 shrink-0" style={{ color: 'var(--fm-muted)' }} />
-                                      <div className="min-w-0 flex-1">
-                                        <span className="font-bold" style={{ color: 'var(--fm-text)' }}>
-                                          {rep.authorName}
-                                        </span>{' '}
-                                        <span style={{ color: 'var(--fm-muted)' }}>·</span>{' '}
-                                        <span style={{ color: 'var(--fm-text)' }}>{rep.body}</span>
-                                      </div>
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    {/* Comment/Reply Input */}
-                    {isSignedIn && (
-                      <div className="space-y-1.5">
-                        {replyingTo?.postId === post.id && (
-                          <div className="flex items-center justify-between text-[11px]" style={{ color: 'var(--fm-cyan)' }}>
-                            <span>
-                              {isBn ? `${replyingTo.authorName}-কে উত্তর দিচ্ছেন` : `Replying to ${replyingTo.authorName}`}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => setReplyingTo(null)}
-                              className="underline cursor-pointer"
-                            >
-                              {isBn ? 'বাতিল' : 'Cancel'}
-                            </button>
-                          </div>
-                        )}
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="text"
-                            value={commentDrafts[replyingTo?.postId === post.id ? replyingTo.commentId : post.id] || ''}
-                            onChange={(e) => {
-                              const k = replyingTo?.postId === post.id ? replyingTo.commentId : post.id;
-                              setCommentDrafts((prev) => ({ ...prev, [k]: e.target.value }));
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') {
-                                e.preventDefault();
-                                void handleSubmitComment(post);
-                              }
-                            }}
-                            maxLength={1500}
-                            placeholder={isBn ? 'আপনার গঠনমূলক মন্তব্য লিখুন...' : 'Write a thoughtful comment...'}
-                            className="flex-1 px-3 py-2 rounded-xl border text-xs outline-none"
-                            style={{
-                              background: 'var(--fm-input)',
-                              borderColor: 'var(--fm-line)',
-                              color: 'var(--fm-text)',
-                            }}
-                          />
-                          <button
-                            type="button"
-                            onClick={() => void handleSubmitComment(post)}
-                            className="fm-btn-primary px-3.5 py-2 text-xs font-bold cursor-pointer whitespace-nowrap"
+                      return (
+                        <div key={cmt.id} className="space-y-2">
+                          <div
+                            className="p-3 rounded-xl border space-y-1.5"
+                            style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}
                           >
-                            {isBn ? 'পাঠান' : 'Send'}
-                          </button>
+                            <div className="flex items-center justify-between gap-2 text-xs">
+                              <button
+                                type="button"
+                                onClick={() => onOpenAuthorProfile(cmt.authorUid, cmt.authorName)}
+                                className="font-bold hover:underline cursor-pointer"
+                                style={{ color: 'var(--fm-text)' }}
+                              >
+                                {cmt.authorName}
+                                {cmt.edited && (
+                                  <span className="ml-1.5 text-[10px] font-normal" style={{ color: 'var(--fm-muted)' }}>
+                                    ({isBn ? 'এডিটেড' : 'edited'})
+                                  </span>
+                                )}
+                              </button>
+                              <div className="flex items-center gap-2 text-[11px]" style={{ color: 'var(--fm-muted)' }}>
+                                <span>{formatRelativeTime(cmt.createdAt, isBn)}</span>
+                                {isCmtOwner && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setEditingCommentId(cmt.id);
+                                        setEditingCommentBody(cmt.body);
+                                      }}
+                                      className="hover:underline cursor-pointer"
+                                    >
+                                      {isBn ? 'এডিট' : 'Edit'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => void onDeleteComment(cmt.id)}
+                                      className="hover:underline cursor-pointer"
+                                      style={{ color: 'var(--fm-red)' }}
+                                    >
+                                      {isBn ? 'মুছুন' : 'Delete'}
+                                    </button>
+                                  </>
+                                )}
+                                {!isCmtOwner && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setReportingTarget({
+                                        type: 'comment',
+                                        id: cmt.id,
+                                        authorUid: cmt.authorUid,
+                                        excerpt: cmt.body.slice(0, 180),
+                                      })
+                                    }
+                                    className="hover:underline cursor-pointer"
+                                  >
+                                    {isBn ? 'রিপোর্ট' : 'Report'}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+
+                            {editingCommentId === cmt.id ? (
+                              <div className="flex gap-2">
+                                <input
+                                  type="text"
+                                  value={editingCommentBody}
+                                  onChange={(e) => setEditingCommentBody(e.target.value)}
+                                  className="fm-input flex-1 px-2.5 py-1 text-xs"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    if (!editingCommentBody.trim()) return;
+                                    await onEditComment(cmt.id, editingCommentBody.trim());
+                                    setEditingCommentId(null);
+                                  }}
+                                  className="fm-btn-primary px-2.5 py-1 text-xs cursor-pointer"
+                                >
+                                  Save
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingCommentId(null)}
+                                  className="text-xs px-2 cursor-pointer"
+                                  style={{ color: 'var(--fm-muted)' }}
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <p className="text-xs leading-relaxed" style={{ color: 'var(--fm-text)' }}>
+                                {renderFormattedContent(cmt.body)}
+                              </p>
+                            )}
+
+                            <div className="flex items-center gap-3 pt-0.5 text-[11px] font-semibold">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (!isSignedIn) {
+                                    onRequestSignIn();
+                                    return;
+                                  }
+                                  void onSetReaction(
+                                    'comment',
+                                    cmt.id,
+                                    cmt.authorUid,
+                                    cmtLikedByMe ? null : 'like',
+                                    cmt.body.slice(0, 100)
+                                  );
+                                }}
+                                className="inline-flex items-center gap-1 cursor-pointer"
+                                style={{ color: cmtLikedByMe ? 'var(--fm-red)' : 'var(--fm-muted)' }}
+                              >
+                                <Heart className="w-3 h-3" />
+                                <span>{cmtReacts.length > 0 ? cmtReacts.length : isBn ? 'লাইক' : 'Like'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setReplyingTo({
+                                    postId: post.id,
+                                    commentId: cmt.id,
+                                    authorName: cmt.authorName,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 cursor-pointer"
+                                style={{ color: 'var(--fm-accent)' }}
+                              >
+                                <CornerDownRight className="w-3 h-3" />
+                                <span>{isBn ? 'রিপ্লাই' : 'Reply'}</span>
+                              </button>
+                            </div>
+                          </div>
+
+                          {replies.map((rep) => (
+                            <div
+                              key={rep.id}
+                              className="ml-6 p-2.5 rounded-xl border space-y-1"
+                              style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
+                            >
+                              <div className="flex items-center justify-between text-[11px]">
+                                <span className="font-bold" style={{ color: 'var(--fm-text)' }}>
+                                  {rep.authorName}
+                                </span>
+                                <span style={{ color: 'var(--fm-muted)' }}>
+                                  {formatRelativeTime(rep.createdAt, isBn)}
+                                </span>
+                              </div>
+                              <p className="text-xs" style={{ color: 'var(--fm-text)' }}>
+                                {renderFormattedContent(rep.body)}
+                              </p>
+                            </div>
+                          ))}
                         </div>
+                      );
+                    })}
+
+                    {replyingTo?.postId === post.id && (
+                      <div
+                        className="flex items-center justify-between px-3 py-1 rounded-lg text-xs"
+                        style={{ background: 'var(--fm-accent-soft)', color: 'var(--fm-accent)' }}
+                      >
+                        <span>
+                          {isBn ? 'রিপ্লাই করছেন:' : 'Replying to'} <strong>{replyingTo.authorName}</strong>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setReplyingTo(null)}
+                          className="cursor-pointer font-bold"
+                        >
+                          ×
+                        </button>
                       </div>
                     )}
+
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={commentDrafts[post.id] || ''}
+                        onChange={(e) =>
+                          setCommentDrafts((prev) => ({ ...prev, [post.id]: e.target.value }))
+                        }
+                        maxLength={1400}
+                        placeholder={
+                          isSignedIn
+                            ? isBn
+                              ? 'একটি মন্তব্য লিখুন (@মেনশন ব্যবহার করতে পারেন)...'
+                              : 'Write a comment (you can @mention someone)...'
+                            : isBn
+                              ? 'মন্তব্য করতে সাইন-ইন করুন'
+                              : 'Sign in to comment'
+                        }
+                        className="fm-input flex-1 px-3 py-2 text-xs"
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !e.shiftKey) {
+                            e.preventDefault();
+                            void handleSubmitComment(post);
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handleSubmitComment(post)}
+                        className="fm-btn-primary px-3.5 py-2 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
                 )}
               </article>
@@ -733,59 +1513,215 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
         </div>
       )}
 
-      {/* Report Content Modal */}
-      {reportingTarget && (
+      {/* Fullscreen Media Viewer */}
+      {viewerState && (
+        <MediaViewerModal
+          items={viewerState.items}
+          initialIndex={viewerState.index}
+          title={viewerState.title}
+          onClose={() => setViewerState(null)}
+        />
+      )}
+
+      {/* Edit Post Modal */}
+      {editingPost && (
         <div
-          className="fixed inset-0 z-[220] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => setReportingTarget(null)}
+          className="fixed inset-0 z-[120] bg-black/65 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setEditingPost(null)}
         >
-          <div
+          <form
+            onSubmit={handleSavePostEdit}
+            className="fm-card w-full max-w-md p-5 space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-base font-bold" style={{ color: 'var(--fm-text)' }}>
+                {isBn ? 'পোস্ট এডিট করুন' : 'Edit Post'}
+              </h3>
+              <button type="button" onClick={() => setEditingPost(null)} className="cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <select
+              value={editAudience}
+              onChange={(e) => setEditAudience(e.target.value as SocialPostAudience)}
+              className="fm-input px-3 py-1.5 text-xs font-semibold"
+            >
+              <option value="public">{isBn ? 'পাবলিক' : 'Public'}</option>
+              <option value="friends">{isBn ? 'বন্ধুরা' : 'Friends'}</option>
+              <option value="followers">{isBn ? 'ফলোয়াররা' : 'Followers'}</option>
+              <option value="only_me">{isBn ? 'শুধু আমি' : 'Only Me'}</option>
+            </select>
+
+            <input
+              type="text"
+              value={editTitle}
+              onChange={(e) => setEditTitle(e.target.value)}
+              maxLength={160}
+              placeholder={isBn ? 'শিরোনাম' : 'Headline'}
+              className="fm-input w-full px-3 py-2 text-sm"
+            />
+            <textarea
+              value={editContent}
+              onChange={(e) => setEditContent(e.target.value)}
+              rows={4}
+              maxLength={4800}
+              className="fm-input w-full px-3 py-2 text-sm resize-y"
+            />
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setEditingPost(null)} className="fm-btn-secondary px-4 py-2 text-xs cursor-pointer">
+                {isBn ? 'বাতিল' : 'Cancel'}
+              </button>
+              <button type="submit" className="fm-btn-primary px-4 py-2 text-xs font-bold cursor-pointer">
+                {isBn ? 'সেভ করুন' : 'Save Changes'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Share Modal */}
+      {sharingPost && (
+        <div
+          className="fixed inset-0 z-[120] bg-black/65 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setSharingPost(null)}
+        >
+          <form
+            onSubmit={handleShareToTimelineOrGroup}
             className="fm-card w-full max-w-md p-5 space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
-            <h3 className="font-display text-base font-bold" style={{ color: 'var(--fm-text)' }}>
-              {isBn ? 'কন্টেন্ট রিপোর্ট করুন' : 'Report Inappropriate Content'}
-            </h3>
-            <p className="text-xs p-3 rounded-xl border" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>
-              {reportingTarget.excerpt}
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-base font-bold" style={{ color: 'var(--fm-text)' }}>
+                {isBn ? 'পোস্ট শেয়ার করুন' : 'Share Post'}
+              </h3>
+              <button type="button" onClick={() => setSharingPost(null)} className="cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <textarea
+              value={shareCaption}
+              onChange={(e) => setShareCaption(e.target.value)}
+              rows={2}
+              maxLength={500}
+              placeholder={isBn ? 'আপনার কিছু কথা লিখুন (ঐচ্ছিক)...' : 'Say something about this post (optional)...'}
+              className="fm-input w-full px-3 py-2 text-sm resize-none"
+            />
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold" style={{ color: 'var(--fm-muted)' }}>
+                {isBn ? 'কোথায় শেয়ার করবেন:' : 'Share destination:'}
+              </label>
+              <select
+                value={shareGroupId}
+                onChange={(e) => setShareGroupId(e.target.value)}
+                className="fm-input w-full px-3 py-2 text-xs font-semibold"
+              >
+                <option value="none">{isBn ? 'আমার টাইমলাইনে শেয়ার করুন' : 'Share to my timeline'}</option>
+                {groups.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {isBn ? `গ্রুপ: ${g.name}` : `Share to group: ${g.name}`}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <button
+              type="submit"
+              className="fm-btn-primary w-full py-2.5 text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Share2 className="w-3.5 h-3.5" />
+              <span>{isBn ? 'এখনই শেয়ার করুন' : 'Share Now'}</span>
+            </button>
+
+            <div className="grid grid-cols-2 gap-2 pt-2 border-t" style={{ borderColor: 'var(--fm-line)' }}>
+              <button
+                type="button"
+                onClick={() => void handleCopyPostLink(sharingPost)}
+                className="fm-btn-secondary py-2 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                {copiedId === sharingPost.id ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedId === sharingPost.id ? (isBn ? 'কপি হয়েছে' : 'Copied!') : (isBn ? 'লিংক কপি' : 'Copy Link')}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={async () => {
+                  const shareUrl = `${window.location.origin}${window.location.pathname}#social-post-${sharingPost.id}`;
+                  if (navigator.share) {
+                    try {
+                      await navigator.share({
+                        title: sharingPost.title || `${sharingPost.authorName} on ZIHNORA Social`,
+                        text: sharingPost.content.slice(0, 140),
+                        url: shareUrl,
+                      });
+                    } catch {
+                      // user dismissed share sheet
+                    }
+                  } else {
+                    void handleCopyPostLink(sharingPost);
+                  }
+                }}
+                className="fm-btn-secondary py-2 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>{isBn ? 'এক্সটার্নাল শেয়ার' : 'External Share'}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Report Modal */}
+      {reportingTarget && (
+        <div
+          className="fixed inset-0 z-[120] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setReportingTarget(null)}
+        >
+          <form
+            onSubmit={handleSubmitReport}
+            className="fm-card w-full max-w-md p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-2">
+              <ShieldAlert className="w-5 h-5" style={{ color: 'var(--fm-red)' }} />
+              <h3 className="font-display text-base font-bold" style={{ color: 'var(--fm-text)' }}>
+                {isBn ? 'কনটেন্ট রিপোর্ট করুন' : 'Report Content'}
+              </h3>
+            </div>
+            <p className="text-xs italic line-clamp-2" style={{ color: 'var(--fm-muted)' }}>
+              “{reportingTarget.excerpt}”
             </p>
             <textarea
               value={reportReason}
               onChange={(e) => setReportReason(e.target.value)}
               rows={3}
-              maxLength={400}
-              placeholder={isBn ? 'কেন রিপোর্ট করছেন তা সংক্ষেপে লিখুন...' : 'Describe the issue (spam, off-topic, disrespectful behavior)...'}
-              className="w-full px-3 py-2 rounded-xl border text-xs outline-none"
-              style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-text)' }}
+              required
+              minLength={3}
+              maxLength={350}
+              placeholder={
+                isBn ? 'রিপোর্ট করার কারণ উল্লেখ করুন...' : 'Explain why this should be reviewed...'
+              }
+              className="fm-input w-full px-3 py-2 text-sm resize-none"
             />
-            <div className="flex items-center justify-end gap-2">
+            <div className="flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setReportingTarget(null)}
-                className="fm-btn-secondary px-4 py-2 text-xs font-semibold cursor-pointer"
+                className="fm-btn-secondary px-4 py-2 text-xs cursor-pointer"
               >
                 {isBn ? 'বাতিল' : 'Cancel'}
               </button>
               <button
-                type="button"
-                onClick={async () => {
-                  if (reportReason.trim().length < 3) return;
-                  await onReportItem(
-                    reportingTarget.type,
-                    reportingTarget.id,
-                    reportingTarget.authorUid,
-                    reportingTarget.excerpt,
-                    reportReason.trim()
-                  );
-                  setReportReason('');
-                  setReportingTarget(null);
-                }}
+                type="submit"
                 className="fm-btn-primary px-4 py-2 text-xs font-bold cursor-pointer"
               >
-                {isBn ? 'রিপোর্ট জমা দিন' : 'Submit Report'}
+                {isBn ? 'জমা দিন' : 'Submit Report'}
               </button>
             </div>
-          </div>
+          </form>
         </div>
       )}
     </div>

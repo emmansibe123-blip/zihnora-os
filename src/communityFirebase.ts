@@ -3,6 +3,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   limit,
   onSnapshot,
   query,
@@ -31,17 +32,39 @@ import type {
   CommunityReport,
   CommunitySectionTab,
   CommunitySubjectGroupId,
+  SocialChatMessage,
+  SocialChatThread,
+  SocialFollow,
+  SocialFriendRequest,
+  SocialGroup,
+  SocialGroupMember,
+  SocialMediaAttachment,
+  SocialPollOption,
+  SocialPollVote,
+  SocialPostAudience,
+  SocialPostType,
+  SocialReactionKind,
+  SocialStory,
+  SocialStoryView,
 } from './types';
 import {
+  COMMUNITY_GUIDELINES,
   computeContributionScore,
   computeEarnedBadges,
   DEFAULT_COMMUNITY_NOTIFICATION_PREFS,
+  makeSocialHandle,
+  sanitizeHttpUrl,
 } from './data/communityData';
 
 function toMillis(val: unknown): number {
   if (typeof val === 'number' && Number.isFinite(val)) return val;
   if (val instanceof Timestamp) return val.toMillis();
-  if (val && typeof val === 'object' && 'toMillis' in val && typeof (val as { toMillis: () => number }).toMillis === 'function') {
+  if (
+    val &&
+    typeof val === 'object' &&
+    'toMillis' in val &&
+    typeof (val as { toMillis: () => number }).toMillis === 'function'
+  ) {
     return (val as { toMillis: () => number }).toMillis();
   }
   return Date.now();
@@ -52,6 +75,95 @@ export function makeSafeDocId(prefix: string): string {
   return `${prefix}_${Date.now()}_${rand}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
 }
 
+function parseCommunityProfile(id: string, raw: Record<string, unknown>): CommunityProfile {
+  const uid = String(raw.uid || id);
+  const username = String(raw.username || 'Scholar');
+  return {
+    uid,
+    username,
+    handle: typeof raw.handle === 'string' && raw.handle ? raw.handle : makeSocialHandle(username, uid),
+    bio: String(raw.bio || ''),
+    location: typeof raw.location === 'string' ? raw.location : '',
+    avatarUrl: String(raw.avatarUrl || ''),
+    coverUrl: typeof raw.coverUrl === 'string' ? raw.coverUrl : '',
+    academicLevel: (raw.academicLevel as AcademicLevel) || 'hsc',
+    favouriteSubjects: Array.isArray(raw.favouriteSubjects) ? raw.favouriteSubjects.map(String) : [],
+    joinedGroups: Array.isArray(raw.joinedGroups) ? (raw.joinedGroups as CommunitySubjectGroupId[]) : [],
+    earnedBadges: Array.isArray(raw.earnedBadges) ? raw.earnedBadges : [],
+    postsCount: Number(raw.postsCount) || 0,
+    answersCount: Number(raw.answersCount) || 0,
+    helpfulCount: Number(raw.helpfulCount) || 0,
+    completedChallengesCount: Number(raw.completedChallengesCount) || 0,
+    contributionScore: Number(raw.contributionScore) || 0,
+    challengeProgress: (raw.challengeProgress && typeof raw.challengeProgress === 'object'
+      ? raw.challengeProgress
+      : {}) as Record<string, CommunityChallengeProgress>,
+    showProfilePublicly: raw.showProfilePublicly !== false,
+    showAcademicLevel: raw.showAcademicLevel !== false,
+    showJoinedGroups: raw.showJoinedGroups !== false,
+    showStudyStats: raw.showStudyStats !== false,
+    lastSeenAt: Number(raw.lastSeenAt) || 0,
+    suspended: Boolean(raw.suspended),
+    updatedAt: toMillis(raw.updatedAt),
+  };
+}
+
+function parseCommunityPost(id: string, raw: Record<string, unknown>): CommunityPost {
+  const mediaRaw = Array.isArray(raw.mediaItems) ? raw.mediaItems : [];
+  const mediaItems: SocialMediaAttachment[] = mediaRaw
+    .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === 'object' && 'url' in m))
+    .map((m, idx) => ({
+      id: String(m.id || `m_${idx}`),
+      kind: m.kind === 'video' ? ('video' as const) : ('image' as const),
+      url: String(m.url || ''),
+      ...(typeof m.thumbUrl === 'string' && m.thumbUrl ? { thumbUrl: m.thumbUrl } : {}),
+      ...(typeof m.mimeType === 'string' && m.mimeType ? { mimeType: m.mimeType } : {}),
+      ...(typeof m.name === 'string' && m.name ? { name: m.name } : {}),
+    }))
+    .filter((m) => m.url);
+
+  const pollRaw = Array.isArray(raw.pollOptions) ? raw.pollOptions : [];
+  const pollOptions: SocialPollOption[] = pollRaw
+    .filter((o): o is Record<string, unknown> => Boolean(o && typeof o === 'object' && 'text' in o))
+    .map((o, idx) => ({
+      id: String(o.id || `opt_${idx}`),
+      text: String(o.text || ''),
+    }))
+    .filter((o) => o.text);
+
+  return {
+    id: String(raw.id || id),
+    authorUid: String(raw.authorUid || ''),
+    authorName: String(raw.authorName || 'Scholar'),
+    authorHandle: typeof raw.authorHandle === 'string' ? raw.authorHandle : undefined,
+    authorAvatar: String(raw.authorAvatar || ''),
+    authorLevel: (raw.authorLevel as AcademicLevel) || 'hsc',
+    category: (raw.category as CommunityPostCategory) || 'Academic Discussion',
+    subject: String(raw.subject || ''),
+    groupId: String(raw.groupId || 'none'),
+    postType: (raw.postType as SocialPostType) || (mediaItems.length > 1 ? 'photos' : mediaItems.length === 1 ? (mediaItems[0].kind === 'video' ? 'video' : 'photo') : 'text'),
+    audience: (raw.audience as SocialPostAudience) || 'public',
+    feeling: typeof raw.feeling === 'string' ? raw.feeling : undefined,
+    title: String(raw.title || ''),
+    content: String(raw.content || ''),
+    mediaItems: mediaItems.length > 0 ? mediaItems : undefined,
+    linkUrl: typeof raw.linkUrl === 'string' ? raw.linkUrl : undefined,
+    linkTitle: typeof raw.linkTitle === 'string' ? raw.linkTitle : undefined,
+    pollOptions: pollOptions.length >= 2 ? pollOptions : undefined,
+    hashtags: Array.isArray(raw.hashtags) ? raw.hashtags.map(String) : undefined,
+    mentions: Array.isArray(raw.mentions) ? raw.mentions.map(String) : undefined,
+    sharedPostId: typeof raw.sharedPostId === 'string' ? raw.sharedPostId : undefined,
+    achievementSummary: raw.achievementSummary ? String(raw.achievementSummary) : undefined,
+    likesCount: 0,
+    commentsCount: 0,
+    sharesCount: 0,
+    pinned: Boolean(raw.pinned),
+    moderationStatus: (raw.moderationStatus as CommunityModerationStatus) || 'active',
+    createdAt: toMillis(raw.createdAt),
+    updatedAt: toMillis(raw.updatedAt),
+  };
+}
+
 export function createDefaultCommunityProfile(
   uid: string,
   displayName: string,
@@ -59,11 +171,15 @@ export function createDefaultCommunityProfile(
   academicLevel: AcademicLevel,
   favouriteSubjects: string[]
 ): CommunityProfile {
+  const cleanName = (displayName || 'ZIHNORA Scholar').trim().slice(0, 80) || 'ZIHNORA Scholar';
   return {
     uid,
-    username: (displayName || 'ZIHNORA Scholar').trim().slice(0, 80) || 'ZIHNORA Scholar',
+    username: cleanName,
+    handle: makeSocialHandle(cleanName, uid),
     bio: '',
+    location: '',
     avatarUrl: (avatarUrl || '').trim().slice(0, 1000),
+    coverUrl: '',
     academicLevel,
     favouriteSubjects: favouriteSubjects.slice(0, 6),
     joinedGroups: ['general'],
@@ -78,6 +194,8 @@ export function createDefaultCommunityProfile(
     showAcademicLevel: true,
     showJoinedGroups: true,
     showStudyStats: true,
+    lastSeenAt: Date.now(),
+    suspended: false,
     updatedAt: Date.now(),
   };
 }
@@ -87,6 +205,7 @@ export function createDefaultCommunityPrivatePrefs(uid: string): CommunityPrivat
     uid,
     bookmarkedPostIds: [],
     blockedUserIds: [],
+    mutedUserIds: [],
     notificationPrefs: { ...DEFAULT_COMMUNITY_NOTIFICATION_PREFS },
     updatedAt: Date.now(),
   };
@@ -94,39 +213,19 @@ export function createDefaultCommunityPrivatePrefs(uid: string): CommunityPrivat
 
 export function subscribePublicCommunityProfiles(
   onUpdate: (profiles: CommunityProfile[]) => void,
+  isAdmin = false,
   onError?: (err: Error) => void
 ): () => void {
   const path = 'communityProfiles';
-  const q = query(collection(db, path), where('showProfilePublicly', '==', true), limit(80));
+  const q = isAdmin
+    ? query(collection(db, path), limit(150))
+    : query(collection(db, path), where('showProfilePublicly', '==', true), limit(120));
   return onSnapshot(
     q,
     (snap) => {
       const items: CommunityProfile[] = [];
       snap.forEach((d) => {
-        const raw = d.data();
-        items.push({
-          uid: String(raw.uid || d.id),
-          username: String(raw.username || 'Scholar'),
-          bio: String(raw.bio || ''),
-          avatarUrl: String(raw.avatarUrl || ''),
-          academicLevel: (raw.academicLevel as AcademicLevel) || 'hsc',
-          favouriteSubjects: Array.isArray(raw.favouriteSubjects) ? raw.favouriteSubjects.map(String) : [],
-          joinedGroups: Array.isArray(raw.joinedGroups) ? (raw.joinedGroups as CommunitySubjectGroupId[]) : [],
-          earnedBadges: Array.isArray(raw.earnedBadges) ? raw.earnedBadges : [],
-          postsCount: Number(raw.postsCount) || 0,
-          answersCount: Number(raw.answersCount) || 0,
-          helpfulCount: Number(raw.helpfulCount) || 0,
-          completedChallengesCount: Number(raw.completedChallengesCount) || 0,
-          contributionScore: Number(raw.contributionScore) || 0,
-          challengeProgress: (raw.challengeProgress && typeof raw.challengeProgress === 'object'
-            ? raw.challengeProgress
-            : {}) as Record<string, CommunityChallengeProgress>,
-          showProfilePublicly: raw.showProfilePublicly !== false,
-          showAcademicLevel: raw.showAcademicLevel !== false,
-          showJoinedGroups: raw.showJoinedGroups !== false,
-          showStudyStats: raw.showStudyStats !== false,
-          updatedAt: toMillis(raw.updatedAt),
-        });
+        items.push(parseCommunityProfile(d.id, d.data() as Record<string, unknown>));
       });
       items.sort((a, b) => b.contributionScore - a.contributionScore);
       onUpdate(items);
@@ -150,30 +249,7 @@ export function subscribeOwnCommunityProfile(
         onUpdate(null);
         return;
       }
-      const raw = snap.data();
-      onUpdate({
-        uid: String(raw.uid || snap.id),
-        username: String(raw.username || 'Scholar'),
-        bio: String(raw.bio || ''),
-        avatarUrl: String(raw.avatarUrl || ''),
-        academicLevel: (raw.academicLevel as AcademicLevel) || 'hsc',
-        favouriteSubjects: Array.isArray(raw.favouriteSubjects) ? raw.favouriteSubjects.map(String) : [],
-        joinedGroups: Array.isArray(raw.joinedGroups) ? (raw.joinedGroups as CommunitySubjectGroupId[]) : [],
-        earnedBadges: Array.isArray(raw.earnedBadges) ? raw.earnedBadges : [],
-        postsCount: Number(raw.postsCount) || 0,
-        answersCount: Number(raw.answersCount) || 0,
-        helpfulCount: Number(raw.helpfulCount) || 0,
-        completedChallengesCount: Number(raw.completedChallengesCount) || 0,
-        contributionScore: Number(raw.contributionScore) || 0,
-        challengeProgress: (raw.challengeProgress && typeof raw.challengeProgress === 'object'
-          ? raw.challengeProgress
-          : {}) as Record<string, CommunityChallengeProgress>,
-        showProfilePublicly: raw.showProfilePublicly !== false,
-        showAcademicLevel: raw.showAcademicLevel !== false,
-        showJoinedGroups: raw.showJoinedGroups !== false,
-        showStudyStats: raw.showStudyStats !== false,
-        updatedAt: toMillis(raw.updatedAt),
-      });
+      onUpdate(parseCommunityProfile(snap.id, snap.data() as Record<string, unknown>));
     },
     (err) => {
       console.error('Own community profile subscription error:', err);
@@ -198,6 +274,7 @@ export function subscribeCommunityPrivatePrefs(
         uid,
         bookmarkedPostIds: Array.isArray(raw.bookmarkedPostIds) ? raw.bookmarkedPostIds.map(String) : [],
         blockedUserIds: Array.isArray(raw.blockedUserIds) ? raw.blockedUserIds.map(String) : [],
+        mutedUserIds: Array.isArray(raw.mutedUserIds) ? raw.mutedUserIds.map(String) : [],
         notificationPrefs: {
           ...DEFAULT_COMMUNITY_NOTIFICATION_PREFS,
           ...(raw.notificationPrefs && typeof raw.notificationPrefs === 'object' ? raw.notificationPrefs : {}),
@@ -236,30 +313,82 @@ export async function saveCommunityProfile(
       }
     });
 
+  const cleanUsername = (profile.username || user.displayName || 'Scholar').trim().slice(0, 80) || 'Scholar';
+  const cleanHandle = (profile.handle || makeSocialHandle(cleanUsername, user.uid))
+    .toLowerCase()
+    .replace(/[^a-z0-9_]/g, '_')
+    .slice(0, 36);
+
+  const payload: Record<string, unknown> = {
+    uid: user.uid,
+    username: cleanUsername,
+    handle: cleanHandle,
+    bio: (profile.bio || '').trim().slice(0, 400),
+    location: (profile.location || '').trim().slice(0, 100),
+    avatarUrl: (profile.avatarUrl || '').trim().slice(0, 1200),
+    coverUrl: (profile.coverUrl || '').trim().slice(0, 1200),
+    academicLevel: profile.academicLevel || 'hsc',
+    favouriteSubjects: (profile.favouriteSubjects || [])
+      .map((s) => String(s).trim().slice(0, 48))
+      .filter(Boolean)
+      .slice(0, 12),
+    joinedGroups: (profile.joinedGroups || [])
+      .map((g) => String(g).trim().slice(0, 120))
+      .filter(Boolean)
+      .slice(0, 24),
+    earnedBadges: earnedBadges.slice(0, 10),
+    postsCount: Math.max(0, Math.round(profile.postsCount || 0)),
+    answersCount: Math.max(0, Math.round(profile.answersCount || 0)),
+    helpfulCount: Math.max(0, Math.round(profile.helpfulCount || 0)),
+    completedChallengesCount: Math.max(0, Math.round(profile.completedChallengesCount || 0)),
+    contributionScore,
+    challengeProgress: sanitizedChallengeProgress,
+    showProfilePublicly: Boolean(profile.showProfilePublicly),
+    showAcademicLevel: Boolean(profile.showAcademicLevel),
+    showJoinedGroups: Boolean(profile.showJoinedGroups),
+    showStudyStats: Boolean(profile.showStudyStats),
+    lastSeenAt: Date.now(),
+    updatedAt: serverTimestamp(),
+  };
+
   try {
-    await setDoc(doc(db, 'communityProfiles', user.uid), {
-      uid: user.uid,
-      username: (profile.username || user.displayName || 'Scholar').trim().slice(0, 80),
-      bio: (profile.bio || '').trim().slice(0, 400),
-      avatarUrl: (profile.avatarUrl || '').trim().slice(0, 1000),
-      academicLevel: profile.academicLevel || 'hsc',
-      favouriteSubjects: (profile.favouriteSubjects || []).map((s) => String(s).trim().slice(0, 48)).filter(Boolean).slice(0, 12),
-      joinedGroups: (profile.joinedGroups || []).map((g) => String(g).trim().slice(0, 32)).filter(Boolean).slice(0, 8),
-      earnedBadges: earnedBadges.slice(0, 10),
-      postsCount: Math.max(0, Math.round(profile.postsCount || 0)),
-      answersCount: Math.max(0, Math.round(profile.answersCount || 0)),
-      helpfulCount: Math.max(0, Math.round(profile.helpfulCount || 0)),
-      completedChallengesCount: Math.max(0, Math.round(profile.completedChallengesCount || 0)),
-      contributionScore,
-      challengeProgress: sanitizedChallengeProgress,
-      showProfilePublicly: Boolean(profile.showProfilePublicly),
-      showAcademicLevel: Boolean(profile.showAcademicLevel),
-      showJoinedGroups: Boolean(profile.showJoinedGroups),
-      showStudyStats: Boolean(profile.showStudyStats),
+    const existingSnap = await getDoc(doc(db, 'communityProfiles', user.uid));
+    if (existingSnap.exists()) {
+      const existingData = existingSnap.data();
+      if ('suspended' in existingData) {
+        payload.suspended = Boolean(existingData.suspended);
+      }
+    }
+    await setDoc(doc(db, 'communityProfiles', user.uid), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function updateSocialPresence(user: User | null): Promise<void> {
+  if (!user?.uid || auth.currentUser?.uid !== user.uid) return;
+  try {
+    const ref = doc(db, 'communityProfiles', user.uid);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return;
+    await updateDoc(ref, {
+      lastSeenAt: Date.now(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Presence heartbeat fails silently offline
+  }
+}
+
+export async function adminSetUserSuspended(uid: string, suspended: boolean): Promise<void> {
+  const path = `communityProfiles/${uid}`;
+  try {
+    await updateDoc(doc(db, 'communityProfiles', uid), {
+      suspended: Boolean(suspended),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -274,6 +403,7 @@ export async function saveCommunityPrivatePrefs(
       uid: user.uid,
       bookmarkedPostIds: (prefs.bookmarkedPostIds || []).map(String).slice(0, 200),
       blockedUserIds: (prefs.blockedUserIds || []).map(String).slice(0, 200),
+      mutedUserIds: (prefs.mutedUserIds || []).map(String).slice(0, 200),
       notificationPrefs: {
         comments: Boolean(prefs.notificationPrefs.comments),
         replies: Boolean(prefs.notificationPrefs.replies),
@@ -281,6 +411,11 @@ export async function saveCommunityPrivatePrefs(
         groupActivities: Boolean(prefs.notificationPrefs.groupActivities),
         challengeUpdates: Boolean(prefs.notificationPrefs.challengeUpdates),
         achievements: Boolean(prefs.notificationPrefs.achievements),
+        friendRequests: prefs.notificationPrefs.friendRequests !== false,
+        reactions: prefs.notificationPrefs.reactions !== false,
+        mentions: prefs.notificationPrefs.mentions !== false,
+        shares: prefs.notificationPrefs.shares !== false,
+        messages: prefs.notificationPrefs.messages !== false,
         quietMode: Boolean(prefs.notificationPrefs.quietMode),
         blockDuringFocus: Boolean(prefs.notificationPrefs.blockDuringFocus),
       },
@@ -291,50 +426,152 @@ export async function saveCommunityPrivatePrefs(
   }
 }
 
+export function subscribeSocialFeedPosts(
+  currentUid: string | null,
+  friendUids: string[],
+  followingUids: string[],
+  isAdmin: boolean,
+  onUpdate: (posts: CommunityPost[]) => void
+): () => void {
+  const buckets = new Map<string, Map<string, CommunityPost>>();
+
+  const emitMerged = () => {
+    const merged = new Map<string, CommunityPost>();
+    buckets.forEach((b) => {
+      b.forEach((post, id) => {
+        merged.set(id, post);
+      });
+    });
+    const list = Array.from(merged.values());
+    list.sort((a, b) => {
+      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+      return b.createdAt - a.createdAt;
+    });
+    onUpdate(list);
+  };
+
+  const unsubs: (() => void)[] = [];
+
+  if (isAdmin) {
+    const qAll = query(collection(db, 'communityPosts'), limit(120));
+    unsubs.push(
+      onSnapshot(
+        qAll,
+        (snap) => {
+          const map = new Map<string, CommunityPost>();
+          snap.forEach((d) => map.set(d.id, parseCommunityPost(d.id, d.data() as Record<string, unknown>)));
+          buckets.set('admin', map);
+          emitMerged();
+        },
+        (err) => console.error('Admin feed subscription error:', err)
+      )
+    );
+    return () => unsubs.forEach((u) => u());
+  }
+
+  // Stream 1: Public active posts
+  const qPublic = query(
+    collection(db, 'communityPosts'),
+    where('moderationStatus', '==', 'active'),
+    where('audience', '==', 'public'),
+    limit(90)
+  );
+  unsubs.push(
+    onSnapshot(
+      qPublic,
+      (snap) => {
+        const map = new Map<string, CommunityPost>();
+        snap.forEach((d) => map.set(d.id, parseCommunityPost(d.id, d.data() as Record<string, unknown>)));
+        buckets.set('public', map);
+        emitMerged();
+      },
+      (err) => console.error('Public feed subscription error:', err)
+    )
+  );
+
+  // Stream 2: Own posts (all audiences including only_me & hidden notice for author)
+  if (currentUid) {
+    const qOwn = query(
+      collection(db, 'communityPosts'),
+      where('authorUid', '==', currentUid),
+      limit(60)
+    );
+    unsubs.push(
+      onSnapshot(
+        qOwn,
+        (snap) => {
+          const map = new Map<string, CommunityPost>();
+          snap.forEach((d) => map.set(d.id, parseCommunityPost(d.id, d.data() as Record<string, unknown>)));
+          buckets.set('own', map);
+          emitMerged();
+        },
+        (err) => console.error('Own feed subscription error:', err)
+      )
+    );
+  }
+
+  // Stream 3: Friends-only posts (chunked by 10 UIDs for Firestore `in` operator)
+  const uniqFriends = Array.from(new Set(friendUids.filter((u) => u && u !== currentUid)));
+  for (let i = 0; i < uniqFriends.length; i += 10) {
+    const chunk = uniqFriends.slice(i, i + 10);
+    const key = `friends_${i}`;
+    const qFriends = query(
+      collection(db, 'communityPosts'),
+      where('moderationStatus', '==', 'active'),
+      where('audience', '==', 'friends'),
+      where('authorUid', 'in', chunk),
+      limit(40)
+    );
+    unsubs.push(
+      onSnapshot(
+        qFriends,
+        (snap) => {
+          const map = new Map<string, CommunityPost>();
+          snap.forEach((d) => map.set(d.id, parseCommunityPost(d.id, d.data() as Record<string, unknown>)));
+          buckets.set(key, map);
+          emitMerged();
+        },
+        () => {}
+      )
+    );
+  }
+
+  // Stream 4: Followers-only posts (friends also qualify in security rules)
+  const uniqFollowing = Array.from(new Set([...followingUids, ...friendUids].filter((u) => u && u !== currentUid)));
+  for (let i = 0; i < uniqFollowing.length; i += 10) {
+    const chunk = uniqFollowing.slice(i, i + 10);
+    const key = `followers_${i}`;
+    const qFollowers = query(
+      collection(db, 'communityPosts'),
+      where('moderationStatus', '==', 'active'),
+      where('audience', '==', 'followers'),
+      where('authorUid', 'in', chunk),
+      limit(40)
+    );
+    unsubs.push(
+      onSnapshot(
+        qFollowers,
+        (snap) => {
+          const map = new Map<string, CommunityPost>();
+          snap.forEach((d) => map.set(d.id, parseCommunityPost(d.id, d.data() as Record<string, unknown>)));
+          buckets.set(key, map);
+          emitMerged();
+        },
+        () => {}
+      )
+    );
+  }
+
+  return () => {
+    unsubs.forEach((u) => u());
+  };
+}
+
 export function subscribeCommunityPosts(
   isAdmin: boolean,
   onUpdate: (posts: CommunityPost[]) => void
 ): () => void {
-  const path = 'communityPosts';
-  const q = isAdmin
-    ? query(collection(db, path), limit(80))
-    : query(collection(db, path), where('moderationStatus', '==', 'active'), limit(80));
-  return onSnapshot(
-    q,
-    (snap) => {
-      const items: CommunityPost[] = [];
-      snap.forEach((d) => {
-        const raw = d.data();
-        items.push({
-          id: String(raw.id || d.id),
-          authorUid: String(raw.authorUid || ''),
-          authorName: String(raw.authorName || 'Scholar'),
-          authorAvatar: String(raw.authorAvatar || ''),
-          authorLevel: (raw.authorLevel as AcademicLevel) || 'hsc',
-          category: (raw.category as CommunityPostCategory) || 'Academic Discussion',
-          subject: String(raw.subject || ''),
-          groupId: (raw.groupId as CommunitySubjectGroupId | 'none') || 'none',
-          title: String(raw.title || ''),
-          content: String(raw.content || ''),
-          achievementSummary: raw.achievementSummary ? String(raw.achievementSummary) : undefined,
-          likesCount: 0,
-          commentsCount: 0,
-          pinned: Boolean(raw.pinned),
-          moderationStatus: (raw.moderationStatus as CommunityModerationStatus) || 'active',
-          createdAt: toMillis(raw.createdAt),
-          updatedAt: toMillis(raw.updatedAt),
-        });
-      });
-      items.sort((a, b) => {
-        if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-        return b.createdAt - a.createdAt;
-      });
-      onUpdate(items);
-    },
-    (err) => {
-      console.error('Community posts subscription error:', err);
-    }
-  );
+  return subscribeSocialFeedPosts(auth.currentUser?.uid || null, [], [], isAdmin, onUpdate);
 }
 
 export function subscribeCommunityComments(
@@ -343,8 +580,8 @@ export function subscribeCommunityComments(
 ): () => void {
   const path = 'communityComments';
   const q = isAdmin
-    ? query(collection(db, path), limit(150))
-    : query(collection(db, path), where('moderationStatus', '==', 'active'), limit(150));
+    ? query(collection(db, path), limit(220))
+    : query(collection(db, path), where('moderationStatus', '==', 'active'), limit(220));
   return onSnapshot(
     q,
     (snap) => {
@@ -360,6 +597,7 @@ export function subscribeCommunityComments(
           authorName: String(raw.authorName || 'Scholar'),
           authorAvatar: String(raw.authorAvatar || ''),
           body: String(raw.body || ''),
+          edited: Boolean(raw.edited),
           moderationStatus: (raw.moderationStatus as CommunityModerationStatus) || 'active',
           createdAt: toMillis(raw.createdAt),
           updatedAt: toMillis(raw.updatedAt),
@@ -459,18 +697,21 @@ export function subscribeCommunityReactions(
   onUpdate: (reactions: CommunityReaction[]) => void
 ): () => void {
   const path = 'communityReactions';
-  const q = query(collection(db, path), limit(300));
+  const q = query(collection(db, path), limit(500));
   return onSnapshot(
     q,
     (snap) => {
       const items: CommunityReaction[] = [];
       snap.forEach((d) => {
         const raw = d.data();
+        const tType = raw.targetType;
         items.push({
           id: String(raw.id || d.id),
-          targetType: raw.targetType === 'answer' ? 'answer' : 'post',
+          targetType:
+            tType === 'answer' || tType === 'comment' || tType === 'story' ? tType : 'post',
           targetId: String(raw.targetId || ''),
           uid: String(raw.uid || ''),
+          reactionType: (raw.reactionType as SocialReactionKind) || 'like',
           createdAt: toMillis(raw.createdAt),
         });
       });
@@ -487,11 +728,7 @@ export function subscribeCommunityNotifications(
   onUpdate: (notifications: CommunityNotification[]) => void
 ): () => void {
   const path = 'communityNotifications';
-  const q = query(
-    collection(db, path),
-    where('recipientUid', '==', uid),
-    limit(60)
-  );
+  const q = query(collection(db, path), where('recipientUid', '==', uid), limit(80));
   return onSnapshot(
     q,
     (snap) => {
@@ -528,7 +765,7 @@ export function subscribeCommunityReports(
 ): () => void {
   const path = 'communityReports';
   const q = isAdmin
-    ? query(collection(db, path), limit(80))
+    ? query(collection(db, path), limit(100))
     : query(collection(db, path), where('reporterUid', '==', user.uid), limit(40));
   return onSnapshot(
     q,
@@ -565,26 +802,67 @@ export async function createCommunityPost(
   payload: {
     category: CommunityPostCategory;
     subject: string;
-    groupId: CommunitySubjectGroupId | 'none';
+    groupId: string;
+    postType?: SocialPostType;
+    audience?: SocialPostAudience;
+    feeling?: string;
     title: string;
     content: string;
+    mediaItems?: SocialMediaAttachment[];
+    linkUrl?: string;
+    linkTitle?: string;
+    pollOptions?: SocialPollOption[];
+    hashtags?: string[];
+    mentions?: string[];
+    sharedPostId?: string;
     achievementSummary?: string;
   }
 ): Promise<string> {
   const id = makeSafeDocId('post');
   const path = `communityPosts/${id}`;
+
+  const cleanLink = payload.linkUrl ? sanitizeHttpUrl(payload.linkUrl) : '';
+  const cleanMedia = (payload.mediaItems || []).slice(0, 6).map((m) => ({
+    id: String(m.id || makeSafeDocId('m')).slice(0, 64),
+    kind: m.kind === 'video' ? 'video' : 'image',
+    url: String(m.url || '').slice(0, 1200),
+    ...(m.thumbUrl ? { thumbUrl: String(m.thumbUrl).slice(0, 1200) } : {}),
+    ...(m.mimeType ? { mimeType: String(m.mimeType).slice(0, 64) } : {}),
+    ...(m.name ? { name: String(m.name).slice(0, 80) } : {}),
+  }));
+  const cleanPoll = (payload.pollOptions || [])
+    .filter((o) => o.text.trim())
+    .slice(0, 4)
+    .map((o, idx) => ({
+      id: String(o.id || `opt_${idx + 1}`).slice(0, 40),
+      text: o.text.trim().slice(0, 100),
+    }));
+  const cleanHashtags = (payload.hashtags || []).map((h) => h.trim().slice(0, 48)).filter(Boolean).slice(0, 12);
+  const cleanMentions = (payload.mentions || []).map((m) => m.trim().slice(0, 48)).filter(Boolean).slice(0, 12);
+
   try {
     await setDoc(doc(db, 'communityPosts', id), {
       id,
       authorUid: user.uid,
+      authorHandle: (profile.handle || makeSocialHandle(profile.username, user.uid)).slice(0, 40),
       authorName: profile.username.trim().slice(0, 80),
-      authorAvatar: profile.avatarUrl.trim().slice(0, 1000),
+      authorAvatar: profile.avatarUrl.trim().slice(0, 1200),
       authorLevel: profile.academicLevel,
       category: payload.category,
       subject: payload.subject.trim().slice(0, 64),
-      groupId: payload.groupId,
-      title: payload.title.trim().slice(0, 160),
-      content: payload.content.trim().slice(0, 4000),
+      groupId: (payload.groupId || 'none').trim().slice(0, 120),
+      postType: payload.postType || 'text',
+      audience: payload.audience || 'public',
+      ...(payload.feeling?.trim() ? { feeling: payload.feeling.trim().slice(0, 80) } : {}),
+      title: payload.title.trim().slice(0, 180),
+      content: payload.content.trim().slice(0, 5000),
+      ...(cleanMedia.length > 0 ? { mediaItems: cleanMedia } : {}),
+      ...(cleanLink ? { linkUrl: cleanLink } : {}),
+      ...(payload.linkTitle?.trim() ? { linkTitle: payload.linkTitle.trim().slice(0, 160) } : {}),
+      ...(cleanPoll.length >= 2 ? { pollOptions: cleanPoll } : {}),
+      ...(cleanHashtags.length > 0 ? { hashtags: cleanHashtags } : {}),
+      ...(cleanMentions.length > 0 ? { mentions: cleanMentions } : {}),
+      ...(payload.sharedPostId?.trim() ? { sharedPostId: payload.sharedPostId.trim().slice(0, 128) } : {}),
       ...(payload.achievementSummary ? { achievementSummary: payload.achievementSummary.trim().slice(0, 200) } : {}),
       pinned: false,
       moderationStatus: 'active',
@@ -594,6 +872,33 @@ export async function createCommunityPost(
     return id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateCommunityPost(
+  postId: string,
+  payload: {
+    title: string;
+    content: string;
+    audience: SocialPostAudience;
+    feeling?: string;
+    hashtags?: string[];
+    mentions?: string[];
+  }
+): Promise<void> {
+  const path = `communityPosts/${postId}`;
+  try {
+    await updateDoc(doc(db, 'communityPosts', postId), {
+      title: payload.title.trim().slice(0, 180),
+      content: payload.content.trim().slice(0, 5000),
+      audience: payload.audience,
+      feeling: (payload.feeling || '').trim().slice(0, 80),
+      hashtags: (payload.hashtags || []).map((h) => h.trim().slice(0, 48)).filter(Boolean).slice(0, 12),
+      mentions: (payload.mentions || []).map((m) => m.trim().slice(0, 48)).filter(Boolean).slice(0, 12),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -626,8 +931,9 @@ export async function createCommunityComment(
       parentCommentId: payload.parentCommentId || '',
       authorUid: user.uid,
       authorName: profile.username.trim().slice(0, 80),
-      authorAvatar: profile.avatarUrl.trim().slice(0, 1000),
+      authorAvatar: profile.avatarUrl.trim().slice(0, 1200),
       body: payload.body.trim().slice(0, 1500),
+      edited: false,
       moderationStatus: 'active',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -635,6 +941,28 @@ export async function createCommunityComment(
     return id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function editCommunityComment(commentId: string, body: string): Promise<void> {
+  const path = `communityComments/${commentId}`;
+  try {
+    await updateDoc(doc(db, 'communityComments', commentId), {
+      body: body.trim().slice(0, 1500),
+      edited: true,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteCommunityComment(commentId: string): Promise<void> {
+  const path = `communityComments/${commentId}`;
+  try {
+    await deleteDoc(doc(db, 'communityComments', commentId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 
@@ -654,7 +982,7 @@ export async function createCommunityQuestion(
       id,
       authorUid: user.uid,
       authorName: profile.username.trim().slice(0, 80),
-      authorAvatar: profile.avatarUrl.trim().slice(0, 1000),
+      authorAvatar: profile.avatarUrl.trim().slice(0, 1200),
       authorLevel: profile.academicLevel,
       subject: payload.subject,
       title: payload.title.trim().slice(0, 180),
@@ -687,7 +1015,7 @@ export async function createCommunityAnswer(
       questionId: payload.questionId,
       authorUid: user.uid,
       authorName: profile.username.trim().slice(0, 80),
-      authorAvatar: profile.avatarUrl.trim().slice(0, 1000),
+      authorAvatar: profile.avatarUrl.trim().slice(0, 1200),
       authorLevel: profile.academicLevel,
       body: payload.body.trim().slice(0, 4000),
       isMostHelpful: false,
@@ -727,16 +1055,16 @@ export async function markAnswerMostHelpful(
   }
 }
 
-export async function toggleCommunityReaction(
+export async function setSocialReaction(
   user: User,
-  targetType: 'post' | 'answer',
+  targetType: 'post' | 'comment' | 'answer' | 'story',
   targetId: string,
-  currentlyActive: boolean
+  nextReaction: SocialReactionKind | null
 ): Promise<void> {
   const reactionId = `${targetType}_${targetId}_${user.uid}`;
   const path = `communityReactions/${reactionId}`;
   try {
-    if (currentlyActive) {
+    if (!nextReaction) {
       await deleteDoc(doc(db, 'communityReactions', reactionId));
     } else {
       await setDoc(doc(db, 'communityReactions', reactionId), {
@@ -744,6 +1072,7 @@ export async function toggleCommunityReaction(
         targetType,
         targetId,
         uid: user.uid,
+        reactionType: nextReaction,
         createdAt: serverTimestamp(),
       });
     }
@@ -752,6 +1081,870 @@ export async function toggleCommunityReaction(
   }
 }
 
+export async function toggleCommunityReaction(
+  user: User,
+  targetType: 'post' | 'answer' | 'comment' | 'story',
+  targetId: string,
+  currentlyActive: boolean,
+  reactionType: SocialReactionKind = 'like'
+): Promise<void> {
+  await setSocialReaction(user, targetType, targetId, currentlyActive ? null : reactionType);
+}
+
+// Poll votes
+export function subscribeSocialPollVotes(
+  onUpdate: (votes: SocialPollVote[]) => void
+): () => void {
+  const q = query(collection(db, 'socialPollVotes'), limit(400));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items: SocialPollVote[] = [];
+      snap.forEach((d) => {
+        const raw = d.data();
+        items.push({
+          id: String(raw.id || d.id),
+          postId: String(raw.postId || ''),
+          optionId: String(raw.optionId || ''),
+          uid: String(raw.uid || ''),
+          createdAt: toMillis(raw.createdAt),
+        });
+      });
+      onUpdate(items);
+    },
+    (err) => console.error('Poll votes subscription error:', err)
+  );
+}
+
+export async function castSocialPollVote(
+  user: User,
+  postId: string,
+  optionId: string
+): Promise<void> {
+  const voteId = `${postId}_${user.uid}`;
+  const path = `socialPollVotes/${voteId}`;
+  try {
+    const ref = doc(db, 'socialPollVotes', voteId);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        id: voteId,
+        postId,
+        optionId,
+        uid: user.uid,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, {
+        optionId,
+        createdAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+// Friend Requests & Follows
+export function subscribeSocialFriendRequests(
+  uid: string,
+  isAdmin: boolean,
+  onUpdate: (requests: SocialFriendRequest[]) => void
+): () => void {
+  const buckets = new Map<string, Map<string, SocialFriendRequest>>();
+  const emit = () => {
+    const merged = new Map<string, SocialFriendRequest>();
+    buckets.forEach((b) => b.forEach((v, k) => merged.set(k, v)));
+    onUpdate(Array.from(merged.values()));
+  };
+
+  const unsubs: (() => void)[] = [];
+  const parse = (id: string, raw: Record<string, unknown>): SocialFriendRequest => ({
+    id: String(raw.id || id),
+    fromUid: String(raw.fromUid || ''),
+    toUid: String(raw.toUid || ''),
+    status: (raw.status as SocialFriendRequest['status']) || 'pending',
+    createdAt: toMillis(raw.createdAt),
+    updatedAt: toMillis(raw.updatedAt),
+  });
+
+  if (isAdmin) {
+    unsubs.push(
+      onSnapshot(query(collection(db, 'socialFriendRequests'), limit(250)), (snap) => {
+        const m = new Map<string, SocialFriendRequest>();
+        snap.forEach((d) => m.set(d.id, parse(d.id, d.data() as Record<string, unknown>)));
+        buckets.set('all', m);
+        emit();
+      })
+    );
+    return () => unsubs.forEach((u) => u());
+  }
+
+  // Accepted friendships globally so friends lists/counts work across profiles
+  unsubs.push(
+    onSnapshot(
+      query(collection(db, 'socialFriendRequests'), where('status', '==', 'accepted'), limit(250)),
+      (snap) => {
+        const m = new Map<string, SocialFriendRequest>();
+        snap.forEach((d) => m.set(d.id, parse(d.id, d.data() as Record<string, unknown>)));
+        buckets.set('accepted', m);
+        emit();
+      },
+      () => {}
+    )
+  );
+
+  // Own outgoing requests (pending/rejected)
+  unsubs.push(
+    onSnapshot(
+      query(collection(db, 'socialFriendRequests'), where('fromUid', '==', uid), limit(100)),
+      (snap) => {
+        const m = new Map<string, SocialFriendRequest>();
+        snap.forEach((d) => m.set(d.id, parse(d.id, d.data() as Record<string, unknown>)));
+        buckets.set('from', m);
+        emit();
+      },
+      () => {}
+    )
+  );
+
+  // Own incoming requests
+  unsubs.push(
+    onSnapshot(
+      query(collection(db, 'socialFriendRequests'), where('toUid', '==', uid), limit(100)),
+      (snap) => {
+        const m = new Map<string, SocialFriendRequest>();
+        snap.forEach((d) => m.set(d.id, parse(d.id, d.data() as Record<string, unknown>)));
+        buckets.set('to', m);
+        emit();
+      },
+      () => {}
+    )
+  );
+
+  return () => unsubs.forEach((u) => u());
+}
+
+export async function sendFriendRequest(
+  user: User,
+  senderName: string,
+  targetUid: string
+): Promise<void> {
+  if (!targetUid || targetUid === user.uid) return;
+  const reqId = `${user.uid}_${targetUid}`;
+  const path = `socialFriendRequests/${reqId}`;
+  try {
+    await setDoc(doc(db, 'socialFriendRequests', reqId), {
+      id: reqId,
+      fromUid: user.uid,
+      toUid: targetUid,
+      status: 'pending',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    void sendCommunityNotification(user, senderName, {
+      recipientUid: targetUid,
+      kind: 'friend_request',
+      title: `${senderName} sent you a friend request`,
+      body: 'Open Friends to accept or respond.',
+      targetSection: 'friends',
+      targetId: user.uid,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function respondFriendRequest(
+  user: User,
+  responderName: string,
+  req: SocialFriendRequest,
+  decision: 'accepted' | 'rejected'
+): Promise<void> {
+  const path = `socialFriendRequests/${req.id}`;
+  try {
+    if (decision === 'rejected') {
+      await deleteDoc(doc(db, 'socialFriendRequests', req.id));
+    } else {
+      await updateDoc(doc(db, 'socialFriendRequests', req.id), {
+        status: 'accepted',
+        updatedAt: serverTimestamp(),
+      });
+      void sendCommunityNotification(user, responderName, {
+        recipientUid: req.fromUid,
+        kind: 'friend_accepted',
+        title: `${responderName} accepted your friend request`,
+        body: 'You are now connected as friends on ZIHNORA Social.',
+        targetSection: 'friends',
+        targetId: user.uid,
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function removeFriendOrCancelRequest(reqId: string): Promise<void> {
+  const path = `socialFriendRequests/${reqId}`;
+  try {
+    await deleteDoc(doc(db, 'socialFriendRequests', reqId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeSocialFollows(onUpdate: (follows: SocialFollow[]) => void): () => void {
+  return onSnapshot(
+    query(collection(db, 'socialFollows'), limit(400)),
+    (snap) => {
+      const items: SocialFollow[] = [];
+      snap.forEach((d) => {
+        const raw = d.data();
+        items.push({
+          id: String(raw.id || d.id),
+          followerUid: String(raw.followerUid || ''),
+          followingUid: String(raw.followingUid || ''),
+          createdAt: toMillis(raw.createdAt),
+        });
+      });
+      onUpdate(items);
+    },
+    (err) => console.error('Follows subscription error:', err)
+  );
+}
+
+export async function toggleFollowUser(
+  user: User,
+  followerName: string,
+  targetUid: string,
+  currentlyFollowing: boolean
+): Promise<void> {
+  if (!targetUid || targetUid === user.uid) return;
+  const followId = `${user.uid}_${targetUid}`;
+  const path = `socialFollows/${followId}`;
+  try {
+    if (currentlyFollowing) {
+      await deleteDoc(doc(db, 'socialFollows', followId));
+    } else {
+      await setDoc(doc(db, 'socialFollows', followId), {
+        id: followId,
+        followerUid: user.uid,
+        followingUid: targetUid,
+        createdAt: serverTimestamp(),
+      });
+      void sendCommunityNotification(user, followerName, {
+        recipientUid: targetUid,
+        kind: 'follow',
+        title: `${followerName} started following you`,
+        body: 'View their profile in Friends & Explore.',
+        targetSection: 'friends',
+        targetId: user.uid,
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+// Stories (24h expiration)
+export function subscribeSocialStories(
+  currentUid: string | null,
+  friendUids: string[],
+  isAdmin: boolean,
+  onUpdate: (stories: SocialStory[]) => void
+): () => void {
+  const buckets = new Map<string, Map<string, SocialStory>>();
+  const emit = () => {
+    const now = Date.now();
+    const merged = new Map<string, SocialStory>();
+    buckets.forEach((b) =>
+      b.forEach((st, id) => {
+        if (isAdmin || (st.moderationStatus === 'active' && st.expiresAt > now)) {
+          merged.set(id, st);
+        }
+      })
+    );
+    const list = Array.from(merged.values()).sort((a, b) => b.createdAt - a.createdAt);
+    onUpdate(list);
+  };
+
+  const parse = (id: string, raw: Record<string, unknown>): SocialStory => ({
+    id: String(raw.id || id),
+    authorUid: String(raw.authorUid || ''),
+    authorName: String(raw.authorName || 'Scholar'),
+    authorAvatar: String(raw.authorAvatar || ''),
+    mediaKind: raw.mediaKind === 'image' || raw.mediaKind === 'video' ? raw.mediaKind : 'text',
+    mediaUrl: String(raw.mediaUrl || ''),
+    caption: String(raw.caption || ''),
+    bgGradient: String(raw.bgGradient || ''),
+    audience: (raw.audience as SocialStory['audience']) || 'public',
+    moderationStatus: (raw.moderationStatus as CommunityModerationStatus) || 'active',
+    expiresAt: Number(raw.expiresAt) || Date.now() + 86_400_000,
+    createdAt: toMillis(raw.createdAt),
+  });
+
+  const unsubs: (() => void)[] = [];
+
+  if (isAdmin) {
+    unsubs.push(
+      onSnapshot(query(collection(db, 'socialStories'), limit(100)), (snap) => {
+        const m = new Map<string, SocialStory>();
+        snap.forEach((d) => m.set(d.id, parse(d.id, d.data() as Record<string, unknown>)));
+        buckets.set('admin', m);
+        emit();
+      })
+    );
+    return () => unsubs.forEach((u) => u());
+  }
+
+  unsubs.push(
+    onSnapshot(
+      query(
+        collection(db, 'socialStories'),
+        where('moderationStatus', '==', 'active'),
+        where('audience', '==', 'public'),
+        limit(80)
+      ),
+      (snap) => {
+        const m = new Map<string, SocialStory>();
+        snap.forEach((d) => m.set(d.id, parse(d.id, d.data() as Record<string, unknown>)));
+        buckets.set('public', m);
+        emit();
+      },
+      () => {}
+    )
+  );
+
+  if (currentUid) {
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'socialStories'), where('authorUid', '==', currentUid), limit(30)),
+        (snap) => {
+          const m = new Map<string, SocialStory>();
+          snap.forEach((d) => m.set(d.id, parse(d.id, d.data() as Record<string, unknown>)));
+          buckets.set('own', m);
+          emit();
+        },
+        () => {}
+      )
+    );
+  }
+
+  const uniqFriends = Array.from(new Set(friendUids.filter((u) => u && u !== currentUid)));
+  for (let i = 0; i < uniqFriends.length; i += 10) {
+    const chunk = uniqFriends.slice(i, i + 10);
+    const key = `friends_${i}`;
+    unsubs.push(
+      onSnapshot(
+        query(
+          collection(db, 'socialStories'),
+          where('moderationStatus', '==', 'active'),
+          where('audience', '==', 'friends'),
+          where('authorUid', 'in', chunk),
+          limit(40)
+        ),
+        (snap) => {
+          const m = new Map<string, SocialStory>();
+          snap.forEach((d) => m.set(d.id, parse(d.id, d.data() as Record<string, unknown>)));
+          buckets.set(key, m);
+          emit();
+        },
+        () => {}
+      )
+    );
+  }
+
+  return () => unsubs.forEach((u) => u());
+}
+
+export async function createSocialStory(
+  user: User,
+  profile: CommunityProfile,
+  payload: {
+    mediaKind: 'image' | 'video' | 'text';
+    mediaUrl: string;
+    caption: string;
+    bgGradient: string;
+    audience: 'public' | 'friends' | 'only_me';
+  }
+): Promise<string> {
+  const id = makeSafeDocId('sty');
+  const path = `socialStories/${id}`;
+  const expiresAt = Date.now() + 24 * 60 * 60 * 1000;
+  try {
+    await setDoc(doc(db, 'socialStories', id), {
+      id,
+      authorUid: user.uid,
+      authorName: profile.username.trim().slice(0, 80),
+      authorAvatar: profile.avatarUrl.trim().slice(0, 1200),
+      mediaKind: payload.mediaKind,
+      mediaUrl: payload.mediaUrl.trim().slice(0, 1200),
+      caption: payload.caption.trim().slice(0, 400),
+      bgGradient: payload.bgGradient.trim().slice(0, 120),
+      audience: payload.audience,
+      moderationStatus: 'active',
+      expiresAt,
+      createdAt: serverTimestamp(),
+    });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteSocialStory(storyId: string): Promise<void> {
+  const path = `socialStories/${storyId}`;
+  try {
+    await deleteDoc(doc(db, 'socialStories', storyId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function recordStoryView(
+  user: User,
+  profile: CommunityProfile,
+  story: SocialStory,
+  options?: { reaction?: SocialReactionKind | ''; replyText?: string }
+): Promise<void> {
+  const path = `socialStories/${story.id}/views/${user.uid}`;
+  try {
+    const viewPayload: Record<string, unknown> = {
+      uid: user.uid,
+      viewerName: profile.username.trim().slice(0, 80),
+      viewerAvatar: profile.avatarUrl.trim().slice(0, 1200),
+      viewedAt: serverTimestamp(),
+    };
+    if (options?.reaction !== undefined) {
+      viewPayload.reaction = options.reaction;
+    }
+    if (options?.replyText?.trim()) {
+      viewPayload.replyText = options.replyText.trim().slice(0, 400);
+    }
+    await setDoc(doc(db, 'socialStories', story.id, 'views', user.uid), viewPayload, {
+      merge: true,
+    });
+  } catch (err) {
+    console.warn('Story view record warning:', path, err);
+  }
+}
+
+export function subscribeStoryViews(
+  storyId: string,
+  onUpdate: (views: SocialStoryView[]) => void
+): () => void {
+  return onSnapshot(
+    query(collection(db, 'socialStories', storyId, 'views'), limit(120)),
+    (snap) => {
+      const items: SocialStoryView[] = [];
+      snap.forEach((d) => {
+        const raw = d.data();
+        items.push({
+          uid: String(raw.uid || d.id),
+          viewerName: String(raw.viewerName || 'Scholar'),
+          viewerAvatar: String(raw.viewerAvatar || ''),
+          reaction: (raw.reaction as SocialReactionKind | '') || '',
+          replyText: typeof raw.replyText === 'string' ? raw.replyText : undefined,
+          viewedAt: toMillis(raw.viewedAt),
+        });
+      });
+      items.sort((a, b) => b.viewedAt - a.viewedAt);
+      onUpdate(items);
+    },
+    () => onUpdate([])
+  );
+}
+
+// Social Groups
+export function subscribeSocialGroups(
+  isAdmin: boolean,
+  onUpdate: (groups: SocialGroup[]) => void
+): () => void {
+  const q = isAdmin
+    ? query(collection(db, 'socialGroups'), limit(80))
+    : query(collection(db, 'socialGroups'), where('moderationStatus', '==', 'active'), limit(80));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items: SocialGroup[] = [];
+      snap.forEach((d) => {
+        const raw = d.data();
+        items.push({
+          id: String(raw.id || d.id),
+          name: String(raw.name || 'Study Group'),
+          description: String(raw.description || ''),
+          coverUrl: String(raw.coverUrl || ''),
+          subjectTag: String(raw.subjectTag || 'General'),
+          privacy: raw.privacy === 'private' ? 'private' : 'public',
+          creatorUid: String(raw.creatorUid || ''),
+          memberCount: Number(raw.memberCount) || 1,
+          moderationStatus: (raw.moderationStatus as CommunityModerationStatus) || 'active',
+          createdAt: toMillis(raw.createdAt),
+          updatedAt: toMillis(raw.updatedAt),
+        });
+      });
+      items.sort((a, b) => b.updatedAt - a.updatedAt);
+      onUpdate(items);
+    },
+    (err) => console.error('Social groups subscription error:', err)
+  );
+}
+
+export async function createSocialGroup(
+  user: User,
+  profile: CommunityProfile,
+  payload: {
+    name: string;
+    description: string;
+    coverUrl: string;
+    subjectTag: string;
+    privacy: 'public' | 'private';
+  }
+): Promise<string> {
+  const id = makeSafeDocId('grp');
+  const path = `socialGroups/${id}`;
+  try {
+    await setDoc(doc(db, 'socialGroups', id), {
+      id,
+      name: payload.name.trim().slice(0, 100),
+      description: payload.description.trim().slice(0, 600),
+      coverUrl: payload.coverUrl.trim().slice(0, 1200),
+      subjectTag: payload.subjectTag.trim().slice(0, 60) || 'General',
+      privacy: payload.privacy,
+      creatorUid: user.uid,
+      memberCount: 1,
+      moderationStatus: 'active',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await setDoc(doc(db, 'socialGroups', id, 'members', user.uid), {
+      uid: user.uid,
+      groupId: id,
+      displayName: profile.username.trim().slice(0, 80),
+      avatarUrl: profile.avatarUrl.trim().slice(0, 1200),
+      role: 'admin',
+      status: 'active',
+      joinedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export function subscribeGroupMembers(
+  groupId: string,
+  onUpdate: (members: SocialGroupMember[]) => void
+): () => void {
+  return onSnapshot(
+    query(collection(db, 'socialGroups', groupId, 'members'), limit(150)),
+    (snap) => {
+      const items: SocialGroupMember[] = [];
+      snap.forEach((d) => {
+        const raw = d.data();
+        items.push({
+          uid: String(raw.uid || d.id),
+          groupId: String(raw.groupId || groupId),
+          displayName: String(raw.displayName || 'Scholar'),
+          avatarUrl: String(raw.avatarUrl || ''),
+          role:
+            raw.role === 'admin' || raw.role === 'moderator' ? raw.role : 'member',
+          status: raw.status === 'pending' ? 'pending' : 'active',
+          joinedAt: toMillis(raw.joinedAt),
+        });
+      });
+      items.sort((a, b) => a.joinedAt - b.joinedAt);
+      onUpdate(items);
+    },
+    () => onUpdate([])
+  );
+}
+
+export async function joinOrRequestSocialGroup(
+  user: User,
+  profile: CommunityProfile,
+  group: SocialGroup
+): Promise<void> {
+  const path = `socialGroups/${group.id}/members/${user.uid}`;
+  try {
+    await setDoc(doc(db, 'socialGroups', group.id, 'members', user.uid), {
+      uid: user.uid,
+      groupId: group.id,
+      displayName: profile.username.trim().slice(0, 80),
+      avatarUrl: profile.avatarUrl.trim().slice(0, 1200),
+      role: 'member',
+      status: group.privacy === 'private' ? 'pending' : 'active',
+      joinedAt: serverTimestamp(),
+    });
+    if (group.creatorUid !== user.uid) {
+      void sendCommunityNotification(user, profile.username, {
+        recipientUid: group.creatorUid,
+        kind: 'group',
+        title:
+          group.privacy === 'private'
+            ? `${profile.username} requested to join "${group.name}"`
+            : `${profile.username} joined "${group.name}"`,
+        body:
+          group.privacy === 'private'
+            ? 'Review pending group join requests inside Groups.'
+            : 'Say hello in the group discussion!',
+        targetSection: 'groups',
+        targetId: group.id,
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function leaveSocialGroup(groupId: string, uid: string): Promise<void> {
+  const path = `socialGroups/${groupId}/members/${uid}`;
+  try {
+    await deleteDoc(doc(db, 'socialGroups', groupId, 'members', uid));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function updateGroupMemberStatusOrRole(
+  groupId: string,
+  memberUid: string,
+  updates: { role?: 'admin' | 'moderator' | 'member'; status?: 'active' | 'pending' }
+): Promise<void> {
+  const path = `socialGroups/${groupId}/members/${memberUid}`;
+  try {
+    await updateDoc(doc(db, 'socialGroups', groupId, 'members', memberUid), updates);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+// Messenger (1-to-1 & Group real-time chats)
+export function makeDirectChatId(uidA: string, uidB: string): string {
+  const sorted = [uidA, uidB].sort();
+  return `dm_${sorted[0]}_${sorted[1]}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+}
+
+export function subscribeSocialChats(
+  uid: string,
+  onUpdate: (threads: SocialChatThread[]) => void
+): () => void {
+  const q = query(
+    collection(db, 'socialChats'),
+    where('participantUids', 'array-contains', uid),
+    limit(60)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items: SocialChatThread[] = [];
+      snap.forEach((d) => {
+        const raw = d.data();
+        items.push({
+          id: String(raw.id || d.id),
+          type: raw.type === 'group' ? 'group' : 'direct',
+          title: String(raw.title || ''),
+          participantUids: Array.isArray(raw.participantUids) ? raw.participantUids.map(String) : [],
+          lastMessageText: String(raw.lastMessageText || ''),
+          lastMessageAt: Number(raw.lastMessageAt) || 0,
+          lastSenderUid: String(raw.lastSenderUid || ''),
+          typingBy: (raw.typingBy && typeof raw.typingBy === 'object' ? raw.typingBy : {}) as Record<string, number>,
+          readBy: (raw.readBy && typeof raw.readBy === 'object' ? raw.readBy : {}) as Record<string, number>,
+          createdAt: toMillis(raw.createdAt),
+        });
+      });
+      items.sort((a, b) => (b.lastMessageAt || b.createdAt) - (a.lastMessageAt || a.createdAt));
+      onUpdate(items);
+    },
+    (err) => console.error('Social chats subscription error:', err)
+  );
+}
+
+export async function getOrCreateDirectChat(
+  user: User,
+  otherUid: string,
+  otherName = ''
+): Promise<string> {
+  const chatId = makeDirectChatId(user.uid, otherUid);
+  const ref = doc(db, 'socialChats', chatId);
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      const participants = [user.uid, otherUid].sort();
+      await setDoc(ref, {
+        id: chatId,
+        type: 'direct',
+        title: otherName.trim().slice(0, 100),
+        participantUids: participants,
+        lastMessageText: '',
+        lastMessageAt: Date.now(),
+        lastSenderUid: '',
+        typingBy: {},
+        readBy: { [user.uid]: Date.now() },
+        createdAt: serverTimestamp(),
+      });
+    }
+    return chatId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `socialChats/${chatId}`);
+  }
+}
+
+export async function createGroupChat(
+  user: User,
+  title: string,
+  participantUids: string[]
+): Promise<string> {
+  const chatId = makeSafeDocId('gchat');
+  const uniq = Array.from(new Set([user.uid, ...participantUids])).slice(0, 30);
+  try {
+    await setDoc(doc(db, 'socialChats', chatId), {
+      id: chatId,
+      type: 'group',
+      title: title.trim().slice(0, 100) || 'Study Group Chat',
+      participantUids: uniq,
+      lastMessageText: '',
+      lastMessageAt: Date.now(),
+      lastSenderUid: user.uid,
+      typingBy: {},
+      readBy: { [user.uid]: Date.now() },
+      createdAt: serverTimestamp(),
+    });
+    return chatId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `socialChats/${chatId}`);
+  }
+}
+
+export function subscribeChatMessages(
+  chatId: string,
+  onUpdate: (messages: SocialChatMessage[]) => void
+): () => void {
+  return onSnapshot(
+    query(collection(db, 'socialChats', chatId, 'messages'), limit(150)),
+    (snap) => {
+      const items: SocialChatMessage[] = [];
+      snap.forEach((d) => {
+        const raw = d.data();
+        items.push({
+          id: String(raw.id || d.id),
+          chatId: String(raw.chatId || chatId),
+          senderUid: String(raw.senderUid || ''),
+          senderName: String(raw.senderName || 'Scholar'),
+          senderAvatar: String(raw.senderAvatar || ''),
+          text: String(raw.text || ''),
+          mediaKind:
+            raw.mediaKind === 'image' || raw.mediaKind === 'video' ? raw.mediaKind : 'none',
+          mediaUrl: String(raw.mediaUrl || ''),
+          createdAt: toMillis(raw.createdAt),
+        });
+      });
+      items.sort((a, b) => a.createdAt - b.createdAt);
+      onUpdate(items);
+    },
+    (err) => console.error('Chat messages subscription error:', err)
+  );
+}
+
+export async function sendChatMessage(
+  user: User,
+  profile: CommunityProfile,
+  thread: SocialChatThread,
+  payload: {
+    text: string;
+    mediaKind?: 'none' | 'image' | 'video';
+    mediaUrl?: string;
+  }
+): Promise<string> {
+  const msgId = makeSafeDocId('msg');
+  const now = Date.now();
+  const cleanText = payload.text.trim().slice(0, 4000);
+  const mediaKind = payload.mediaKind || 'none';
+  const mediaUrl = (payload.mediaUrl || '').trim().slice(0, 1200);
+  if (!cleanText && !mediaUrl) throw new Error('Empty message.');
+
+  try {
+    await setDoc(doc(db, 'socialChats', thread.id, 'messages', msgId), {
+      id: msgId,
+      chatId: thread.id,
+      senderUid: user.uid,
+      senderName: profile.username.trim().slice(0, 80),
+      senderAvatar: profile.avatarUrl.trim().slice(0, 1200),
+      text: cleanText,
+      mediaKind,
+      mediaUrl,
+      createdAt: serverTimestamp(),
+    });
+
+    const preview =
+      cleanText.slice(0, 120) ||
+      (mediaKind === 'video' ? 'Sent a video' : mediaKind === 'image' ? 'Sent a photo' : 'New message');
+
+    const nextTyping = { ...(thread.typingBy || {}) };
+    delete nextTyping[user.uid];
+
+    await updateDoc(doc(db, 'socialChats', thread.id), {
+      lastMessageText: preview,
+      lastMessageAt: now,
+      lastSenderUid: user.uid,
+      typingBy: nextTyping,
+      readBy: { ...(thread.readBy || {}), [user.uid]: now },
+    });
+
+    // Notify other participants
+    thread.participantUids
+      .filter((pid) => pid && pid !== user.uid)
+      .slice(0, 10)
+      .forEach((recipientUid) => {
+        void sendCommunityNotification(user, profile.username, {
+          recipientUid,
+          kind: 'message',
+          title: `New message from ${profile.username}`,
+          body: preview,
+          targetSection: 'messenger',
+          targetId: thread.id,
+        });
+      });
+
+    return msgId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `socialChats/${thread.id}/messages/${msgId}`);
+  }
+}
+
+export async function setChatTyping(
+  thread: SocialChatThread,
+  uid: string,
+  isTyping: boolean
+): Promise<void> {
+  try {
+    const nextTyping = { ...(thread.typingBy || {}) };
+    if (isTyping) {
+      nextTyping[uid] = Date.now();
+    } else {
+      delete nextTyping[uid];
+    }
+    await updateDoc(doc(db, 'socialChats', thread.id), {
+      typingBy: nextTyping,
+    });
+  } catch {
+    // Non-critical live typing indicator
+  }
+}
+
+export async function markChatRead(thread: SocialChatThread, uid: string): Promise<void> {
+  try {
+    const lastRead = thread.readBy?.[uid] || 0;
+    if (lastRead >= thread.lastMessageAt) return;
+    await updateDoc(doc(db, 'socialChats', thread.id), {
+      readBy: { ...(thread.readBy || {}), [uid]: Date.now() },
+    });
+  } catch {
+    // Ignore transient read receipt update
+  }
+}
+
+// Notifications & Reports & Admin Guidelines
 export async function sendCommunityNotification(
   actor: User,
   actorName: string,
@@ -782,7 +1975,6 @@ export async function sendCommunityNotification(
       createdAt: serverTimestamp(),
     });
   } catch (err) {
-    // Notifications must not break core user actions if recipient/prefs fail
     console.warn('Could not send community notification:', path, err);
   }
 }
@@ -849,6 +2041,10 @@ export async function moderateCommunityContent(
   targetId: string,
   status: CommunityModerationStatus
 ): Promise<void> {
+  if (targetType === 'profile') {
+    await adminSetUserSuspended(targetId, status !== 'active');
+    return;
+  }
   const colName =
     targetType === 'post'
       ? 'communityPosts'
@@ -856,12 +2052,16 @@ export async function moderateCommunityContent(
         ? 'communityComments'
         : targetType === 'question'
           ? 'communityQuestions'
-          : 'communityAnswers';
+          : targetType === 'story'
+            ? 'socialStories'
+            : targetType === 'group'
+              ? 'socialGroups'
+              : 'communityAnswers';
   const path = `${colName}/${targetId}`;
   try {
     await updateDoc(doc(db, colName, targetId), {
       moderationStatus: status,
-      updatedAt: serverTimestamp(),
+      ...(targetType === 'story' ? {} : { updatedAt: serverTimestamp() }),
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
@@ -893,4 +2093,39 @@ export async function updateCommunityReportStatus(
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
+}
+
+export interface SocialGuidelinesDoc {
+  en: string[];
+  bn: string[];
+  updatedAt: number;
+}
+
+export function subscribeSocialGuidelines(
+  onUpdate: (docVal: SocialGuidelinesDoc) => void
+): () => void {
+  return onSnapshot(
+    doc(db, 'system', 'socialGuidelines'),
+    (snap) => {
+      if (!snap.exists()) {
+        onUpdate({ en: COMMUNITY_GUIDELINES.en, bn: COMMUNITY_GUIDELINES.bn, updatedAt: 0 });
+        return;
+      }
+      const d = snap.data();
+      onUpdate({
+        en: Array.isArray(d.en) && d.en.length > 0 ? d.en.map(String) : COMMUNITY_GUIDELINES.en,
+        bn: Array.isArray(d.bn) && d.bn.length > 0 ? d.bn.map(String) : COMMUNITY_GUIDELINES.bn,
+        updatedAt: toMillis(d.updatedAt),
+      });
+    },
+    () => onUpdate({ en: COMMUNITY_GUIDELINES.en, bn: COMMUNITY_GUIDELINES.bn, updatedAt: 0 })
+  );
+}
+
+export async function saveSocialGuidelines(en: string[], bn: string[]): Promise<void> {
+  await setDoc(doc(db, 'system', 'socialGuidelines'), {
+    en: en.map((l) => l.trim().slice(0, 300)).filter(Boolean).slice(0, 12),
+    bn: bn.map((l) => l.trim().slice(0, 300)).filter(Boolean).slice(0, 12),
+    updatedAt: serverTimestamp(),
+  });
 }

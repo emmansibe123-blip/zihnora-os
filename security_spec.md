@@ -29,3 +29,10 @@
 4. **Notification & Report Privacy:** `/communityNotifications/{notifId}` restricts `get`/`list` strictly to `existing().recipientUid == request.auth.uid || isAdmin()`. `/communityReports/{reportId}` restricts `get`/`list` strictly to `isAdmin() || existing().reporterUid == request.auth.uid`.
 5. **Deterministic Reactions & Validated Counts:** `/communityReactions/{reactionId}` requires `id == targetType + '_' + targetId + '_' + uid` and `uid == request.auth.uid`, preventing duplicate vote inflation or impersonation.
 
+## 4. ZIHNORA Social Network Security Invariants
+1. **Post & Story Audience Enforcement:** `only_me` content is readable strictly by the author (`authorUid == request.auth.uid`) or Admin; `friends` content checks verified mutual friendship (`/socialFriendRequests`); `followers` content checks active follow (`/socialFollows`) or mutual friendship.
+2. **Real-Time Messenger Isolation:** `/socialChats/{chatId}` and `/socialChats/{chatId}/messages/{msgId}` enforce `request.auth.uid in participantUids` on every `get`, `list`, and `create` via parent chat lookup (`Master Gate`).
+3. **Friend Request & Follow Integrity:** Users can only create friend requests where `fromUid == request.auth.uid && status == 'pending'`, and only the recipient (`toUid == request.auth.uid`) can accept or reject. Follows are strictly self-initiated (`followerUid == request.auth.uid`).
+4. **Media Isolation & Size Bounds:** Uploaded photos and videos live in dedicated `/socialMedia/{mediaId}` and `/chunks/{chunkId}` documents with strict size limits (`<= 750 KB` per chunk) and allowlisted MIME types (`image/jpeg`, `image/png`, `image/webp`, `video/mp4`, `video/webm`), keeping feed documents compact and fast.
+5. **Suspended Accounts & Safe Links:** Admin suspension flags (`suspended: true`) block new posts/comments/stories/messages, and all shared URLs reject `javascript:` / `data:` schemes.
+
