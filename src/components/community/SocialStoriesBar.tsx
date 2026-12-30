@@ -25,11 +25,16 @@ import {
 import type {
   CommunityProfile,
   Language,
+  NasheedTrack,
+  SocialAudioAttachment,
   SocialReactionKind,
   SocialStory,
   SocialStoryView,
 } from '../../types';
 import { SOCIAL_REACTIONS, SOCIAL_STORY_GRADIENTS } from '../../data/communityData';
+import { useSyncedAudioTrack } from '../../hooks/useSyncedAudioTrack';
+import { AudioTrackBadge } from './AudioTrackBadge';
+import { NasheedTrackPicker } from './NasheedTrackPicker';
 import {
   formatBytesCompact,
   isSupportedPhotoFile,
@@ -55,6 +60,7 @@ interface SocialStoriesBarProps {
   isAdmin: boolean;
   myProfile: CommunityProfile;
   stories: SocialStory[];
+  nasheedTracks: NasheedTrack[];
   onRequestSignIn: () => void;
   onStatusToast: (msg: string) => void;
 }
@@ -147,6 +153,15 @@ const FullscreenStoryViewer: React.FC<FullscreenStoryViewerProps> = ({
   const [rxFlash, setRxFlash] = useState<string | null>(null);
 
   const isVideo = viewingStory?.mediaKind === 'video' && Boolean(viewingStory?.mediaUrl);
+  const hasAudioTrack = Boolean(viewingStory?.audioTrack?.audioUrl);
+
+  useSyncedAudioTrack({
+    audioTrack: viewingStory?.audioTrack,
+    videoRef: isVideo ? videoRef : undefined,
+    isActive: Boolean(viewingStory),
+    isPaused: paused || showViewersList,
+    isMuted: muted,
+  });
 
   const goPrev = () => {
     setProgress(0);
@@ -350,7 +365,7 @@ const FullscreenStoryViewer: React.FC<FullscreenStoryViewerProps> = ({
               src={resolvedMediaUrl}
               autoPlay
               playsInline
-              muted={muted}
+              muted={muted || (hasAudioTrack && (viewingStory.audioTrack?.videoVolume ?? 0.25) <= 0.01)}
               className={`w-full h-full ${fillMode === 'cover' ? 'object-cover' : 'object-contain'}`}
               onTimeUpdate={(e) => {
                 const v = e.currentTarget;
@@ -483,13 +498,13 @@ const FullscreenStoryViewer: React.FC<FullscreenStoryViewerProps> = ({
                 {paused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
               </button>
 
-              {isVideo && (
+              {(isVideo || hasAudioTrack) && (
                 <button
                   type="button"
                   onClick={() => setMuted((m) => !m)}
                   className="p-2 rounded-full bg-white/15 hover:bg-white/25 cursor-pointer"
                   title={muted ? 'Unmute' : 'Mute'}
-                  aria-label={muted ? 'Unmute video' : 'Mute video'}
+                  aria-label={muted ? 'Unmute audio' : 'Mute audio'}
                 >
                   {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
                 </button>
@@ -585,6 +600,19 @@ const FullscreenStoryViewer: React.FC<FullscreenStoryViewerProps> = ({
             </div>
           )}
 
+          {viewingStory.audioTrack?.audioUrl && (
+            <div className="flex justify-center">
+              <AudioTrackBadge
+                track={viewingStory.audioTrack}
+                playing={!paused && !showViewersList}
+                muted={muted}
+                variant="overlay"
+                onToggleMute={() => setMuted((m) => !m)}
+                className="max-w-[280px]"
+              />
+            </div>
+          )}
+
           {viewingStory.caption && viewingStory.mediaKind !== 'text' && (
             <p className="text-xs sm:text-sm text-white/95 text-center leading-relaxed drop-shadow">
               {viewingStory.caption}
@@ -638,6 +666,7 @@ export const SocialStoriesBar: React.FC<SocialStoriesBarProps> = ({
   isAdmin,
   myProfile,
   stories,
+  nasheedTracks,
   onRequestSignIn,
   onStatusToast,
 }) => {
@@ -648,6 +677,7 @@ export const SocialStoriesBar: React.FC<SocialStoriesBarProps> = ({
   const [gradientCss, setGradientCss] = useState(SOCIAL_STORY_GRADIENTS[0].css);
   const [audience, setAudience] = useState<'public' | 'friends' | 'only_me'>('public');
   const [mediaFile, setMediaFile] = useState<File | null>(null);
+  const [audioTrack, setAudioTrack] = useState<SocialAudioAttachment | null>(null);
   const [previewObjectUrl, setPreviewObjectUrl] = useState('');
   const [uploadPct, setUploadPct] = useState(0);
   const [submitting, setSubmitting] = useState(false);
@@ -761,6 +791,7 @@ export const SocialStoriesBar: React.FC<SocialStoriesBarProps> = ({
       await createSocialStory(fbUser, myProfile, {
         mediaKind: storyKind,
         mediaUrl,
+        audioTrack,
         caption: caption.trim(),
         bgGradient: gradientCss,
         audience,
@@ -768,6 +799,7 @@ export const SocialStoriesBar: React.FC<SocialStoriesBarProps> = ({
 
       setCaption('');
       setMediaFile(null);
+      setAudioTrack(null);
       setUploadPct(0);
       setCreateOpen(false);
       onStatusToast(isBn ? '২৪ ঘণ্টার স্টোরি প্রকাশিত হয়েছে!' : 'Story published (expires in 24h).');
@@ -916,13 +948,22 @@ export const SocialStoriesBar: React.FC<SocialStoriesBarProps> = ({
               </div>
             )}
 
+            <NasheedTrackPicker
+              language={language}
+              tracks={nasheedTracks}
+              value={audioTrack}
+              onChange={setAudioTrack}
+              hasVideo={storyKind === 'video'}
+              compact
+            />
+
             <textarea
               value={caption}
               onChange={(e) => setCaption(e.target.value)}
               rows={2}
               maxLength={400}
               placeholder={
-                isBn ? 'স্টোরি ক্যাপশন বা অনুপ্রেরণামূলক বার্তা লিখুন...' : 'Add a caption or study update...'
+                isBn ? 'স্টোরি ক্যাপশন লিখুন...' : 'Add a caption...'
               }
               className="fm-input w-full px-3 py-2 text-sm resize-none"
             />
@@ -988,13 +1029,15 @@ export const SocialStoriesBar: React.FC<SocialStoriesBarProps> = ({
         className="fm-card p-3 sm:p-4"
         style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
       >
-        <div className="flex items-center justify-between mb-2.5">
-          <div className="text-xs font-bold tracking-wide uppercase" style={{ color: 'var(--fm-muted)' }}>
-            {isBn ? '২৪ ঘণ্টার স্টোরি' : 'Stories · 24h Highlights'}
+        <div className="flex items-center justify-between mb-3">
+          <div className="text-xs font-semibold" style={{ color: 'var(--fm-text)' }}>
+            {isBn ? 'স্টোরিজ' : 'Stories'}
           </div>
-          <span className="text-[11px]" style={{ color: 'var(--fm-text-3)' }}>
-            {activeStories.length} {isBn ? 'টি সক্রিয়' : 'active'}
-          </span>
+          {activeStories.length > 0 && (
+            <span className="text-[11px] tabular-nums" style={{ color: 'var(--fm-muted)' }}>
+              {activeStories.length} {isBn ? 'টি' : 'active'}
+            </span>
+          )}
         </div>
 
         <div className="flex items-stretch gap-2.5 overflow-x-auto pb-1">

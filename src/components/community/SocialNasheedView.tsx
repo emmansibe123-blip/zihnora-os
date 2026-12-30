@@ -249,13 +249,16 @@ export const SocialNasheedView: React.FC<SocialNasheedViewProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 overflow-x-auto pt-1">
+        <div
+          className="flex items-center gap-1 p-1 rounded-xl overflow-x-auto"
+          style={{ background: 'var(--fm-surface-2)' }}
+        >
           {(
             [
               { id: 'all', en: 'All', bn: 'সব' },
               { id: 'bangla', en: 'Bangla', bn: 'বাংলা' },
               { id: 'arabic', en: 'Arabic', bn: 'আরবি' },
-              { id: 'tilawat', en: 'Quran Tilawat', bn: 'কুরআন তিলাওয়াত' },
+              { id: 'tilawat', en: 'Tilawat', bn: 'তিলাওয়াত' },
               { id: 'community', en: 'Community', bn: 'কমিউনিটি' },
               { id: 'favorites', en: `Favorites (${favoriteIds.length})`, bn: `পছন্দ (${favoriteIds.length})` },
             ] as const
@@ -266,11 +269,10 @@ export const SocialNasheedView: React.FC<SocialNasheedViewProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => setCategory(tab.id)}
-                className="px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer whitespace-nowrap"
+                className="px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer whitespace-nowrap shrink-0 transition-colors"
                 style={{
-                  background: active ? 'var(--fm-accent-soft)' : 'var(--fm-surface-2)',
-                  borderColor: active ? 'var(--fm-accent)' : 'var(--fm-line)',
-                  color: active ? 'var(--fm-accent)' : 'var(--fm-muted)',
+                  background: active ? 'var(--fm-surface)' : 'transparent',
+                  color: active ? 'var(--fm-text)' : 'var(--fm-muted)',
                 }}
               >
                 {isBn ? tab.bn : tab.en}

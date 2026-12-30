@@ -515,6 +515,19 @@ service cloud.firestore {
       return u == '' || (u is string && u.size() <= 1200 && (u.matches('^https?://.*') || u.matches('^media:[a-zA-Z0-9_\\-]+$')));
     }
 
+    function isValidSocialAudioAttachment(a) {
+      return a is map
+        && a.keys().hasAll(['id', 'title', 'artist', 'audioUrl', 'startSec', 'audioVolume', 'videoVolume'])
+        && a.keys().hasOnly(['id', 'title', 'artist', 'audioUrl', 'startSec', 'audioVolume', 'videoVolume'])
+        && a.id is string && a.id.size() >= 1 && a.id.size() <= 128
+        && a.title is string && a.title.size() >= 1 && a.title.size() <= 120
+        && a.artist is string && a.artist.size() <= 80
+        && isValidMediaUrlOrId(a.audioUrl) && a.audioUrl != ''
+        && a.startSec is int && a.startSec >= 0 && a.startSec <= 3600
+        && (a.audioVolume is int || a.audioVolume is float) && a.audioVolume >= 0 && a.audioVolume <= 1
+        && (a.videoVolume is int || a.videoVolume is float) && a.videoVolume >= 0 && a.videoVolume <= 1;
+    }
+
     function isValidBoundedStringList(listVal, maxItems, maxItemLen) {
       return listVal is list
         && listVal.size() <= maxItems
@@ -607,7 +620,7 @@ service cloud.firestore {
           'id', 'authorUid', 'authorHandle', 'authorName', 'authorAvatar', 'authorLevel',
           'category', 'subject', 'groupId', 'postType', 'audience', 'feeling',
           'title', 'content', 'mediaItems', 'linkUrl', 'linkTitle', 'pollOptions',
-          'hashtags', 'mentions', 'sharedPostId', 'achievementSummary',
+          'hashtags', 'mentions', 'sharedPostId', 'achievementSummary', 'audioTrack',
           'pinned', 'moderationStatus', 'createdAt', 'updatedAt'
         ])
         && data.id is string
@@ -636,6 +649,7 @@ service cloud.firestore {
         && (!('mentions' in data) || isValidBoundedStringList(data.mentions, 12, 48))
         && (!('sharedPostId' in data) || (data.sharedPostId is string && data.sharedPostId.size() <= 128))
         && (!('achievementSummary' in data) || (data.achievementSummary is string && data.achievementSummary.size() <= 200))
+        && (!('audioTrack' in data) || isValidSocialAudioAttachment(data.audioTrack))
         && data.pinned is bool
         && data.moderationStatus is string && isValidModerationStatus(data.moderationStatus)
         && data.createdAt is timestamp
@@ -835,7 +849,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'authorUid', 'authorName', 'authorAvatar', 'mediaKind', 'mediaUrl',
-          'caption', 'bgGradient', 'audience', 'moderationStatus', 'expiresAt', 'createdAt'
+          'caption', 'bgGradient', 'audience', 'audioTrack', 'moderationStatus', 'expiresAt', 'createdAt'
         ])
         && data.id is string && data.id == storyId && isValidId(data.id)
         && data.authorUid is string && isValidId(data.authorUid)
@@ -846,6 +860,7 @@ service cloud.firestore {
         && data.caption is string && data.caption.size() <= 400
         && data.bgGradient is string && data.bgGradient.size() <= 120
         && data.audience in ['public', 'friends', 'only_me']
+        && (!('audioTrack' in data) || isValidSocialAudioAttachment(data.audioTrack))
         && isValidModerationStatus(data.moderationStatus)
         && data.expiresAt is int && data.expiresAt > 0
         && data.createdAt is timestamp;

@@ -835,6 +835,7 @@ export interface CommunityPost {
   title: string;
   content: string;
   mediaItems?: SocialMediaAttachment[];
+  audioTrack?: SocialAudioAttachment;
   linkUrl?: string;
   linkTitle?: string;
   pollOptions?: SocialPollOption[];
@@ -982,6 +983,7 @@ export interface SocialStory {
   authorAvatar: string;
   mediaKind: 'image' | 'video' | 'text';
   mediaUrl: string;
+  audioTrack?: SocialAudioAttachment;
   caption: string;
   bgGradient: string;
   audience: 'public' | 'friends' | 'only_me';
@@ -1087,6 +1089,16 @@ export interface SocialLiveViewer {
 }
 
 export type NasheedCategory = 'bangla' | 'arabic' | 'tilawat' | 'community';
+
+export interface SocialAudioAttachment {
+  id: string;
+  title: string;
+  artist: string;
+  audioUrl: string;
+  startSec: number;
+  audioVolume: number;
+  videoVolume: number;
+}
 
 export interface NasheedTrack {
   id: string;

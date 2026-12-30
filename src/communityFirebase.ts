@@ -35,6 +35,7 @@ import type {
   CommunitySubjectGroupId,
   NasheedCategory,
   NasheedTrack,
+  SocialAudioAttachment,
   SocialChatMessage,
   SocialChatThread,
   SocialFollow,
@@ -115,6 +116,35 @@ function parseCommunityProfile(id: string, raw: Record<string, unknown>): Commun
   };
 }
 
+function parseAudioTrack(raw: unknown): SocialAudioAttachment | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const o = raw as Record<string, unknown>;
+  const audioUrl = typeof o.audioUrl === 'string' ? o.audioUrl.trim() : '';
+  if (!audioUrl) return undefined;
+  return {
+    id: String(o.id || 'track').slice(0, 128),
+    title: String(o.title || 'Nasheed').slice(0, 120),
+    artist: String(o.artist || '').slice(0, 80),
+    audioUrl: audioUrl.slice(0, 1200),
+    startSec: Math.max(0, Math.round(Number(o.startSec) || 0)),
+    audioVolume: Math.min(1, Math.max(0, Number.isFinite(Number(o.audioVolume)) ? Number(o.audioVolume) : 0.85)),
+    videoVolume: Math.min(1, Math.max(0, Number.isFinite(Number(o.videoVolume)) ? Number(o.videoVolume) : 0.25)),
+  };
+}
+
+function sanitizeAudioTrack(track?: SocialAudioAttachment | null): SocialAudioAttachment | null {
+  if (!track || !track.audioUrl?.trim()) return null;
+  return {
+    id: String(track.id || 'track').trim().slice(0, 128),
+    title: String(track.title || 'Nasheed').trim().slice(0, 120) || 'Nasheed',
+    artist: String(track.artist || '').trim().slice(0, 80),
+    audioUrl: track.audioUrl.trim().slice(0, 1200),
+    startSec: Math.max(0, Math.min(3600, Math.round(Number(track.startSec) || 0))),
+    audioVolume: Math.min(1, Math.max(0, Number.isFinite(Number(track.audioVolume)) ? Number(track.audioVolume) : 0.85)),
+    videoVolume: Math.min(1, Math.max(0, Number.isFinite(Number(track.videoVolume)) ? Number(track.videoVolume) : 0.25)),
+  };
+}
+
 function parseCommunityPost(id: string, raw: Record<string, unknown>): CommunityPost {
   const mediaRaw = Array.isArray(raw.mediaItems) ? raw.mediaItems : [];
   const mediaItems: SocialMediaAttachment[] = mediaRaw
@@ -154,6 +184,7 @@ function parseCommunityPost(id: string, raw: Record<string, unknown>): Community
     title: String(raw.title || ''),
     content: String(raw.content || ''),
     mediaItems: mediaItems.length > 0 ? mediaItems : undefined,
+    audioTrack: parseAudioTrack(raw.audioTrack),
     linkUrl: typeof raw.linkUrl === 'string' ? raw.linkUrl : undefined,
     linkTitle: typeof raw.linkTitle === 'string' ? raw.linkTitle : undefined,
     pollOptions: pollOptions.length >= 2 ? pollOptions : undefined,
@@ -834,6 +865,7 @@ export async function createCommunityPost(
     title: string;
     content: string;
     mediaItems?: SocialMediaAttachment[];
+    audioTrack?: SocialAudioAttachment | null;
     linkUrl?: string;
     linkTitle?: string;
     pollOptions?: SocialPollOption[];
@@ -862,8 +894,16 @@ export async function createCommunityPost(
       id: String(o.id || `opt_${idx + 1}`).slice(0, 40),
       text: o.text.trim().slice(0, 100),
     }));
+  const cleanAudio = sanitizeAudioTrack(payload.audioTrack);
   const cleanHashtags = (payload.hashtags || []).map((h) => h.trim().slice(0, 48)).filter(Boolean).slice(0, 12);
   const cleanMentions = (payload.mentions || []).map((m) => m.trim().slice(0, 48)).filter(Boolean).slice(0, 12);
+
+  const hasVideoMedia = payload.postType === 'video' || cleanMedia.some((m) => m.kind === 'video');
+  if (hasVideoMedia && cleanAudio) {
+    throw new Error(
+      'Copyright Policy Violation: Video posts with attached music are automatically blocked.'
+    );
+  }
 
   try {
     await setDoc(doc(db, 'communityPosts', id), {
@@ -882,6 +922,7 @@ export async function createCommunityPost(
       title: payload.title.trim().slice(0, 180),
       content: payload.content.trim().slice(0, 5000),
       ...(cleanMedia.length > 0 ? { mediaItems: cleanMedia } : {}),
+      ...(cleanAudio ? { audioTrack: cleanAudio } : {}),
       ...(cleanLink ? { linkUrl: cleanLink } : {}),
       ...(payload.linkTitle?.trim() ? { linkTitle: payload.linkTitle.trim().slice(0, 160) } : {}),
       ...(cleanPoll.length >= 2 ? { pollOptions: cleanPoll } : {}),
@@ -1085,7 +1126,7 @@ export async function setSocialReaction(
   targetType: 'post' | 'comment' | 'answer' | 'story',
   targetId: string,
   nextReaction: SocialReactionKind | null,
-  hasExistingHint?: boolean
+  _hasExistingHint?: boolean
 ): Promise<void> {
   const reactionId = `${targetType}_${targetId}_${user.uid}`;
   const path = `communityReactions/${reactionId}`;
@@ -1110,16 +1151,29 @@ export async function setSocialReaction(
       createdAt: serverTimestamp(),
     };
 
-    if (hasExistingHint === false) {
-      await setDoc(ref, payload);
-      return;
-    }
-
     const snap = await getDoc(ref);
     if (snap.exists()) {
-      await updateDoc(ref, { reactionType: nextReaction });
+      try {
+        await updateDoc(ref, { reactionType: nextReaction });
+      } catch (updErr: unknown) {
+        const code = (updErr as { code?: string })?.code;
+        if (code === 'not-found') {
+          await setDoc(ref, payload);
+        } else {
+          throw updErr;
+        }
+      }
     } else {
-      await setDoc(ref, payload);
+      try {
+        await setDoc(ref, payload);
+      } catch (setErr: unknown) {
+        const code = (setErr as { code?: string })?.code;
+        if (code === 'permission-denied' || code === 'already-exists') {
+          await updateDoc(ref, { reactionType: nextReaction });
+        } else {
+          throw setErr;
+        }
+      }
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
@@ -1440,6 +1494,7 @@ export function subscribeSocialStories(
     authorAvatar: String(raw.authorAvatar || ''),
     mediaKind: raw.mediaKind === 'image' || raw.mediaKind === 'video' ? raw.mediaKind : 'text',
     mediaUrl: String(raw.mediaUrl || ''),
+    audioTrack: parseAudioTrack(raw.audioTrack),
     caption: String(raw.caption || ''),
     bgGradient: String(raw.bgGradient || ''),
     audience: (raw.audience as SocialStory['audience']) || 'public',
@@ -1528,6 +1583,7 @@ export async function createSocialStory(
   payload: {
     mediaKind: 'image' | 'video' | 'text';
     mediaUrl: string;
+    audioTrack?: SocialAudioAttachment | null;
     caption: string;
     bgGradient: string;
     audience: 'public' | 'friends' | 'only_me';
@@ -1536,6 +1592,7 @@ export async function createSocialStory(
   const id = makeSafeDocId('sty');
   const path = `socialStories/${id}`;
   const expiresAt = Date.now() + 24 * 60 * 60 * 1000;
+  const cleanAudio = sanitizeAudioTrack(payload.audioTrack);
   try {
     await setDoc(doc(db, 'socialStories', id), {
       id,
@@ -1544,6 +1601,7 @@ export async function createSocialStory(
       authorAvatar: profile.avatarUrl.trim().slice(0, 1200),
       mediaKind: payload.mediaKind,
       mediaUrl: payload.mediaUrl.trim().slice(0, 1200),
+      ...(cleanAudio ? { audioTrack: cleanAudio } : {}),
       caption: payload.caption.trim().slice(0, 400),
       bgGradient: payload.bgGradient.trim().slice(0, 120),
       audience: payload.audience,

@@ -50,6 +50,7 @@ import type {
   Language,
   NasheedTrack,
   ScholarLeaderboardEntry,
+  SocialAudioAttachment,
   SocialChatThread,
   SocialFollow,
   SocialFriendRequest,
@@ -474,16 +475,20 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   }, [follows, currentUid]);
 
   // Persistent HTML5 Audio controller for Nasheed library
+  const lastNasheedUrlRef = React.useRef<string>('');
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio || !currentNasheed) return;
-    if (audio.src !== currentNasheed.audioUrl) {
+    if (lastNasheedUrlRef.current !== currentNasheed.audioUrl) {
+      lastNasheedUrlRef.current = currentNasheed.audioUrl;
       audio.src = currentNasheed.audioUrl;
+      audio.preload = 'auto';
       audio.load();
       setNasheedTime(0);
       setNasheedDuration(0);
       setNasheedError(null);
     }
+    audio.muted = nasheedMuted;
     audio.volume = nasheedMuted ? 0 : nasheedVolume;
     audio.loop = nasheedLoop;
     if (nasheedPlaying) {
@@ -499,6 +504,14 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
       audio.pause();
     }
   }, [currentNasheed, nasheedPlaying, nasheedVolume, nasheedMuted, nasheedLoop, isBn]);
+
+  // Pause background Nasheed player when opening Reels so two audios don't clash
+  useEffect(() => {
+    if (activeTab === 'reels' && nasheedPlaying) {
+      setNasheedPlaying(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab]);
 
   const handleSelectNasheed = (track: NasheedTrack) => {
     setNasheedError(null);
@@ -858,6 +871,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     title: string;
     content: string;
     mediaItems?: SocialMediaAttachment[];
+    audioTrack?: SocialAudioAttachment | null;
     linkUrl?: string;
     linkTitle?: string;
     pollOptions?: SocialPollOption[];
@@ -982,12 +996,10 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
       return;
     }
     const optKey = `${targetType}:${targetId}`;
-    const docId = `${targetType}_${targetId}_${fbUser.uid}`;
-    const hadExisting = reactions.some((r) => r.id === docId);
     setOptimisticReactions((prev) => ({ ...prev, [optKey]: nextReaction }));
     setErrorNotice(null);
     try {
-      await setSocialReaction(fbUser, targetType, targetId, nextReaction, hadExisting);
+      await setSocialReaction(fbUser, targetType, targetId, nextReaction);
       if (nextReaction && targetAuthorUid && targetAuthorUid !== fbUser.uid) {
         void sendCommunityNotification(fbUser, myProfile.username, {
           recipientUid: targetAuthorUid,
@@ -1657,67 +1669,48 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
 
   return (
     <div className="space-y-4 pb-20 lg:pb-6">
-      {/* Top Bar */}
+      {/* Clean Minimal Top Bar */}
       <header
-        className="fm-card p-3.5 sm:p-4 space-y-3"
-        style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
+        className="px-1 pt-1 pb-2 space-y-3"
       >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => handleSelectNavTab('feed')}
-              className="w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer"
-              style={{
-                background: 'var(--fm-accent-soft)',
-                borderColor: 'var(--fm-accent)',
-                color: 'var(--fm-accent)',
-              }}
+        <div className="flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => handleSelectNavTab('feed')}
+            className="flex items-center gap-2.5 text-left cursor-pointer min-w-0"
+          >
+            <h1
+              className="font-display text-lg sm:text-xl font-bold tracking-tight whitespace-nowrap"
+              style={{ color: 'var(--fm-text)' }}
             >
-              <Users className="w-5 h-5" />
-            </button>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h1
-                  className="font-display text-lg sm:text-xl font-extrabold tracking-tight"
-                  style={{ color: 'var(--fm-text)' }}
-                >
-                  ZIHNORA SOCIAL
-                </h1>
-                <span className="text-[11px] font-semibold" style={{ color: 'var(--fm-cyan)' }}>
-                  · {isBn ? 'সংযুক্ত হোন · শেয়ার করুন · শিখুন · এগিয়ে যান' : 'Connect. Share. Learn. Grow.'}
-                </span>
-              </div>
-              <p className="text-[11px]" style={{ color: 'var(--fm-muted)' }}>
-                {isBn
-                  ? 'স্টাডি-বান্ধব সোশ্যাল নেটওয়ার্ক — স্টোরি, মিডিয়া ফিড, মেসেঞ্জার ও একাডেমিক গ্রুপ'
-                  : 'Focused student social network — News Feed, Stories, Friends, Messenger & Study Groups'}
-              </p>
-            </div>
-          </div>
+              ZIHNORA Social
+            </h1>
+          </button>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Quick jump to Search & Explore */}
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => handleSelectNavTab('explore')}
-              className="fm-btn-secondary px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              className="w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--fm-surface)]"
+              style={{ color: 'var(--fm-muted)' }}
+              aria-label="Search"
+              title={isBn ? 'খুঁজুন' : 'Search'}
             >
-              <Search className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{isBn ? 'সার্চ ও এক্সপ্লোর' : 'Search'}</span>
+              <Search className="w-4 h-4" />
             </button>
 
-            {/* Quick Messenger shortcut */}
             <button
               type="button"
               onClick={() => handleSelectNavTab('messenger')}
-              className="fm-btn-secondary px-2.5 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer relative"
+              className="relative w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--fm-surface)]"
+              style={{ color: 'var(--fm-muted)' }}
               aria-label="Messenger"
+              title={isBn ? 'মেসেঞ্জার' : 'Messenger'}
             >
-              <MessageCircle className="w-3.5 h-3.5" />
+              <MessageCircle className="w-4 h-4" />
               {unreadChatsCount > 0 && (
                 <span
-                  className="px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums"
+                  className="absolute top-0.5 right-0.5 min-w-4 h-4 px-1 rounded-full text-[9px] font-bold tabular-nums flex items-center justify-center"
                   style={{ background: 'var(--fm-accent)', color: '#fff' }}
                 >
                   {unreadChatsCount}
@@ -1725,21 +1718,22 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
               )}
             </button>
 
-            {/* Quick Notifications shortcut */}
             <button
               type="button"
               onClick={() => handleSelectNavTab('notifications')}
-              className="fm-btn-secondary px-2.5 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              className="relative w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--fm-surface)]"
+              style={{ color: 'var(--fm-muted)' }}
               aria-label="Notifications"
+              title={isBn ? 'নোটিফিকেশন' : 'Notifications'}
             >
               {quietMode || focusSessionBlockingActive ? (
-                <BellOff className="w-3.5 h-3.5" style={{ color: 'var(--fm-cyan)' }} />
+                <BellOff className="w-4 h-4" style={{ color: 'var(--fm-cyan)' }} />
               ) : (
-                <Bell className="w-3.5 h-3.5" />
+                <Bell className="w-4 h-4" />
               )}
               {unreadNotificationsCount > 0 && (
                 <span
-                  className="px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums"
+                  className="absolute top-0.5 right-0.5 min-w-4 h-4 px-1 rounded-full text-[9px] font-bold tabular-nums flex items-center justify-center"
                   style={{ background: 'var(--fm-gold)', color: '#111' }}
                 >
                   {unreadNotificationsCount}
@@ -1751,27 +1745,25 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
               <button
                 type="button"
                 onClick={onRequestSignIn}
-                className="fm-btn-primary px-3.5 py-1.5 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                className="fm-btn-primary px-3.5 py-2 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ml-1"
               >
                 <LogIn className="w-3.5 h-3.5" />
-                <span>{isBn ? 'অংশ নিতে সাইন-ইন' : 'Sign In'}</span>
+                <span>{isBn ? 'সাইন-ইন' : 'Sign In'}</span>
               </button>
             ) : (
               <button
                 type="button"
                 onClick={() => handleSelectNavTab('profile')}
-                className="px-3 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-2 tabular-nums whitespace-nowrap cursor-pointer"
-                style={{
-                  background: 'var(--fm-surface-2)',
-                  borderColor: 'var(--fm-line)',
-                  color: 'var(--fm-text)',
-                }}
+                className="ml-1 w-9 h-9 rounded-full overflow-hidden flex items-center justify-center text-xs font-bold cursor-pointer shrink-0 ring-1 ring-[var(--fm-line)]"
+                style={{ background: 'var(--fm-accent-soft)', color: 'var(--fm-accent)' }}
+                aria-label="Profile"
+                title={myProfile.username}
               >
-                <Flame className="w-3.5 h-3.5" style={{ color: 'var(--fm-gold)' }} />
-                <span>{myProfile.contributionScore} pts</span>
-                <span style={{ color: 'var(--fm-muted)' }}>·</span>
-                <Award className="w-3.5 h-3.5" style={{ color: 'var(--fm-cyan)' }} />
-                <span>{myProfile.earnedBadges.length}/5</span>
+                {myProfile.avatarUrl ? (
+                  <SocialMediaImage src={myProfile.avatarUrl} alt={myProfile.username} className="w-full h-full object-cover" />
+                ) : (
+                  myProfile.username.charAt(0).toUpperCase()
+                )}
               </button>
             )}
           </div>
@@ -2003,6 +1995,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                   blockedUserIds={privatePrefs.blockedUserIds}
                   mutedUserIds={privatePrefs.mutedUserIds || []}
                   publicProfiles={enrichedPublicProfiles}
+                  nasheedTracks={allNasheedTracks}
                   initialHashtagFilter={feedHashtagFilter}
                   onRequestSignIn={onRequestSignIn}
                   onStatusToast={showToast}
@@ -2020,6 +2013,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                   onMuteUser={handleMuteUser}
                   onTogglePinPost={handleTogglePinPost}
                   onOpenAuthorProfile={handleOpenAuthorProfile}
+                  onToggleFollow={handleToggleFollow}
                 />
               )}
 
@@ -2035,6 +2029,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                   comments={comments.filter((c) => c.moderationStatus === 'active')}
                   reactions={effectiveReactions}
                   followingUids={followingUids}
+                  nasheedTracks={allNasheedTracks}
                   onRequestSignIn={onRequestSignIn}
                   onStatusToast={showToast}
                   onCreatePost={handleCreatePost}
@@ -2402,21 +2397,21 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                     {isBn ? 'সব দেখুন' : 'See all'}
                   </button>
                 </div>
-                <div className="space-y-2">
+                <div className="divide-y" style={{ borderColor: 'var(--fm-line)' }}>
                   {suggestedFriends.map((p) => (
                     <div
                       key={p.uid}
-                      className="p-2 rounded-xl border flex items-center justify-between gap-2"
-                      style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}
+                      className="py-2 flex items-center justify-between gap-2"
+                      style={{ borderColor: 'var(--fm-line)' }}
                     >
                       <button
                         type="button"
                         onClick={() => handleOpenAuthorProfile(p.uid, p.username)}
-                        className="flex items-center gap-2 min-w-0 text-left cursor-pointer"
+                        className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer"
                       >
                         <div
-                          className="w-8 h-8 rounded-full overflow-hidden border flex items-center justify-center text-[11px] font-bold shrink-0"
-                          style={{ borderColor: 'var(--fm-line)' }}
+                          className="w-8 h-8 rounded-full overflow-hidden flex items-center justify-center text-[11px] font-bold shrink-0"
+                          style={{ background: 'var(--fm-surface-2)', color: 'var(--fm-text)' }}
                         >
                           {p.avatarUrl ? (
                             <SocialMediaImage
@@ -2432,7 +2427,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                           <div className="text-xs font-semibold truncate" style={{ color: 'var(--fm-text)' }}>
                             {p.username}
                           </div>
-                          <div className="text-[10px] truncate" style={{ color: 'var(--fm-muted)' }}>
+                          <div className="text-[11px] truncate" style={{ color: 'var(--fm-muted)' }}>
                             @{p.handle}
                           </div>
                         </div>
@@ -2440,7 +2435,8 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                       <button
                         type="button"
                         onClick={() => handleSendFriendRequest(p.uid)}
-                        className="fm-btn-secondary px-2 py-1 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                        className="px-2.5 py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                        style={{ background: 'var(--fm-accent-soft)', color: 'var(--fm-accent)' }}
                       >
                         <UserPlus className="w-3 h-3" />
                         <span>{isBn ? 'অ্যাড' : 'Add'}</span>

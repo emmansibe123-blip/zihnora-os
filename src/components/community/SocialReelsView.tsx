@@ -11,6 +11,7 @@ import {
   Plus,
   Send,
   Share2,
+  SmilePlus,
   Trash2,
   UploadCloud,
   UserCheck,
@@ -26,6 +27,8 @@ import type {
   CommunityProfile,
   CommunityReaction,
   Language,
+  NasheedTrack,
+  SocialAudioAttachment,
   SocialMediaAttachment,
   SocialPostAudience,
   SocialPostType,
@@ -41,6 +44,9 @@ import {
   uploadSocialMedia,
   useResolvedMediaUrl,
 } from '../../socialMedia';
+import { useSyncedAudioTrack } from '../../hooks/useSyncedAudioTrack';
+import { AudioTrackBadge } from './AudioTrackBadge';
+import { NasheedTrackPicker } from './NasheedTrackPicker';
 
 interface SocialReelsViewProps {
   language: Language;
@@ -53,6 +59,7 @@ interface SocialReelsViewProps {
   comments: CommunityComment[];
   reactions: CommunityReaction[];
   followingUids: string[];
+  nasheedTracks: NasheedTrack[];
   onRequestSignIn: () => void;
   onStatusToast: (msg: string) => void;
   onCreatePost: (payload: {
@@ -64,6 +71,7 @@ interface SocialReelsViewProps {
     title: string;
     content: string;
     mediaItems?: SocialMediaAttachment[];
+    audioTrack?: SocialAudioAttachment | null;
     hashtags?: string[];
     mentions?: string[];
   }) => Promise<void>;
@@ -132,6 +140,15 @@ const ReelCard: React.FC<ReelCardProps> = ({
     [reactions, currentUid]
   );
 
+  // Sync optional attached Nasheed track with video playback
+  useSyncedAudioTrack({
+    audioTrack: post.audioTrack,
+    videoRef,
+    isActive: isActive && Boolean(resolvedUrl),
+    isPaused: pausedByTap,
+    isMuted: muted,
+  });
+
   useEffect(() => {
     const vid = videoRef.current;
     if (!vid) return;
@@ -144,54 +161,55 @@ const ReelCard: React.FC<ReelCardProps> = ({
 
   const canDelete = isAdmin || (currentUid && post.authorUid === currentUid);
   const isOwn = Boolean(currentUid && post.authorUid === currentUid);
+  const hasAudioTrack = Boolean(post.audioTrack?.audioUrl);
+  const videoMuted = muted || (hasAudioTrack && (post.audioTrack?.videoVolume ?? 0.25) <= 0.01);
 
   return (
-    <div className="relative w-full h-[76dvh] sm:h-[78dvh] max-h-[780px] snap-start snap-always rounded-3xl overflow-hidden bg-black border border-white/10 shadow-2xl flex items-center justify-center">
+    <div className="relative w-full h-[78dvh] max-h-[780px] snap-start snap-always rounded-3xl overflow-hidden bg-black shadow-2xl flex items-center justify-center">
       {resolvedUrl ? (
         <video
           ref={videoRef}
           src={resolvedUrl}
-          muted={muted}
+          muted={videoMuted}
           loop
           playsInline
           preload="metadata"
           onClick={() => setPausedByTap((p) => !p)}
-          className="w-full h-full object-contain sm:object-cover cursor-pointer"
+          className="w-full h-full object-cover cursor-pointer"
         />
       ) : (
-        <div className="text-xs text-white/70 flex items-center gap-2">
+        <div className="text-xs text-white/60 flex items-center gap-2">
           <Film className="w-4 h-4 animate-pulse" />
           <span>{isBn ? 'রিল লোড হচ্ছে...' : 'Loading reel...'}</span>
         </div>
       )}
 
-      {/* Gradients */}
-      <div className="absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-black/70 to-transparent pointer-events-none" />
-      <div className="absolute inset-x-0 bottom-0 h-48 bg-gradient-to-t from-black/90 via-black/45 to-transparent pointer-events-none" />
+      {/* Subtle cinema scrims for WCAG AA legibility */}
+      <div className="absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-black/60 to-transparent pointer-events-none" />
+      <div className="absolute inset-x-0 bottom-0 h-56 bg-gradient-to-t from-black/85 via-black/35 to-transparent pointer-events-none" />
 
-      {/* Pause indicator */}
+      {/* Tap pause indicator */}
       {pausedByTap && (
         <div
           onClick={() => setPausedByTap(false)}
           className="absolute inset-0 flex items-center justify-center cursor-pointer"
         >
-          <div className="w-16 h-16 rounded-full bg-black/55 border border-white/25 flex items-center justify-center text-white">
+          <div className="w-16 h-16 rounded-full bg-black/50 backdrop-blur-md flex items-center justify-center text-white">
             <Play className="w-7 h-7 fill-white ml-0.5" />
           </div>
         </div>
       )}
 
-      {/* Top Controls */}
-      <div className="absolute top-3 left-3 right-3 flex items-center justify-between z-10 text-white">
-        <span className="px-2.5 py-1 rounded-full bg-black/45 border border-white/15 text-[11px] font-bold tracking-wide inline-flex items-center gap-1.5">
-          <Clapperboard className="w-3.5 h-3.5 text-pink-400" />
-          <span>{post.postType === 'reel' ? (isBn ? 'রিল' : 'Reel') : isBn ? 'ভিডিও' : 'Video'}</span>
+      {/* Minimal Top Bar */}
+      <div className="absolute top-3.5 left-3.5 right-3.5 flex items-center justify-between z-10 text-white">
+        <span className="text-[11px] font-medium text-white/85 drop-shadow">
+          {post.postType === 'reel' ? (isBn ? 'রিল' : 'Reel') : isBn ? 'ভিডিও' : 'Video'}
         </span>
         <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={onToggleMute}
-            className="w-9 h-9 rounded-full bg-black/50 hover:bg-black/75 border border-white/15 flex items-center justify-center cursor-pointer"
+            className="w-10 h-10 rounded-full bg-black/45 hover:bg-black/65 backdrop-blur-md flex items-center justify-center cursor-pointer transition-colors"
             aria-label={muted ? 'Unmute reel' : 'Mute reel'}
           >
             {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
@@ -200,7 +218,7 @@ const ReelCard: React.FC<ReelCardProps> = ({
             <button
               type="button"
               onClick={() => void onDelete()}
-              className="w-9 h-9 rounded-full bg-red-500/40 hover:bg-red-500/70 border border-white/15 flex items-center justify-center cursor-pointer"
+              className="w-10 h-10 rounded-full bg-black/45 hover:bg-red-500/75 backdrop-blur-md flex items-center justify-center cursor-pointer transition-colors"
               title={isBn ? 'রিল মুছুন' : 'Delete reel'}
             >
               <Trash2 className="w-4 h-4" />
@@ -209,11 +227,11 @@ const ReelCard: React.FC<ReelCardProps> = ({
         </div>
       </div>
 
-      {/* Right Action Rail (FB/Reels style) */}
-      <div className="absolute right-3 bottom-20 sm:bottom-8 z-20 flex flex-col items-center gap-3 text-white">
-        <div className="relative">
+      {/* Right Action Rail */}
+      <div className="absolute right-3 bottom-6 z-20 flex flex-col items-center gap-3.5 text-white">
+        <div className="relative flex flex-col items-center">
           {showPicker && (
-            <div className="absolute right-12 top-1/2 -translate-y-1/2 flex items-center gap-1 px-2 py-1.5 rounded-full bg-slate-950/95 border border-white/20 shadow-2xl">
+            <div className="absolute right-14 top-1 flex items-center gap-0.5 px-2 py-1.5 rounded-full bg-slate-950/90 backdrop-blur-md shadow-2xl">
               {SOCIAL_REACTIONS.slice(0, 6).map((rx) => (
                 <button
                   key={rx.id}
@@ -226,7 +244,7 @@ const ReelCard: React.FC<ReelCardProps> = ({
                     }
                     void onReact(myReaction?.reactionType === rx.id ? null : rx.id);
                   }}
-                  className="w-8 h-8 rounded-full hover:bg-white/15 flex items-center justify-center text-lg cursor-pointer transition-transform hover:scale-125"
+                  className="w-9 h-9 rounded-full hover:bg-white/15 flex items-center justify-center text-lg cursor-pointer transition-transform hover:scale-120"
                   title={isBn ? rx.labelBn : rx.labelEn}
                 >
                   {rx.emoji}
@@ -244,17 +262,13 @@ const ReelCard: React.FC<ReelCardProps> = ({
               }
               void onReact(myReaction ? null : 'like');
             }}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              setShowPicker((p) => !p);
-            }}
             className="flex flex-col items-center gap-1 cursor-pointer group"
+            aria-label="Like reel"
           >
             <span
-              className="w-11 h-11 rounded-full flex items-center justify-center border transition-transform group-hover:scale-110"
+              className="w-11 h-11 rounded-full flex items-center justify-center backdrop-blur-md transition-transform group-hover:scale-105"
               style={{
-                background: myReaction ? 'rgba(239,68,68,0.35)' : 'rgba(0,0,0,0.52)',
-                borderColor: myReaction ? 'rgba(248,113,113,0.75)' : 'rgba(255,255,255,0.2)',
+                background: myReaction ? 'rgba(239,68,68,0.85)' : 'rgba(0,0,0,0.42)',
               }}
             >
               {myReaction ? (
@@ -265,15 +279,17 @@ const ReelCard: React.FC<ReelCardProps> = ({
                 <Heart className="w-5 h-5" />
               )}
             </span>
-            <span className="text-[11px] font-bold tabular-nums drop-shadow">{reactions.length}</span>
+            <span className="text-[11px] font-semibold tabular-nums drop-shadow">{reactions.length}</span>
           </button>
 
           <button
             type="button"
             onClick={() => setShowPicker((p) => !p)}
-            className="text-[9px] text-white/75 hover:text-white underline cursor-pointer mt-0.5 block mx-auto"
+            className="mt-1 w-7 h-7 rounded-full bg-black/40 hover:bg-black/65 backdrop-blur-md flex items-center justify-center text-white/80 cursor-pointer"
+            title={isBn ? 'আরও রিঅ্যাকশন' : 'More reactions'}
+            aria-label="More reactions"
           >
-            {isBn ? 'রিঅ্যাক্ট' : 'React'}
+            <SmilePlus className="w-3.5 h-3.5" />
           </button>
         </div>
 
@@ -281,41 +297,45 @@ const ReelCard: React.FC<ReelCardProps> = ({
           type="button"
           onClick={onOpenComments}
           className="flex flex-col items-center gap-1 cursor-pointer group"
+          aria-label="Comments"
         >
-          <span className="w-11 h-11 rounded-full bg-black/52 border border-white/20 flex items-center justify-center group-hover:scale-110 transition-transform">
+          <span className="w-11 h-11 rounded-full bg-black/42 backdrop-blur-md flex items-center justify-center group-hover:scale-105 transition-transform">
             <MessageCircle className="w-5 h-5" />
           </span>
-          <span className="text-[11px] font-bold tabular-nums drop-shadow">{commentsCount}</span>
+          <span className="text-[11px] font-semibold tabular-nums drop-shadow">{commentsCount}</span>
         </button>
 
         <button
           type="button"
           onClick={onShare}
           className="flex flex-col items-center gap-1 cursor-pointer group"
+          aria-label="Share reel"
         >
-          <span className="w-11 h-11 rounded-full bg-black/52 border border-white/20 flex items-center justify-center group-hover:scale-110 transition-transform">
+          <span className="w-11 h-11 rounded-full bg-black/42 backdrop-blur-md flex items-center justify-center group-hover:scale-105 transition-transform">
             <Share2 className="w-5 h-5" />
           </span>
-          <span className="text-[11px] font-bold drop-shadow">{isBn ? 'শেয়ার' : 'Share'}</span>
+          <span className="text-[11px] font-medium drop-shadow">{isBn ? 'শেয়ার' : 'Share'}</span>
         </button>
       </div>
 
-      {/* Bottom Author & Caption */}
-      <div className="absolute left-3.5 right-16 bottom-4 z-10 text-white space-y-2">
-        <div className="flex items-center gap-2.5 flex-wrap">
+      {/* Bottom Author, Caption & Clean Audio Track Badge */}
+      <div className="absolute left-4 right-18 bottom-5 z-10 text-white space-y-2.5">
+        <div className="flex items-center gap-2.5">
           <button
             type="button"
             onClick={onOpenAuthor}
-            className="flex items-center gap-2 cursor-pointer"
+            className="flex items-center gap-2.5 cursor-pointer min-w-0"
           >
-            <div className="w-9 h-9 rounded-full overflow-hidden border-2 border-white/50 bg-slate-800 flex items-center justify-center font-bold text-xs shrink-0">
+            <div className="w-9 h-9 rounded-full overflow-hidden bg-white/15 flex items-center justify-center font-semibold text-xs shrink-0 ring-1 ring-white/40">
               {post.authorAvatar ? (
                 <SocialMediaImage src={post.authorAvatar} alt={post.authorName} className="w-full h-full object-cover" />
               ) : (
                 post.authorName.charAt(0).toUpperCase()
               )}
             </div>
-            <span className="text-sm font-bold drop-shadow hover:underline">{post.authorName}</span>
+            <span className="text-sm font-semibold drop-shadow truncate hover:underline">
+              {post.authorName}
+            </span>
           </button>
 
           {!isOwn && (
@@ -328,10 +348,10 @@ const ReelCard: React.FC<ReelCardProps> = ({
                 }
                 void onFollow();
               }}
-              className="px-2.5 py-1 rounded-full text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer border"
+              className="px-3 py-1 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0 transition-colors"
               style={{
-                background: isFollowing ? 'rgba(255,255,255,0.2)' : '#3b82f6',
-                borderColor: isFollowing ? 'rgba(255,255,255,0.35)' : '#60a5fa',
+                background: isFollowing ? 'rgba(255,255,255,0.2)' : 'rgba(255,255,255,0.92)',
+                color: isFollowing ? '#fff' : '#0b1220',
               }}
             >
               {isFollowing ? <UserCheck className="w-3 h-3" /> : <UserPlus className="w-3 h-3" />}
@@ -341,12 +361,65 @@ const ReelCard: React.FC<ReelCardProps> = ({
         </div>
 
         {(post.title || post.content) && (
-          <div className="space-y-0.5 max-w-md">
-            {post.title && <p className="text-sm font-bold drop-shadow line-clamp-1">{post.title}</p>}
-            {post.content && <p className="text-xs text-white/90 drop-shadow line-clamp-2 leading-relaxed">{post.content}</p>}
+          <div className="space-y-0.5 max-w-sm">
+            {post.title && <p className="text-[13px] font-semibold drop-shadow line-clamp-1">{post.title}</p>}
+            {post.content && (
+              <p className="text-xs text-white/85 drop-shadow line-clamp-2 leading-relaxed">{post.content}</p>
+            )}
+          </div>
+        )}
+
+        {post.audioTrack?.audioUrl && (
+          <div className="pt-0.5">
+            <AudioTrackBadge
+              track={post.audioTrack}
+              playing={isActive && !pausedByTap}
+              muted={muted}
+              variant="overlay"
+              onToggleMute={onToggleMute}
+              className="max-w-[260px]"
+            />
           </div>
         )}
       </div>
+    </div>
+  );
+};
+
+interface ReelPreviewVideoProps {
+  previewUrl: string;
+  audioTrack: SocialAudioAttachment | null;
+}
+
+const ReelPreviewVideo: React.FC<ReelPreviewVideoProps> = ({ previewUrl, audioTrack }) => {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [playing, setPlaying] = useState(false);
+
+  useSyncedAudioTrack({
+    audioTrack,
+    videoRef,
+    isActive: Boolean(previewUrl),
+    isPaused: !playing,
+    isMuted: false,
+  });
+
+  return (
+    <div className="relative rounded-2xl overflow-hidden bg-black">
+      <video
+        ref={videoRef}
+        src={previewUrl}
+        controls
+        playsInline
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
+        onEnded={() => setPlaying(false)}
+        className="w-full max-h-60 object-contain mx-auto"
+      />
+      {audioTrack && (
+        <div className="absolute top-2.5 left-2.5 right-2.5 pointer-events-none flex justify-start">
+          <AudioTrackBadge track={audioTrack} playing={playing} variant="overlay" />
+        </div>
+      )}
     </div>
   );
 };
@@ -357,11 +430,11 @@ export const SocialReelsView: React.FC<SocialReelsViewProps> = ({
   isSignedIn,
   isAdmin,
   currentUid,
-  myProfile,
   posts,
   comments,
   reactions,
   followingUids,
+  nasheedTracks,
   onRequestSignIn,
   onStatusToast,
   onCreatePost,
@@ -383,6 +456,7 @@ export const SocialReelsView: React.FC<SocialReelsViewProps> = ({
   const [uploadOpen, setUploadOpen] = useState(false);
   const [reelFile, setReelFile] = useState<File | null>(null);
   const [reelPreviewUrl, setReelPreviewUrl] = useState('');
+  const [reelAudioTrack, setReelAudioTrack] = useState<SocialAudioAttachment | null>(null);
   const [reelTitle, setReelTitle] = useState('');
   const [reelCaption, setReelCaption] = useState('');
   const [reelAudience, setReelAudience] = useState<SocialPostAudience>('public');
@@ -516,10 +590,12 @@ export const SocialReelsView: React.FC<SocialReelsViewProps> = ({
             name: uploaded.name,
           },
         ],
+        audioTrack: reelAudioTrack,
         hashtags: extractHashtags(`${reelTitle} ${reelCaption}`),
         mentions: extractMentions(`${reelTitle} ${reelCaption}`),
       });
       setReelFile(null);
+      setReelAudioTrack(null);
       setReelTitle('');
       setReelCaption('');
       setUploadPct(0);
@@ -573,47 +649,46 @@ export const SocialReelsView: React.FC<SocialReelsViewProps> = ({
   const activeComments = commentsReel ? commentsByPost.get(commentsReel.id) || [] : [];
 
   return (
-    <div className="space-y-4">
-      {/* Header Bar */}
-      <div
-        className="fm-card p-4 flex flex-wrap items-center justify-between gap-3"
-        style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
-      >
+    <div className="space-y-5">
+      {/* Clean Minimal Top Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 px-1">
         <div>
-          <h2 className="font-display text-lg font-extrabold flex items-center gap-2" style={{ color: 'var(--fm-text)' }}>
-            <Clapperboard className="w-5 h-5" style={{ color: '#ec4899' }} />
-            <span>{isBn ? 'রিলস ও শর্ট ভিডিও' : 'Reels & Short Videos'}</span>
+          <h2 className="font-display text-xl font-bold tracking-tight" style={{ color: 'var(--fm-text)' }}>
+            {isBn ? 'রিলস' : 'Reels'}
           </h2>
-          <p className="text-xs" style={{ color: 'var(--fm-muted)' }}>
+          <p className="text-xs mt-0.5" style={{ color: 'var(--fm-muted)' }}>
             {isBn
-              ? `সর্বোচ্চ ${MAX_VIDEO_MB_LABEL} (MP4, WebM, MOV) পর্যন্ত ভিডিও আপলোড করুন।`
-              : `Scroll vertically · Upload short videos up to ${MAX_VIDEO_MB_LABEL} (MP4, WebM, MOV).`}
+              ? `সর্বোচ্চ ${MAX_VIDEO_MB_LABEL} · ভিডিওতে নাশিদ যুক্ত করুন`
+              : `Short videos up to ${MAX_VIDEO_MB_LABEL} · Attach Nasheed audio`}
           </p>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
-          <div className="flex items-center rounded-xl p-0.5 border" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>
+        <div className="flex items-center gap-2.5">
+          <div
+            className="flex items-center gap-0.5 p-1 rounded-xl"
+            style={{ background: 'var(--fm-surface)' }}
+          >
             <button
               type="button"
               onClick={() => setFilterMode('all_videos')}
-              className="px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer"
+              className="px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors whitespace-nowrap"
               style={{
-                background: filterMode === 'all_videos' ? 'var(--fm-accent-soft)' : 'transparent',
-                color: filterMode === 'all_videos' ? 'var(--fm-accent)' : 'var(--fm-muted)',
+                background: filterMode === 'all_videos' ? 'var(--fm-surface-2)' : 'transparent',
+                color: filterMode === 'all_videos' ? 'var(--fm-text)' : 'var(--fm-muted)',
               }}
             >
-              {isBn ? 'সব ভিডিও' : 'All Videos'}
+              {isBn ? 'সব' : 'All'}
             </button>
             <button
               type="button"
               onClick={() => setFilterMode('reels_only')}
-              className="px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer"
+              className="px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors whitespace-nowrap"
               style={{
-                background: filterMode === 'reels_only' ? 'var(--fm-accent-soft)' : 'transparent',
-                color: filterMode === 'reels_only' ? 'var(--fm-accent)' : 'var(--fm-muted)',
+                background: filterMode === 'reels_only' ? 'var(--fm-surface-2)' : 'transparent',
+                color: filterMode === 'reels_only' ? 'var(--fm-text)' : 'var(--fm-muted)',
               }}
             >
-              {isBn ? 'শুধু রিলস' : 'Reels Only'}
+              {isBn ? 'রিলস' : 'Reels'}
             </button>
           </div>
 
@@ -626,10 +701,10 @@ export const SocialReelsView: React.FC<SocialReelsViewProps> = ({
               }
               setUploadOpen(true);
             }}
-            className="fm-btn-primary px-3.5 py-2 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            className="fm-btn-primary px-4 py-2 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
-            <span>{isBn ? 'রিল আপলোড' : 'Upload Reel'}</span>
+            <span>{isBn ? 'নতুন রিল' : 'Create'}</span>
           </button>
         </div>
       </div>
@@ -637,21 +712,21 @@ export const SocialReelsView: React.FC<SocialReelsViewProps> = ({
       {/* Vertical Snap-Scroll Reels Stage */}
       {reels.length === 0 ? (
         <div
-          className="fm-card p-10 text-center space-y-3"
+          className="fm-card py-14 px-6 text-center space-y-3"
           style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
         >
-          <Clapperboard className="w-10 h-10 mx-auto opacity-50" style={{ color: 'var(--fm-accent)' }} />
-          <p className="text-sm font-bold" style={{ color: 'var(--fm-text)' }}>
-            {isBn ? 'এখনও কোনো রিল বা ভিডিও নেই।' : 'No reels or videos posted yet.'}
+          <Clapperboard className="w-9 h-9 mx-auto opacity-45" style={{ color: 'var(--fm-muted)' }} />
+          <p className="text-sm font-semibold" style={{ color: 'var(--fm-text)' }}>
+            {isBn ? 'এখনও কোনো রিল নেই' : 'No reels yet'}
           </p>
-          <p className="text-xs" style={{ color: 'var(--fm-muted)' }}>
+          <p className="text-xs max-w-xs mx-auto" style={{ color: 'var(--fm-muted)' }}>
             {isBn
-              ? `প্রথম শিক্ষামূলক বা অনুপ্রেরণামূলক রিল শেয়ার করুন (সর্বোচ্চ ${MAX_VIDEO_MB_LABEL})!`
-              : `Be the first to share a study tip, reminder, or reflection reel (up to ${MAX_VIDEO_MB_LABEL})!`}
+              ? 'ভিডিও আপলোড করে পছন্দের নাশিদ যুক্ত করে প্রথম রিল শেয়ার করুন।'
+              : 'Upload a short video, attach a Nasheed, and share your first reel.'}
           </p>
         </div>
       ) : (
-        <div className="max-w-md mx-auto h-[78dvh] max-h-[800px] overflow-y-auto snap-y snap-mandatory space-y-4 pr-0.5 rounded-3xl">
+        <div className="max-w-[420px] mx-auto h-[80dvh] max-h-[800px] overflow-y-auto snap-y snap-mandatory space-y-5 rounded-3xl">
           {reels.map((post) => (
             <div
               key={post.id}
@@ -695,7 +770,7 @@ export const SocialReelsView: React.FC<SocialReelsViewProps> = ({
                 onOpenAuthor={() => onOpenAuthorProfile(post.authorUid, post.authorName)}
               />
               {copiedId === post.id && (
-                <div className="mt-1 text-center text-[11px] font-semibold" style={{ color: 'var(--fm-green)' }}>
+                <div className="mt-1.5 text-center text-[11px] font-medium" style={{ color: 'var(--fm-green)' }}>
                   <Check className="w-3 h-3 inline mr-1" />
                   {isBn ? 'লিংক কপি হয়েছে' : 'Link copied'}
                 </div>
@@ -710,7 +785,7 @@ export const SocialReelsView: React.FC<SocialReelsViewProps> = ({
         typeof document !== 'undefined' &&
         createPortal(
           <div
-            className="fixed inset-0 z-[220] bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
+            className="fixed inset-0 z-[220] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
             onClick={() => !uploading && setUploadOpen(false)}
           >
             <form
@@ -719,53 +794,72 @@ export const SocialReelsView: React.FC<SocialReelsViewProps> = ({
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-center justify-between">
-                <h3 className="font-display text-base font-extrabold" style={{ color: 'var(--fm-text)' }}>
-                  {isBn ? 'নতুন রিল আপলোড করুন' : 'Upload a Reel'}
+                <h3 className="font-display text-base font-bold" style={{ color: 'var(--fm-text)' }}>
+                  {isBn ? 'নতুন রিল তৈরি করুন' : 'Create Reel'}
                 </h3>
-                <button type="button" onClick={() => setUploadOpen(false)} className="cursor-pointer">
+                <button
+                  type="button"
+                  onClick={() => setUploadOpen(false)}
+                  className="w-9 h-9 rounded-full flex items-center justify-center cursor-pointer"
+                  style={{ color: 'var(--fm-muted)', background: 'var(--fm-surface-2)' }}
+                  aria-label="Close"
+                >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
-              <label
-                className="block rounded-2xl border border-dashed p-4 text-center cursor-pointer transition-colors"
-                style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}
-              >
-                {reelPreviewUrl ? (
-                  <video src={reelPreviewUrl} controls className="w-full max-h-60 rounded-xl bg-black mx-auto" />
-                ) : (
-                  <div className="space-y-1.5 py-6">
-                    <UploadCloud className="w-8 h-8 mx-auto" style={{ color: '#ec4899' }} />
-                    <div className="text-xs font-bold" style={{ color: 'var(--fm-text)' }}>
-                      {isBn ? 'ভিডিও নির্বাচন করুন (MP4, WebM, MOV)' : 'Choose video (MP4, WebM, MOV)'}
-                    </div>
-                    <div className="text-[11px]" style={{ color: 'var(--fm-muted)' }}>
-                      {isBn ? `সর্বোচ্চ সাইজ: ${MAX_VIDEO_MB_LABEL}` : `Max size: ${MAX_VIDEO_MB_LABEL}`}
-                    </div>
+              {reelPreviewUrl ? (
+                <div className="space-y-2">
+                  <ReelPreviewVideo previewUrl={reelPreviewUrl} audioTrack={reelAudioTrack} />
+                  <div className="flex items-center justify-between text-[11px] px-1" style={{ color: 'var(--fm-muted)' }}>
+                    <span className="truncate max-w-[65%]">{reelFile?.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => setReelFile(null)}
+                      className="font-medium hover:underline cursor-pointer"
+                      style={{ color: 'var(--fm-accent)' }}
+                    >
+                      {isBn ? 'পরিবর্তন' : 'Change'} · {reelFile ? formatBytesCompact(reelFile.size) : ''}
+                    </button>
                   </div>
-                )}
-                <input
-                  type="file"
-                  accept="video/mp4,video/webm,video/quicktime,video/x-m4v,.mov"
-                  className="hidden"
-                  onChange={(e) => handleSelectReelFile(e.target.files?.[0] || null)}
-                />
-              </label>
-
-              {reelFile && (
-                <div className="text-[11px] flex items-center justify-between" style={{ color: 'var(--fm-muted)' }}>
-                  <span className="truncate max-w-[70%]">{reelFile.name}</span>
-                  <span className="font-semibold">{formatBytesCompact(reelFile.size)}</span>
                 </div>
+              ) : (
+                <label
+                  className="block rounded-2xl border border-dashed py-10 px-4 text-center cursor-pointer transition-colors hover:border-[var(--fm-accent)]"
+                  style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}
+                >
+                  <UploadCloud className="w-8 h-8 mx-auto mb-2" style={{ color: 'var(--fm-accent)' }} />
+                  <div className="text-sm font-semibold" style={{ color: 'var(--fm-text)' }}>
+                    {isBn ? 'ভিডিও নির্বাচন করুন' : 'Select a video'}
+                  </div>
+                  <div className="text-[11px] mt-1" style={{ color: 'var(--fm-muted)' }}>
+                    MP4, WebM or MOV · {isBn ? `সর্বোচ্চ ${MAX_VIDEO_MB_LABEL}` : `Up to ${MAX_VIDEO_MB_LABEL}`}
+                  </div>
+                  <input
+                    type="file"
+                    accept="video/mp4,video/webm,video/quicktime,video/x-m4v,.mov"
+                    className="hidden"
+                    onChange={(e) => handleSelectReelFile(e.target.files?.[0] || null)}
+                  />
+                </label>
               )}
+
+              {/* Nasheed Background Audio Picker */}
+              <NasheedTrackPicker
+                language={language}
+                tracks={nasheedTracks}
+                value={reelAudioTrack}
+                onChange={setReelAudioTrack}
+                hasVideo={true}
+              />
 
               <input
                 type="text"
                 value={reelTitle}
                 onChange={(e) => setReelTitle(e.target.value)}
                 maxLength={120}
-                placeholder={isBn ? 'রিলের শিরোনাম...' : 'Reel title...'}
-                className="fm-input w-full px-3 py-2 text-sm"
+                placeholder={isBn ? 'শিরোনাম (ঐচ্ছিক)' : 'Title (optional)'}
+                className="fm-input w-full px-3.5 py-2.5 text-sm"
               />
 
               <textarea
@@ -773,30 +867,35 @@ export const SocialReelsView: React.FC<SocialReelsViewProps> = ({
                 onChange={(e) => setReelCaption(e.target.value)}
                 rows={2}
                 maxLength={800}
-                placeholder={isBn ? 'ক্যাপশন বা #hashtag লিখুন...' : 'Write a caption or #hashtags...'}
-                className="fm-input w-full px-3 py-2 text-sm resize-none"
+                placeholder={isBn ? 'ক্যাপশন লিখুন...' : 'Write a caption...'}
+                className="fm-input w-full px-3.5 py-2.5 text-sm resize-none"
               />
 
-              <select
-                value={reelAudience}
-                onChange={(e) => setReelAudience(e.target.value as SocialPostAudience)}
-                className="fm-input w-full px-3 py-2 text-xs font-semibold"
-              >
-                <option value="public">{isBn ? 'পাবলিক' : 'Public'}</option>
-                <option value="friends">{isBn ? 'শুধু বন্ধুরা' : 'Friends Only'}</option>
-                <option value="followers">{isBn ? 'ফলোয়াররা' : 'Followers'}</option>
-              </select>
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-xs" style={{ color: 'var(--fm-muted)' }}>
+                  {isBn ? 'কারা দেখতে পারবে' : 'Audience'}
+                </span>
+                <select
+                  value={reelAudience}
+                  onChange={(e) => setReelAudience(e.target.value as SocialPostAudience)}
+                  className="fm-input px-3 py-1.5 text-xs font-medium"
+                >
+                  <option value="public">{isBn ? 'পাবলিক' : 'Public'}</option>
+                  <option value="friends">{isBn ? 'বন্ধুরা' : 'Friends'}</option>
+                  <option value="followers">{isBn ? 'ফলোয়াররা' : 'Followers'}</option>
+                </select>
+              </div>
 
               {uploading && (
-                <div className="space-y-1">
-                  <div className="flex justify-between text-[11px]" style={{ color: 'var(--fm-muted)' }}>
-                    <span>{isBn ? 'আপলোড হচ্ছে...' : 'Uploading reel...'}</span>
+                <div className="space-y-1.5">
+                  <div className="flex justify-between text-[11px] tabular-nums" style={{ color: 'var(--fm-muted)' }}>
+                    <span>{isBn ? 'আপলোড হচ্ছে...' : 'Uploading...'}</span>
                     <span>{uploadPct}%</span>
                   </div>
-                  <div className="h-2 rounded-full overflow-hidden" style={{ background: 'var(--fm-surface-2)' }}>
+                  <div className="h-1.5 rounded-full overflow-hidden" style={{ background: 'var(--fm-surface-2)' }}>
                     <div
                       className="h-full transition-all"
-                      style={{ width: `${uploadPct}%`, background: '#ec4899' }}
+                      style={{ width: `${uploadPct}%`, background: 'var(--fm-accent)' }}
                     />
                   </div>
                 </div>
@@ -811,7 +910,7 @@ export const SocialReelsView: React.FC<SocialReelsViewProps> = ({
               <button
                 type="submit"
                 disabled={uploading || !reelFile}
-                className="fm-btn-primary w-full py-2.5 text-xs font-bold cursor-pointer disabled:opacity-50"
+                className="fm-btn-primary w-full py-2.5 text-xs font-semibold cursor-pointer disabled:opacity-50"
               >
                 {uploading ? (isBn ? 'প্রকাশ হচ্ছে...' : 'Publishing...') : isBn ? 'রিল প্রকাশ করুন' : 'Publish Reel'}
               </button>
@@ -825,32 +924,38 @@ export const SocialReelsView: React.FC<SocialReelsViewProps> = ({
         typeof document !== 'undefined' &&
         createPortal(
           <div
-            className="fixed inset-0 z-[220] bg-black/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+            className="fixed inset-0 z-[220] bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
             onClick={() => setCommentsReel(null)}
           >
             <div
               className="fm-card w-full sm:max-w-md max-h-[75dvh] rounded-t-3xl sm:rounded-3xl flex flex-col overflow-hidden"
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="px-4 py-3 border-b flex items-center justify-between" style={{ borderColor: 'var(--fm-line)' }}>
+              <div className="sm:hidden w-10 h-1 rounded-full bg-white/20 mx-auto mt-2.5" />
+              <div className="px-5 py-3.5 border-b flex items-center justify-between" style={{ borderColor: 'var(--fm-line)' }}>
                 <span className="font-display text-sm font-bold" style={{ color: 'var(--fm-text)' }}>
-                  {isBn ? 'মন্তব্যসমূহ' : 'Comments'} ({activeComments.length})
+                  {isBn ? 'মন্তব্য' : 'Comments'} · {activeComments.length}
                 </span>
-                <button type="button" onClick={() => setCommentsReel(null)} className="cursor-pointer p-1">
+                <button
+                  type="button"
+                  onClick={() => setCommentsReel(null)}
+                  className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer"
+                  style={{ color: 'var(--fm-muted)', background: 'var(--fm-surface-2)' }}
+                >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
               <div className="flex-1 overflow-y-auto p-4 space-y-3">
                 {activeComments.length === 0 ? (
-                  <p className="text-xs text-center py-6" style={{ color: 'var(--fm-muted)' }}>
-                    {isBn ? 'এখনও কোনো মন্তব্য নেই। প্রথম মন্তব্য করুন!' : 'No comments yet. Be the first!'}
+                  <p className="text-xs text-center py-8" style={{ color: 'var(--fm-muted)' }}>
+                    {isBn ? 'এখনও কোনো মন্তব্য নেই।' : 'No comments yet.'}
                   </p>
                 ) : (
                   activeComments.map((c) => (
                     <div key={c.id} className="flex items-start gap-2.5">
                       <div
-                        className="w-8 h-8 rounded-full overflow-hidden flex items-center justify-center text-xs font-bold shrink-0"
+                        className="w-8 h-8 rounded-full overflow-hidden flex items-center justify-center text-xs font-semibold shrink-0"
                         style={{ background: 'var(--fm-accent-soft)', color: 'var(--fm-accent)' }}
                       >
                         {c.authorAvatar ? (
@@ -859,11 +964,11 @@ export const SocialReelsView: React.FC<SocialReelsViewProps> = ({
                           c.authorName.charAt(0).toUpperCase()
                         )}
                       </div>
-                      <div className="flex-1 min-w-0 rounded-2xl px-3 py-2" style={{ background: 'var(--fm-surface-2)' }}>
-                        <div className="text-xs font-bold" style={{ color: 'var(--fm-text)' }}>
+                      <div className="flex-1 min-w-0 rounded-2xl px-3.5 py-2" style={{ background: 'var(--fm-surface-2)' }}>
+                        <div className="text-xs font-semibold" style={{ color: 'var(--fm-text)' }}>
                           {c.authorName}
                         </div>
-                        <p className="text-xs break-words" style={{ color: 'var(--fm-text-2)' }}>
+                        <p className="text-xs break-words mt-0.5 leading-relaxed" style={{ color: 'var(--fm-text-2)' }}>
                           {c.body}
                         </p>
                       </div>
@@ -879,12 +984,12 @@ export const SocialReelsView: React.FC<SocialReelsViewProps> = ({
                   onChange={(e) => setCommentText(e.target.value)}
                   maxLength={800}
                   placeholder={isBn ? 'মন্তব্য লিখুন...' : 'Write a comment...'}
-                  className="fm-input flex-1 px-3 py-2 text-xs rounded-full"
+                  className="fm-input flex-1 px-4 py-2 text-xs rounded-full"
                 />
                 <button
                   type="submit"
                   disabled={postingComment || !commentText.trim()}
-                  className="fm-btn-primary px-3.5 py-2 rounded-full cursor-pointer disabled:opacity-50"
+                  className="fm-btn-primary w-10 h-10 rounded-full flex items-center justify-center cursor-pointer disabled:opacity-50 shrink-0"
                   aria-label="Send comment"
                 >
                   <Send className="w-4 h-4" />

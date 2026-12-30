@@ -5,6 +5,7 @@ import {
   Flame,
   Image as ImageIcon,
   Link2,
+  Music2,
   Plus,
   Send,
   Smile,
@@ -15,6 +16,8 @@ import type {
   CommunityPostCategory,
   CommunityProfile,
   Language,
+  NasheedTrack,
+  SocialAudioAttachment,
   SocialMediaAttachment,
   SocialPollOption,
   SocialPostAudience,
@@ -38,6 +41,7 @@ import {
   SocialMediaVideo,
   uploadSocialMedia,
 } from '../../socialMedia';
+import { NasheedTrackPicker } from './NasheedTrackPicker';
 
 interface SocialPostComposerProps {
   language: Language;
@@ -45,6 +49,7 @@ interface SocialPostComposerProps {
   myProfile: CommunityProfile;
   todayFocusMinutes: number;
   streakDays: number;
+  nasheedTracks: NasheedTrack[];
   fixedGroupId?: string;
   fixedSubject?: string;
   onRequestSignIn: () => void;
@@ -58,6 +63,7 @@ interface SocialPostComposerProps {
     title: string;
     content: string;
     mediaItems?: SocialMediaAttachment[];
+    audioTrack?: SocialAudioAttachment | null;
     linkUrl?: string;
     linkTitle?: string;
     pollOptions?: SocialPollOption[];
@@ -73,6 +79,7 @@ export const SocialPostComposer: React.FC<SocialPostComposerProps> = ({
   myProfile,
   todayFocusMinutes,
   streakDays,
+  nasheedTracks,
   fixedGroupId = 'none',
   fixedSubject,
   onRequestSignIn,
@@ -83,10 +90,13 @@ export const SocialPostComposer: React.FC<SocialPostComposerProps> = ({
   const [category, setCategory] = useState<CommunityPostCategory>('Academic Discussion');
   const [subject, setSubject] = useState(fixedSubject || 'Physics');
   const [audience, setAudience] = useState<SocialPostAudience>('public');
+  const [showFeelings, setShowFeelings] = useState(false);
   const [feeling, setFeeling] = useState('');
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [mediaItems, setMediaItems] = useState<SocialMediaAttachment[]>([]);
+  const [audioTrack, setAudioTrack] = useState<SocialAudioAttachment | null>(null);
+  const [showAudioPickerRow, setShowAudioPickerRow] = useState(false);
   const [showLinkBox, setShowLinkBox] = useState(false);
   const [linkUrl, setLinkUrl] = useState('');
   const [linkTitle, setLinkTitle] = useState('');
@@ -99,7 +109,7 @@ export const SocialPostComposer: React.FC<SocialPostComposerProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [lastPostAt, setLastPostAt] = useState(0);
 
-  const openMode = (mode?: 'media' | 'feeling' | 'poll' | 'link') => {
+  const openMode = (mode?: 'media' | 'feeling' | 'poll' | 'link' | 'nasheed') => {
     if (!fbUser) {
       onRequestSignIn();
       return;
@@ -107,9 +117,8 @@ export const SocialPostComposer: React.FC<SocialPostComposerProps> = ({
     setExpanded(true);
     if (mode === 'poll') setShowPollBox(true);
     if (mode === 'link') setShowLinkBox(true);
-    if (mode === 'feeling' && !feeling) {
-      setFeeling(`${SOCIAL_FEELINGS[0].emoji} ${SOCIAL_FEELINGS[0].labelEn}`);
-    }
+    if (mode === 'nasheed') setShowAudioPickerRow(true);
+    if (mode === 'feeling') setShowFeelings((v) => !v);
   };
 
   const handleFilesSelected = async (files: FileList | null) => {
@@ -239,6 +248,7 @@ export const SocialPostComposer: React.FC<SocialPostComposerProps> = ({
         title: title.trim(),
         content: content.trim(),
         mediaItems: mediaItems.length > 0 ? mediaItems : undefined,
+        audioTrack: audioTrack || undefined,
         linkUrl: cleanLink || undefined,
         linkTitle: linkTitle.trim() || undefined,
         pollOptions: validPollOptions.length >= 2 ? validPollOptions : undefined,
@@ -255,7 +265,10 @@ export const SocialPostComposer: React.FC<SocialPostComposerProps> = ({
       setTitle('');
       setContent('');
       setFeeling('');
+      setShowFeelings(false);
       setMediaItems([]);
+      setAudioTrack(null);
+      setShowAudioPickerRow(false);
       setShowLinkBox(false);
       setLinkUrl('');
       setLinkTitle('');
@@ -312,12 +325,12 @@ export const SocialPostComposer: React.FC<SocialPostComposerProps> = ({
         </button>
       </div>
 
-      {/* Shortcut Strip */}
+      {/* Clean Shortcut Strip */}
       <div
-        className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t"
+        className="flex items-center gap-1 overflow-x-auto pt-2.5 border-t"
         style={{ borderColor: 'var(--fm-line)' }}
       >
-        <label className="py-1.5 px-2.5 rounded-xl hover:bg-[var(--fm-surface-2)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer" style={{ color: 'var(--fm-green)' }}>
+        <label className="flex-1 min-w-fit py-2 px-3 rounded-xl hover:bg-[var(--fm-surface-2)] text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap" style={{ color: 'var(--fm-green)' }}>
           <ImageIcon className="w-4 h-4" />
           <span>{isBn ? 'ছবি / ভিডিও' : 'Photo / Video'}</span>
           <input
@@ -331,8 +344,18 @@ export const SocialPostComposer: React.FC<SocialPostComposerProps> = ({
 
         <button
           type="button"
+          onClick={() => openMode('nasheed')}
+          className="flex-1 min-w-fit py-2 px-3 rounded-xl hover:bg-[var(--fm-surface-2)] text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+          style={{ color: 'var(--fm-accent)' }}
+        >
+          <Music2 className="w-4 h-4" />
+          <span>{isBn ? 'নাশিদ' : 'Nasheed'}</span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => openMode('feeling')}
-          className="py-1.5 px-2.5 rounded-xl hover:bg-[var(--fm-surface-2)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+          className="flex-1 min-w-fit py-2 px-3 rounded-xl hover:bg-[var(--fm-surface-2)] text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
           style={{ color: 'var(--fm-gold)' }}
         >
           <Smile className="w-4 h-4" />
@@ -342,7 +365,7 @@ export const SocialPostComposer: React.FC<SocialPostComposerProps> = ({
         <button
           type="button"
           onClick={() => openMode('poll')}
-          className="py-1.5 px-2.5 rounded-xl hover:bg-[var(--fm-surface-2)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+          className="flex-1 min-w-fit py-2 px-3 rounded-xl hover:bg-[var(--fm-surface-2)] text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
           style={{ color: 'var(--fm-cyan)' }}
         >
           <BarChart2 className="w-4 h-4" />
@@ -352,11 +375,11 @@ export const SocialPostComposer: React.FC<SocialPostComposerProps> = ({
         <button
           type="button"
           onClick={() => openMode('link')}
-          className="py-1.5 px-2.5 rounded-xl hover:bg-[var(--fm-surface-2)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-          style={{ color: 'var(--fm-accent)' }}
+          className="py-2 px-2.5 rounded-xl hover:bg-[var(--fm-surface-2)] text-xs font-medium inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+          style={{ color: 'var(--fm-muted)' }}
+          aria-label="Attach link"
         >
           <Link2 className="w-4 h-4" />
-          <span>{isBn ? 'লিংক' : 'Link'}</span>
         </button>
       </div>
 
@@ -368,13 +391,13 @@ export const SocialPostComposer: React.FC<SocialPostComposerProps> = ({
               <select
                 value={audience}
                 onChange={(e) => setAudience(e.target.value as SocialPostAudience)}
-                className="fm-input px-2.5 py-1.5 text-xs font-semibold"
+                className="fm-input px-2.5 py-1.5 text-xs font-medium"
                 aria-label="Post audience"
               >
-                <option value="public">{isBn ? '🌐 পাবলিক' : '🌐 Public'}</option>
-                <option value="friends">{isBn ? '👥 শুধু বন্ধুরা' : '👥 Friends'}</option>
-                <option value="followers">{isBn ? '👤 ফলোয়াররা' : '👤 Followers'}</option>
-                <option value="only_me">{isBn ? '🔒 শুধু আমি' : '🔒 Only Me'}</option>
+                <option value="public">{isBn ? 'পাবলিক' : 'Public'}</option>
+                <option value="friends">{isBn ? 'বন্ধুরা' : 'Friends'}</option>
+                <option value="followers">{isBn ? 'ফলোয়াররা' : 'Followers'}</option>
+                <option value="only_me">{isBn ? 'শুধু আমি' : 'Only Me'}</option>
               </select>
 
               <select
@@ -434,28 +457,29 @@ export const SocialPostComposer: React.FC<SocialPostComposerProps> = ({
             className="fm-input w-full px-3 py-2 text-sm resize-y"
           />
 
-          {/* Feeling selector */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            {SOCIAL_FEELINGS.map((f) => {
-              const val = `${f.emoji} ${isBn ? f.labelBn : f.labelEn}`;
-              const active = feeling === val;
-              return (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => setFeeling(active ? '' : val)}
-                  className="px-2.5 py-1 rounded-full border text-[11px] font-medium cursor-pointer"
-                  style={{
-                    background: active ? 'var(--fm-accent-soft)' : 'var(--fm-surface-2)',
-                    borderColor: active ? 'var(--fm-accent)' : 'var(--fm-line)',
-                    color: active ? 'var(--fm-accent)' : 'var(--fm-muted)',
-                  }}
-                >
-                  {val}
-                </button>
-              );
-            })}
-          </div>
+          {/* Feeling selector (collapsed until user taps Feeling) */}
+          {(showFeelings || feeling) && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {SOCIAL_FEELINGS.map((f) => {
+                const val = `${f.emoji} ${isBn ? f.labelBn : f.labelEn}`;
+                const active = feeling === val;
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setFeeling(active ? '' : val)}
+                    className="px-2.5 py-1 rounded-full text-[11px] font-medium cursor-pointer transition-colors"
+                    style={{
+                      background: active ? 'var(--fm-accent-soft)' : 'var(--fm-surface-2)',
+                      color: active ? 'var(--fm-accent)' : 'var(--fm-muted)',
+                    }}
+                  >
+                    {val}
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {/* Drag-and-drop Media Zone */}
           <div
@@ -531,6 +555,18 @@ export const SocialPostComposer: React.FC<SocialPostComposerProps> = ({
               </div>
             )}
           </div>
+
+          {/* Optional Nasheed audio attachment for video or photo posts */}
+          {(showAudioPickerRow || audioTrack || mediaItems.some((m) => m.kind === 'video')) && (
+            <NasheedTrackPicker
+              language={language}
+              tracks={nasheedTracks}
+              value={audioTrack}
+              onChange={setAudioTrack}
+              hasVideo={mediaItems.some((m) => m.kind === 'video')}
+              compact
+            />
+          )}
 
           {/* Optional Link Sharing Box */}
           {showLinkBox && (

@@ -23,6 +23,7 @@ import {
   Sparkles,
   Square,
   Timer,
+  Users,
   X,
 } from 'lucide-react';
 import type {
@@ -3320,13 +3321,10 @@ export default function App() {
                 onTap: () => setActiveNav('focus'),
               },
               {
-                id: 'exam' as NavSection,
-                label: isBn ? 'এক্সাম' : 'Exams',
-                icon: <ClipboardCheck className="w-[18px] h-[18px]" />,
-                onTap: () => {
-                  setStudyTargetPackId(`__live_exams__:${Date.now()}`);
-                  setActiveNav('exam');
-                },
+                id: 'community' as NavSection,
+                label: isBn ? 'কমিউনিটি' : 'Community',
+                icon: <Users className="w-[18px] h-[18px]" />,
+                onTap: () => setActiveNav('community'),
               },
               {
                 id: 'library' as NavSection,

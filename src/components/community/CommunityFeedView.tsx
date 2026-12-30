@@ -15,7 +15,9 @@ import {
   Lock,
   MessageCircle,
   MoreHorizontal,
+  Pause,
   Pin,
+  Play,
   Search,
   Send,
   Share2,
@@ -35,6 +37,8 @@ import type {
   CommunityProfile,
   CommunityReaction,
   Language,
+  NasheedTrack,
+  SocialAudioAttachment,
   SocialGroup,
   SocialMediaAttachment,
   SocialPollOption,
@@ -52,7 +56,9 @@ import {
   SOCIAL_REACTIONS,
   validateCommunitySubmission,
 } from '../../data/communityData';
-import { SocialMediaImage, SocialMediaVideo } from '../../socialMedia';
+import { SocialMediaImage, SocialMediaVideo, useResolvedMediaUrl } from '../../socialMedia';
+import { useSyncedAudioTrack } from '../../hooks/useSyncedAudioTrack';
+import { AudioTrackBadge } from './AudioTrackBadge';
 import { MediaViewerModal } from './MediaViewerModal';
 import { SocialStoriesBar } from './SocialStoriesBar';
 import { SocialPostComposer } from './SocialPostComposer';
@@ -79,6 +85,7 @@ interface CommunityFeedViewProps {
   blockedUserIds: string[];
   mutedUserIds: string[];
   publicProfiles: CommunityProfile[];
+  nasheedTracks?: NasheedTrack[];
   initialHashtagFilter?: string;
   hideStories?: boolean;
   fixedGroupId?: string;
@@ -95,6 +102,7 @@ interface CommunityFeedViewProps {
     title: string;
     content: string;
     mediaItems?: SocialMediaAttachment[];
+    audioTrack?: SocialAudioAttachment | null;
     linkUrl?: string;
     linkTitle?: string;
     pollOptions?: SocialPollOption[];
@@ -138,6 +146,7 @@ interface CommunityFeedViewProps {
   onMuteUser: (targetUid: string) => Promise<void>;
   onTogglePinPost: (postId: string, nextPinned: boolean) => Promise<void>;
   onOpenAuthorProfile: (uid: string, fallbackName: string) => void;
+  onToggleFollow?: (targetUid: string, currentlyFollowing: boolean) => Promise<void>;
 }
 
 function formatRelativeTime(ts: number, isBn: boolean): string {
@@ -155,6 +164,93 @@ function formatRelativeTime(ts: number, isBn: boolean): string {
   if (d <= 7) return isBn ? `${d} দিন` : `${d}d`;
   return new Date(ts).toLocaleDateString();
 }
+
+const SyncedFeedVideo: React.FC<{
+  media: SocialMediaAttachment;
+  audioTrack: SocialAudioAttachment;
+}> = ({ media, audioTrack }) => {
+  const resolvedUrl = useResolvedMediaUrl(media.url);
+  const videoRef = React.useRef<HTMLVideoElement | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [muted, setMuted] = useState(false);
+
+  useSyncedAudioTrack({
+    audioTrack,
+    videoRef,
+    isActive: Boolean(resolvedUrl),
+    isPaused: !playing,
+    isMuted: muted,
+  });
+
+  return (
+    <div className="relative bg-black">
+      {resolvedUrl ? (
+        <video
+          ref={videoRef}
+          src={resolvedUrl}
+          controls
+          playsInline
+          preload="metadata"
+          muted={muted || audioTrack.videoVolume <= 0.01}
+          onPlay={() => setPlaying(true)}
+          onPause={() => setPlaying(false)}
+          onEnded={() => setPlaying(false)}
+          className="w-full max-h-[440px] object-contain"
+        />
+      ) : (
+        <div className="h-56 flex items-center justify-center text-xs text-white/60">
+          Loading video...
+        </div>
+      )}
+      <div className="absolute top-2.5 left-2.5 right-2.5 flex justify-start pointer-events-auto">
+        <AudioTrackBadge
+          track={audioTrack}
+          playing={playing}
+          muted={muted}
+          variant="overlay"
+          onToggleMute={() => setMuted((m) => !m)}
+          className="max-w-[260px]"
+        />
+      </div>
+    </div>
+  );
+};
+
+const StandalonePostAudio: React.FC<{ track: SocialAudioAttachment }> = ({ track }) => {
+  const [playing, setPlaying] = useState(false);
+
+  useSyncedAudioTrack({
+    audioTrack: track,
+    isActive: true,
+    isPaused: !playing,
+    isMuted: false,
+  });
+
+  return (
+    <div
+      className="flex items-center gap-2.5 rounded-xl px-3 py-2"
+      style={{ background: 'var(--fm-surface-2)' }}
+    >
+      <button
+        type="button"
+        onClick={() => setPlaying((p) => !p)}
+        className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 cursor-pointer"
+        style={{ background: 'var(--fm-accent)', color: '#fff' }}
+        aria-label={playing ? 'Pause nasheed' : 'Play nasheed'}
+      >
+        {playing ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5 ml-0.5 fill-white" />}
+      </button>
+      <div className="min-w-0 flex-1">
+        <div className="text-xs font-semibold truncate" style={{ color: 'var(--fm-text)' }}>
+          {track.title}
+        </div>
+        <div className="text-[11px] truncate" style={{ color: 'var(--fm-muted)' }}>
+          {track.artist}
+        </div>
+      </div>
+    </div>
+  );
+};
 
 export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
   language,
@@ -177,6 +273,7 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
   bookmarkedPostIds,
   blockedUserIds,
   mutedUserIds,
+  nasheedTracks = [],
   initialHashtagFilter = '',
   hideStories = false,
   fixedGroupId = 'none',
@@ -197,8 +294,10 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
   onMuteUser,
   onTogglePinPost,
   onOpenAuthorProfile,
+  onToggleFollow,
 }) => {
   const isBn = language === 'bn';
+  const [followPendingUid, setFollowPendingUid] = useState<string | null>(null);
   const [feedFilter, setFeedFilter] = useState<'All' | 'Connections' | 'Bookmarked' | CommunityPostCategory>('All');
   const [hashtagFilter, setHashtagFilter] = useState(initialHashtagFilter.toLowerCase());
   const [searchQuery, setSearchQuery] = useState('');
@@ -529,21 +628,28 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
     const photos = items.filter((m) => m.kind === 'image');
 
     return (
-      <div className="space-y-2">
+      <div className="space-y-2.5">
         {videos.map((v, idx) => (
           <div
             key={v.id || idx}
-            className="rounded-xl overflow-hidden border bg-black"
-            style={{ borderColor: 'var(--fm-line)' }}
+            className="rounded-2xl overflow-hidden bg-black"
           >
-            <SocialMediaVideo
-              src={v.url}
-              thumbSrc={v.thumbUrl}
-              controls
-              className="w-full max-h-[420px] object-contain"
-            />
+            {idx === 0 && post.audioTrack?.audioUrl ? (
+              <SyncedFeedVideo media={v} audioTrack={post.audioTrack} />
+            ) : (
+              <SocialMediaVideo
+                src={v.url}
+                thumbSrc={v.thumbUrl}
+                controls
+                className="w-full max-h-[440px] object-contain"
+              />
+            )}
           </div>
         ))}
+
+        {videos.length === 0 && post.audioTrack?.audioUrl && (
+          <StandalonePostAudio track={post.audioTrack} />
+        )}
 
         {photos.length === 1 && (
           <button
@@ -608,6 +714,7 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
           isAdmin={isAdmin}
           myProfile={myProfile}
           stories={stories}
+          nasheedTracks={nasheedTracks}
           onRequestSignIn={onRequestSignIn}
           onStatusToast={onStatusToast}
         />
@@ -620,21 +727,19 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
         myProfile={myProfile}
         todayFocusMinutes={todayFocusMinutes}
         streakDays={streakDays}
+        nasheedTracks={nasheedTracks}
         fixedGroupId={fixedGroupId}
         fixedSubject={fixedSubject}
         onRequestSignIn={onRequestSignIn}
         onPublishPost={onCreatePost}
       />
 
-      {/* Filter & Search Bar */}
-      <div
-        className="fm-card p-3 sm:p-4 space-y-3"
-        style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
-      >
+      {/* Clean Search & Segmented Filter Bar */}
+      <div className="space-y-2.5">
         <div className="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center justify-between">
           <div className="relative flex-1">
             <Search
-              className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2"
+              className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2"
               style={{ color: 'var(--fm-muted)' }}
             />
             <input
@@ -642,18 +747,21 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={
-                isBn ? 'পোস্ট, #হ্যাশট্যাগ বা লেখক খুঁজুন...' : 'Search posts, #hashtags, or people...'
+                isBn ? 'পোস্ট বা মানুষ খুঁজুন...' : 'Search posts or people...'
               }
-              className="fm-input w-full pl-9 pr-3 py-2 text-xs sm:text-sm"
+              className="fm-input w-full pl-9 pr-3 py-2 text-xs sm:text-sm rounded-xl"
             />
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div
+            className="flex items-center gap-0.5 p-1 rounded-xl shrink-0 overflow-x-auto"
+            style={{ background: 'var(--fm-surface)' }}
+          >
             {(
               [
-                { id: 'All', en: 'All Feed', bn: 'সব পোস্ট' },
-                { id: 'Connections', en: 'Friends & Following', bn: 'বন্ধু ও ফলোয়িং' },
-                { id: 'Bookmarked', en: 'Saved', bn: 'সংরক্ষিত' },
+                { id: 'All', en: 'All', bn: 'সব' },
+                { id: 'Connections', en: 'Following', bn: 'বন্ধু' },
+                { id: 'Bookmarked', en: 'Saved', bn: 'সেভড' },
               ] as const
             ).map((tab) => {
               const active = feedFilter === tab.id;
@@ -662,11 +770,10 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
                   key={tab.id}
                   type="button"
                   onClick={() => setFeedFilter(tab.id)}
-                  className="px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer"
+                  className="px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer whitespace-nowrap transition-colors"
                   style={{
-                    background: active ? 'var(--fm-accent-soft)' : 'var(--fm-surface-2)',
-                    borderColor: active ? 'var(--fm-accent)' : 'var(--fm-line)',
-                    color: active ? 'var(--fm-accent)' : 'var(--fm-muted)',
+                    background: active ? 'var(--fm-surface-2)' : 'transparent',
+                    color: active ? 'var(--fm-text)' : 'var(--fm-muted)',
                   }}
                 >
                   {isBn ? tab.bn : tab.en}
@@ -683,10 +790,11 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
               onChange={(e) =>
                 setFeedFilter((e.target.value as CommunityPostCategory) || 'All')
               }
-              className="fm-input px-2.5 py-1.5 text-xs font-semibold"
+              className="bg-transparent px-2 py-1.5 text-xs font-medium outline-none cursor-pointer"
+              style={{ color: 'var(--fm-muted)' }}
               aria-label="Filter by category"
             >
-              <option value="">{isBn ? 'ক্যাটাগরি...' : 'Category...'}</option>
+              <option value="">{isBn ? 'টপিক' : 'Topic'}</option>
               {COMMUNITY_CATEGORIES.map((c) => (
                 <option key={c.id} value={c.id}>
                   {isBn ? c.labelBn : c.labelEn}
@@ -697,23 +805,22 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
         </div>
 
         {hashtagFilter && (
-          <div className="flex items-center gap-2 text-xs">
+          <div className="flex items-center gap-2 text-xs px-1">
             <span style={{ color: 'var(--fm-muted)' }}>
-              {isBn ? 'ফিল্টারকৃত হ্যাশট্যাগ:' : 'Filtering by tag:'}
+              {isBn ? 'হ্যাশট্যাগ:' : 'Tag:'}
             </span>
             <button
               type="button"
               onClick={() => setHashtagFilter('')}
-              className="px-2.5 py-1 rounded-full border font-semibold inline-flex items-center gap-1 cursor-pointer"
+              className="px-2.5 py-1 rounded-full font-medium inline-flex items-center gap-1 cursor-pointer"
               style={{
                 background: 'var(--fm-accent-soft)',
-                borderColor: 'var(--fm-accent)',
                 color: 'var(--fm-accent)',
               }}
             >
               <Hash className="w-3 h-3" />
               {hashtagFilter}
-              <X className="w-3 h-3 ml-1" />
+              <X className="w-3 h-3 ml-0.5" />
             </button>
           </div>
         )}
@@ -826,6 +933,46 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
                         >
                           {post.authorName}
                         </button>
+                        {!isOwn && onToggleFollow && (() => {
+                          const isFollowingAuthor = followingUids.includes(post.authorUid);
+                          const isBusy = followPendingUid === post.authorUid;
+                          return (
+                            <>
+                              <span style={{ color: 'var(--fm-muted)' }}>·</span>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (!isSignedIn) {
+                                    onRequestSignIn();
+                                    return;
+                                  }
+                                  setFollowPendingUid(post.authorUid);
+                                  void onToggleFollow(post.authorUid, isFollowingAuthor)
+                                    .catch(() => {})
+                                    .finally(() =>
+                                      setFollowPendingUid((prev) =>
+                                        prev === post.authorUid ? null : prev
+                                      )
+                                    );
+                                }}
+                                className="text-xs font-bold hover:underline cursor-pointer transition-opacity disabled:opacity-50"
+                                style={{
+                                  color: isFollowingAuthor ? 'var(--fm-muted)' : 'var(--fm-accent)',
+                                }}
+                              >
+                                {isFollowingAuthor
+                                  ? isBn
+                                    ? 'ফলোয়িং'
+                                    : 'Following'
+                                  : isBn
+                                    ? 'ফলো'
+                                    : 'Follow'}
+                              </button>
+                            </>
+                          );
+                        })()}
                         {post.feeling && (
                           <span className="text-xs font-medium" style={{ color: 'var(--fm-muted)' }}>
                             · {post.feeling}
