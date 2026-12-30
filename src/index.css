@@ -697,6 +697,34 @@ textarea:focus-visible {
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }
 
+/* Card-anchored GPU-composited snow caps (zero-frame scroll lock, no extra DOM children) */
+.zihnora-snow-rel {
+  position: relative;
+}
+
+.zihnora-snow-host::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: var(--zihnora-snow-top, -10px);
+  height: var(--zihnora-snow-h, 16px);
+  background-image: var(--zihnora-snow-img, none);
+  background-repeat: no-repeat;
+  background-position: center top;
+  background-size: 100% 100%;
+  pointer-events: none;
+  z-index: 6;
+}
+
+.zihnora-snow-clipped::before {
+  top: 0;
+  background-position: center top;
+  overflow: hidden;
+  border-top-left-radius: inherit;
+  border-top-right-radius: inherit;
+}
+
 @media print {
   .no-print {
     display: none !important;
