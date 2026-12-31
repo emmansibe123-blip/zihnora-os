@@ -503,9 +503,10 @@ export class LiveRtcMeshManager {
       for (const peerUid of activeSet) {
         const existingOut = this.outPeers.get(peerUid);
         if (
-          !existingOut ||
-          existingOut.pc.connectionState === 'failed' ||
-          existingOut.pc.connectionState === 'closed'
+          (!existingOut ||
+            existingOut.pc.connectionState === 'failed' ||
+            existingOut.pc.connectionState === 'closed') &&
+          (this.fbUser.uid < peerUid || !this.inPeers.has(peerUid))
         ) {
           if (existingOut) this.closeOutPeer(peerUid, existingOut);
           void this.startOutboundOffer(peerUid, 1);
