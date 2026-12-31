@@ -99,7 +99,45 @@ export function handleFirestoreError(
     path,
   };
   console.error('Firestore Error: ', JSON.stringify(errInfo));
+  if (typeof window !== 'undefined') {
+    const low = errInfo.error.toLowerCase();
+    if (
+      low.includes('quota exceeded') ||
+      low.includes('resource-exhausted') ||
+      low.includes('resource_exhausted') ||
+      low.includes('exceeded your firestore quota')
+    ) {
+      window.dispatchEvent(new CustomEvent('zihnora:firestore-quota'));
+    }
+  }
   throw new Error(JSON.stringify(errInfo));
+}
+
+export const FIRESTORE_QUOTA_UPGRADE_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore/databases/${firebaseConfig.firestoreDatabaseId}/data?openUpgradeDialog=true`;
+
+export function isFirestoreQuotaError(error: unknown): boolean {
+  if (!error) return false;
+  const msg = (
+    error instanceof Error
+      ? `${error.message} ${String((error as { code?: unknown }).code || '')}`
+      : String(error)
+  ).toLowerCase();
+  return (
+    msg.includes('quota exceeded') ||
+    msg.includes('resource-exhausted') ||
+    msg.includes('resource_exhausted') ||
+    msg.includes('exceeded your firestore quota')
+  );
+}
+
+let quotaNoticeDispatched = false;
+export function notifyIfFirestoreQuotaError(error: unknown): boolean {
+  if (!isFirestoreQuotaError(error)) return false;
+  if (!quotaNoticeDispatched && typeof window !== 'undefined') {
+    quotaNoticeDispatched = true;
+    window.dispatchEvent(new CustomEvent('zihnora:firestore-quota'));
+  }
+  return true;
 }
 
 async function testConnection() {

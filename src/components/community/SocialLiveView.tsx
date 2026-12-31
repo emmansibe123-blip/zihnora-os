@@ -15,6 +15,7 @@ import {
   RefreshCw,
   Send,
   Square,
+  SwitchCamera,
   Trash2,
   UserMinus,
   UserPlus,
@@ -53,17 +54,20 @@ import {
   createSocialLive,
   deleteSocialLive,
   endSocialLive,
-  joinLiveStage,
-  leaveLiveStage,
   sendLiveMessage,
-  sendLiveViewerHeartbeat,
   subscribeLiveMessages,
-  subscribeLiveRtcSignals,
-  subscribeLiveStageParticipants,
-  subscribeLiveViewers,
   updateSocialLiveRecording,
 } from '../../communityFirebase';
-import { LiveRtcMeshManager, LiveSessionRecorder } from '../../utils/liveRtc';
+import {
+  downloadRecordedFile,
+  LiveRtcMeshManager,
+  LiveSessionRecorder,
+  postLiveEndRelay,
+  postLiveLeaveBeacon,
+  postLiveLeaveRelay,
+  postLivePresenceRelay,
+  type LivePeerConnState,
+} from '../../utils/liveRtc';
 
 interface SocialLiveViewProps {
   language: Language;
@@ -101,12 +105,146 @@ interface SocialLiveViewProps {
 const LIVE_REACTIONS = ['❤️', '👏', '🔥', '🤲', '✨'];
 const LIVE_TOPICS = ['Study Session', 'Quran & Reminder', 'Q&A Live', 'Coding', 'Exam Prep', 'General'];
 
+const AUDIO_CONSTRAINTS: MediaTrackConstraints = {
+  echoCancellation: true,
+  noiseSuppression: true,
+  autoGainControl: true,
+};
+
+function buildVideoConstraints(facing: 'user' | 'environment'): MediaTrackConstraints {
+  return {
+    facingMode: { ideal: facing },
+    width: { ideal: 640, max: 1280 },
+    height: { ideal: 360, max: 720 },
+    frameRate: { ideal: 24, max: 30 },
+  };
+}
+
+let sharedMeterAudioCtx: AudioContext | null = null;
+function getSharedMeterAudioCtx(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) return null;
+  if (!sharedMeterAudioCtx || sharedMeterAudioCtx.state === 'closed') {
+    try {
+      sharedMeterAudioCtx = new AudioCtx();
+    } catch {
+      return null;
+    }
+  }
+  if (sharedMeterAudioCtx.state === 'suspended') {
+    void sharedMeterAudioCtx.resume().catch(() => {});
+  }
+  return sharedMeterAudioCtx;
+}
+
+function unlockAllRemoteAudioElements() {
+  getSharedMeterAudioCtx();
+  if (typeof document === 'undefined') return;
+  const nodes = document.querySelectorAll<HTMLAudioElement>('audio[data-live-remote-audio="true"]');
+  nodes.forEach((el) => {
+    el.muted = false;
+    el.volume = 1;
+    const p = el.play();
+    if (p && typeof p.catch === 'function') {
+      p.catch(() => {});
+    }
+  });
+}
+
+function useSpeakingIndicator(stream: MediaStream | null, active: boolean): boolean {
+  const [speaking, setSpeaking] = useState(false);
+
+  useEffect(() => {
+    if (!active || !stream) {
+      setSpeaking(false);
+      return;
+    }
+    const audioTracks = stream.getAudioTracks().filter((t) => t.readyState !== 'ended' && t.enabled);
+    if (audioTracks.length === 0) {
+      setSpeaking(false);
+      return;
+    }
+    const ctx = getSharedMeterAudioCtx();
+    if (!ctx) return;
+
+    let src: MediaStreamAudioSourceNode | null = null;
+    let analyser: AnalyserNode | null = null;
+    try {
+      src = ctx.createMediaStreamSource(new MediaStream([audioTracks[0]]));
+      analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      src.connect(analyser);
+    } catch {
+      return;
+    }
+
+    const buf = new Uint8Array(analyser.frequencyBinCount);
+    const id = window.setInterval(() => {
+      if (!analyser) return;
+      analyser.getByteTimeDomainData(buf);
+      let sum = 0;
+      for (let i = 0; i < buf.length; i += 1) {
+        const v = (buf[i] - 128) / 128;
+        sum += v * v;
+      }
+      const rms = Math.sqrt(sum / buf.length);
+      setSpeaking(rms > 0.028);
+    }, 150);
+
+    return () => {
+      window.clearInterval(id);
+      setSpeaking(false);
+      try {
+        src?.disconnect();
+        analyser?.disconnect();
+      } catch {
+        // ignore disconnect errors
+      }
+    };
+  }, [stream, active]);
+
+  return speaking;
+}
+
+function describeMediaError(err: unknown, isBn: boolean): string {
+  const name = err instanceof Error ? err.name : '';
+  if (typeof window !== 'undefined' && !window.isSecureContext) {
+    return isBn
+      ? 'ক্যামেরা/মাইক ব্যবহারের জন্য নিরাপদ HTTPS সংযোগ প্রয়োজন।'
+      : 'Camera and mic require a secure HTTPS connection.';
+  }
+  if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+    return isBn
+      ? 'ক্যামেরা/মাইক অনুমতি বন্ধ আছে। ব্রাউজারের অ্যাড্রেস বার থেকে অনুমতি চালু করে আবার চেষ্টা করুন।'
+      : 'Camera/mic permission is blocked. Enable it in browser site settings and retry.';
+  }
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+    return isBn
+      ? 'কোনো ক্যামেরা বা মাইক্রোফোন পাওয়া যায়নি। হেডফোন/মাইক যুক্ত করে চেষ্টা করুন।'
+      : 'No camera or microphone found on this device.';
+  }
+  if (name === 'NotReadableError' || name === 'TrackStartError') {
+    return isBn
+      ? 'ক্যামেরা/মাইক অন্য কোনো অ্যাপ বা ট্যাবে ব্যবহৃত হচ্ছে। সেটি বন্ধ করে আবার চেষ্টা করুন।'
+      : 'Camera/mic is busy in another app or tab. Close it and retry.';
+  }
+  return isBn
+    ? 'ক্যামেরা/মাইক চালু করা যায়নি — রুম দেখা, চ্যাট ও রিঅ্যাকশন সচল রয়েছে।'
+    : 'Could not start camera/mic — watching, live chat, and reactions remain active.';
+}
+
 interface StageVideoTileProps {
   participant: SocialLiveStageParticipant;
   isHostTile: boolean;
   isMe: boolean;
   stream: MediaStream | null;
+  connState?: LivePeerConnState;
   audioMuted: boolean;
+  unmuteTick: number;
+  mirrorLocal: boolean;
   canKick: boolean;
   isBn: boolean;
   onAudioBlocked: () => void;
@@ -118,49 +256,136 @@ const StageVideoTile: React.FC<StageVideoTileProps> = ({
   isHostTile,
   isMe,
   stream,
+  connState,
   audioMuted,
+  unmuteTick,
+  mirrorLocal,
   canKick,
   isBn,
   onAudioBlocked,
   onKick,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const lastVideoSigRef = useRef<string>('');
+  const lastAudioSigRef = useRef<string>('');
+
+  const videoTracks = stream ? stream.getVideoTracks().filter((t) => t.readyState !== 'ended') : [];
+  const audioTracks = stream ? stream.getAudioTracks().filter((t) => t.readyState !== 'ended') : [];
+
+  const videoSig = videoTracks.map((t) => t.id).sort().join(',');
+  const audioSig = audioTracks.map((t) => t.id).sort().join(',');
+
   const hasVideoTrack = Boolean(
-    stream && stream.getVideoTracks().some((t) => t.readyState !== 'ended') && participant.camEnabled && participant.mode !== 'audio'
+    videoTracks.length > 0 && participant.camEnabled && participant.mode !== 'audio'
+  );
+  const hasAudioTrack = audioTracks.length > 0;
+
+  const isSpeaking = useSpeakingIndicator(
+    stream,
+    Boolean(participant.micEnabled && hasAudioTrack && (isMe || !audioMuted))
   );
 
+  // Bind VIDEO track ONLY when track IDs actually change (prevents stutter/black flash!)
   useEffect(() => {
     const el = videoRef.current;
     if (!el) return;
-    if (!stream) {
-      el.srcObject = null;
+    if (!stream || videoTracks.length === 0) {
+      if (lastVideoSigRef.current !== '') {
+        el.srcObject = null;
+        lastVideoSigRef.current = '';
+      }
       return;
     }
-    el.srcObject = stream;
-    el.muted = isMe || audioMuted;
-    const playPromise = el.play();
-    if (playPromise && typeof playPromise.catch === 'function') {
-      playPromise.catch(() => {
-        if (!isMe && !audioMuted) {
+    if (lastVideoSigRef.current !== videoSig) {
+      el.srcObject = new MediaStream(videoTracks);
+      lastVideoSigRef.current = videoSig;
+    }
+    el.muted = true; // Video element is ALWAYS muted; remote voice plays on dedicated <audio>
+    const p = el.play();
+    if (p && typeof p.catch === 'function') {
+      p.catch(() => {});
+    }
+  }, [stream, videoSig, hasVideoTrack]);
+
+  // Dedicated REMOTE <audio> element (immune to video toggles, camera off, or opacity-0!)
+  useEffect(() => {
+    if (isMe) return;
+    const el = audioRef.current;
+    if (!el) return;
+    if (!stream || audioTracks.length === 0) {
+      if (lastAudioSigRef.current !== '') {
+        el.srcObject = null;
+        lastAudioSigRef.current = '';
+      }
+      return;
+    }
+    if (lastAudioSigRef.current !== audioSig) {
+      el.srcObject = new MediaStream(audioTracks);
+      lastAudioSigRef.current = audioSig;
+    }
+    el.volume = 1;
+    el.muted = audioMuted;
+    if (!audioMuted) {
+      const p = el.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => {
           el.muted = true;
           onAudioBlocked();
-          void el.play().catch(() => {});
-        }
-      });
+        });
+      }
     }
-  }, [stream, isMe, audioMuted]);
+  }, [stream, audioSig, isMe, audioMuted, unmuteTick]);
+
+  const statusText = useMemo(() => {
+    if (isMe) return null;
+    if (!stream) {
+      if (connState === 'failed') {
+        return isBn ? 'সংযোগ ব্যর্থ — পুনঃসংযোগ দিন' : 'Connection failed — tap Reconnect';
+      }
+      return isBn ? 'অডিও/ভিডিও সংযোগ হচ্ছে...' : 'Connecting stream...';
+    }
+    if (connState === 'disconnected') {
+      return isBn ? 'পুনঃসংযোগ হচ্ছে...' : 'Reconnecting...';
+    }
+    if (participant.mode === 'audio') {
+      return isBn ? 'অডিও লাইভে যুক্ত' : 'Speaking live (Audio)';
+    }
+    if (!participant.camEnabled || videoTracks.length === 0) {
+      return isBn ? 'ক্যামেরা বন্ধ' : 'Camera off';
+    }
+    return null;
+  }, [isMe, stream, connState, participant.mode, participant.camEnabled, videoTracks.length, isBn]);
 
   return (
-    <div className="relative rounded-2xl overflow-hidden bg-slate-900 border border-white/10 min-h-[210px] sm:min-h-[240px] flex items-center justify-center">
-      {stream && (
+    <div
+      className={`relative rounded-2xl overflow-hidden bg-slate-900 border min-h-[210px] sm:min-h-[240px] flex items-center justify-center transition-shadow ${
+        isSpeaking
+          ? 'border-emerald-400 shadow-[0_0_0_2px_rgba(52,211,153,0.45)]'
+          : 'border-white/10'
+      }`}
+    >
+      {/* Dedicated remote audio playback (never mounted for local preview -> zero echo!) */}
+      {!isMe && hasAudioTrack && (
+        <audio
+          ref={audioRef}
+          autoPlay
+          playsInline
+          data-live-remote-audio="true"
+          className="hidden"
+        />
+      )}
+
+      {/* Video layer (always muted; sound comes from <audio> above) */}
+      {stream && videoTracks.length > 0 && (
         <video
           ref={videoRef}
           autoPlay
           playsInline
-          muted={isMe || audioMuted}
+          muted
           className={`absolute inset-0 w-full h-full object-cover transition-opacity ${
-            hasVideoTrack ? 'opacity-100' : 'opacity-0 pointer-events-none'
-          }`}
+            mirrorLocal ? '-scale-x-100' : ''
+          } ${hasVideoTrack ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
         />
       )}
 
@@ -174,7 +399,11 @@ const StageVideoTile: React.FC<StageVideoTileProps> = ({
             height: '100%',
           }}
         >
-          <div className="w-16 h-16 rounded-full overflow-hidden border-2 border-red-400/70 bg-slate-800 flex items-center justify-center text-xl font-display font-extrabold shadow-lg">
+          <div
+            className={`w-16 h-16 rounded-full overflow-hidden border-2 bg-slate-800 flex items-center justify-center text-xl font-display font-extrabold shadow-lg transition-transform ${
+              isSpeaking ? 'border-emerald-400 scale-105' : 'border-red-400/70'
+            }`}
+          >
             {participant.avatarUrl ? (
               <SocialMediaImage
                 src={participant.avatarUrl}
@@ -186,19 +415,29 @@ const StageVideoTile: React.FC<StageVideoTileProps> = ({
             )}
           </div>
           <div className="text-xs font-bold">{participant.displayName}</div>
-          <div className="text-[11px] text-white/70">
-            {stream
-              ? participant.mode === 'audio'
-                ? isBn
-                  ? 'অডিও লাইভে যুক্ত'
-                  : 'Speaking live (Audio)'
-                : isBn
-                  ? 'ক্যামেরা বন্ধ'
-                  : 'Camera off'
-              : isBn
-                ? 'ভিডিও সংযোগ হচ্ছে...'
-                : 'Connecting stream...'}
+          <div className="text-[11px] text-white/75 flex items-center gap-1.5">
+            {!isMe && !stream && connState !== 'failed' && (
+              <Loader2 className="w-3 h-3 animate-spin text-white/70" />
+            )}
+            <span>
+              {statusText ||
+                (participant.mode === 'audio'
+                  ? isBn
+                    ? 'অডিও লাইভে যুক্ত'
+                    : 'Speaking live (Audio)'
+                  : isBn
+                    ? 'ক্যামেরা বন্ধ'
+                    : 'Camera off')}
+            </span>
           </div>
+        </div>
+      )}
+
+      {/* Subtle connection warning badge when video is visible but reconnecting */}
+      {hasVideoTrack && !isMe && connState === 'disconnected' && (
+        <div className="absolute top-2.5 left-2.5 z-20 px-2 py-0.5 rounded-full bg-amber-600/90 text-white text-[10px] font-bold inline-flex items-center gap-1">
+          <Loader2 className="w-2.5 h-2.5 animate-spin" />
+          <span>{isBn ? 'পুনঃসংযোগ...' : 'Reconnecting...'}</span>
         </div>
       )}
 
@@ -221,9 +460,13 @@ const StageVideoTile: React.FC<StageVideoTileProps> = ({
         <div className="flex items-center gap-1 shrink-0">
           <span
             className={`p-1 rounded-full ${
-              participant.micEnabled ? 'bg-white/20' : 'bg-red-600/80'
+              !participant.micEnabled
+                ? 'bg-red-600/85'
+                : isSpeaking
+                  ? 'bg-emerald-500/90'
+                  : 'bg-white/20'
             }`}
-            title={participant.micEnabled ? 'Mic on' : 'Mic muted'}
+            title={participant.micEnabled ? (isSpeaking ? 'Speaking' : 'Mic on') : 'Mic muted'}
           >
             {participant.micEnabled ? <Mic className="w-3 h-3" /> : <MicOff className="w-3 h-3" />}
           </span>
@@ -271,6 +514,7 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
   const [viewers, setViewers] = useState<SocialLiveViewer[]>([]);
   const [stageParticipants, setStageParticipants] = useState<SocialLiveStageParticipant[]>([]);
   const [remoteStreams, setRemoteStreams] = useState<Record<string, MediaStream>>({});
+  const [peerStates, setPeerStates] = useState<Record<string, LivePeerConnState>>({});
   const [chatText, setChatText] = useState('');
   const [sendingChat, setSendingChat] = useState(false);
   const [floatingBursts, setFloatingBursts] = useState<{ id: number; emoji: string }[]>([]);
@@ -285,10 +529,45 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
   const [stageJoinedAt, setStageJoinedAt] = useState(0);
   const [micEnabled, setMicEnabled] = useState(true);
   const [camEnabled, setCamEnabled] = useState(true);
+  const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
+  const [flippingCam, setFlippingCam] = useState(false);
   const [joiningStage, setJoiningStage] = useState(false);
   const [mediaNotice, setMediaNotice] = useState<string | null>(null);
   const [viewerAudioMuted, setViewerAudioMuted] = useState(false);
   const [audioAutoplayBlocked, setAudioAutoplayBlocked] = useState(false);
+  const [unmuteTick, setUnmuteTick] = useState(0);
+
+  // Refs to prevent stale closures inside SSE callbacks & manager init
+  const onStageRef = useRef(false);
+  const stageModeRef = useRef<SocialLiveMode>('camera');
+  const stageEpochRef = useRef(0);
+  const stageJoinedAtRef = useRef(0);
+  const micEnabledRef = useRef(true);
+  const camEnabledRef = useRef(true);
+  const profileRef = useRef(myProfile);
+  const viewersRef = useRef<SocialLiveViewer[]>([]);
+  const stageParticipantsRef = useRef<SocialLiveStageParticipant[]>([]);
+
+  useEffect(() => {
+    onStageRef.current = onStage;
+    stageModeRef.current = stageMode;
+    stageEpochRef.current = stageEpoch;
+    stageJoinedAtRef.current = stageJoinedAt;
+    micEnabledRef.current = micEnabled;
+    camEnabledRef.current = camEnabled;
+  }, [onStage, stageMode, stageEpoch, stageJoinedAt, micEnabled, camEnabled]);
+
+  useEffect(() => {
+    profileRef.current = myProfile;
+  }, [myProfile]);
+
+  useEffect(() => {
+    viewersRef.current = viewers;
+  }, [viewers]);
+
+  useEffect(() => {
+    stageParticipantsRef.current = stageParticipants;
+  }, [stageParticipants]);
 
   // Recording & auto-post-to-feed state
   const rtcManagerRef = useRef<LiveRtcMeshManager | null>(null);
@@ -307,6 +586,36 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
   const liveNowSessions = useMemo(() => lives.filter((l) => l.status === 'live'), [lives]);
   const pastSessions = useMemo(() => lives.filter((l) => l.status === 'ended').slice(0, 12), [lives]);
 
+  const pushPresenceNow = useCallback(
+    (
+      liveId: string,
+      overrides?: Partial<{
+        onStage: boolean;
+        mode: SocialLiveMode;
+        micEnabled: boolean;
+        camEnabled: boolean;
+        sessionEpoch: number;
+        joinedAt: number;
+      }>
+    ) => {
+      if (!fbUser) return Promise.resolve(false);
+      const prof = profileRef.current;
+      return postLivePresenceRelay({
+        liveId,
+        uid: fbUser.uid,
+        displayName: prof.username || fbUser.displayName || 'Scholar',
+        avatarUrl: prof.avatarUrl || '',
+        onStage: overrides?.onStage ?? onStageRef.current,
+        mode: overrides?.mode ?? stageModeRef.current,
+        micEnabled: overrides?.micEnabled ?? micEnabledRef.current,
+        camEnabled: overrides?.camEnabled ?? camEnabledRef.current,
+        sessionEpoch: overrides?.sessionEpoch ?? (stageEpochRef.current || 1),
+        joinedAt: overrides?.joinedAt ?? (stageJoinedAtRef.current || Date.now()),
+      });
+    },
+    [fbUser]
+  );
+
   // Open deep-linked live room from Feed Live Strip or Notification
   useEffect(() => {
     if (initialLiveId) {
@@ -317,11 +626,14 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
   }, [initialLiveId, onConsumeInitialLiveId]);
 
   const stopLocalMedia = useCallback(
-    async (liveIdToLeave?: string) => {
+    async (liveIdToLeave?: string, leaveRoomCompletely = false) => {
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
       }
+      onStageRef.current = false;
+      stageEpochRef.current = 0;
+      stageJoinedAtRef.current = 0;
       setLocalStreamState(null);
       setOnStage(false);
       setStageEpoch(0);
@@ -330,7 +642,7 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
         rtcManagerRef.current.setLocalBroadcast(null, 0);
       }
       if (liveIdToLeave && fbUser) {
-        await leaveLiveStage(liveIdToLeave, fbUser.uid);
+        await postLiveLeaveRelay(liveIdToLeave, fbUser.uid, !leaveRoomCompletely);
       }
     },
     [fbUser]
@@ -352,7 +664,7 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
     };
   }, []);
 
-  // Room Firestore subscriptions + WebRTC manager setup
+  // Room Firestore chat subscription + Express SSE/REST signaling & WebRTC manager setup
   useEffect(() => {
     if (!activeLive) {
       void stopLocalMedia();
@@ -360,6 +672,8 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
       setViewers([]);
       setStageParticipants([]);
       setRemoteStreams({});
+      setPeerStates({});
+      setAudioAutoplayBlocked(false);
       rtcManagerRef.current?.dispose();
       rtcManagerRef.current = null;
       return;
@@ -367,10 +681,18 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
 
     const roomId = activeLive.id;
     const unsubMsgs = subscribeLiveMessages(roomId, setMessages);
-    const unsubViewers = subscribeLiveViewers(roomId, setViewers);
-    const unsubStage = subscribeLiveStageParticipants(roomId, setStageParticipants);
 
-    let unsubSignals: (() => void) | null = null;
+    let es: EventSource | null = null;
+    let presenceKeepAlive: number | null = null;
+    let retrySyncTimer: number | null = null;
+    let disposed = false;
+
+    const handlePageHide = () => {
+      if (fbUser) {
+        postLiveLeaveBeacon(roomId, fbUser.uid, false);
+      }
+    };
+
     if (fbUser && activeLive.status === 'live') {
       const bootEpoch = Date.now();
       const mgr = new LiveRtcMeshManager({
@@ -378,21 +700,101 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
         fbUser,
         viewerBootEpoch: bootEpoch,
         onRemoteStreamsChange: setRemoteStreams,
+        onPeerStatesChange: setPeerStates,
+        onKicked: () => {
+          void stopLocalMedia(roomId, false);
+          onStatusToast(
+            isBn
+              ? 'হোস্ট/অ্যাডমিন আপনাকে স্টেজ থেকে সরিয়েছেন।'
+              : 'Removed from live stage by host/admin.'
+          );
+        },
       });
       rtcManagerRef.current = mgr;
-      if (streamRef.current && stageEpoch > 0) {
-        mgr.setLocalBroadcast(streamRef.current, stageEpoch);
+      if (streamRef.current && stageEpochRef.current > 0) {
+        mgr.setLocalBroadcast(streamRef.current, stageEpochRef.current);
       }
-      unsubSignals = subscribeLiveRtcSignals(roomId, fbUser.uid, (sigs) => {
-        void mgr.handleIncomingSignals(sigs);
+
+      const params = new URLSearchParams({
+        liveId: roomId,
+        uid: fbUser.uid,
+        name: profileRef.current.username || fbUser.displayName || 'Scholar',
+        avatar: profileRef.current.avatarUrl || '',
       });
+      es = new EventSource(`/api/live/events?${params.toString()}`);
+
+      es.onopen = () => {
+        if (disposed) return;
+        // Re-sync current stage/mic/cam state immediately after initial connect or network blip
+        void pushPresenceNow(roomId);
+      };
+
+      es.addEventListener('room_state', (ev) => {
+        if (disposed) return;
+        try {
+          const data = JSON.parse((ev as MessageEvent).data) as {
+            viewers?: SocialLiveViewer[];
+            participants?: SocialLiveStageParticipant[];
+          };
+          if (Array.isArray(data.viewers)) setViewers(data.viewers);
+          if (Array.isArray(data.participants)) setStageParticipants(data.participants);
+        } catch {
+          // ignore malformed SSE frame
+        }
+      });
+
+      es.addEventListener('signal', (ev) => {
+        if (disposed) return;
+        try {
+          const sig = JSON.parse((ev as MessageEvent).data);
+          void mgr.handleIncomingSignal(sig);
+        } catch {
+          // ignore malformed signal frame
+        }
+      });
+
+      es.addEventListener('live_ended', () => {
+        if (disposed) return;
+        if (recordedLiveIdRef.current !== roomId) {
+          void stopLocalMedia(roomId, false);
+        }
+      });
+
+      // Keep stage presence fresh on Express even across transient proxy hiccups (zero Firestore writes)
+      presenceKeepAlive = window.setInterval(() => {
+        if (disposed || !onStageRef.current) return;
+        void pushPresenceNow(roomId);
+      }, 20_000);
+
+      // Periodically nudge syncPeers so dropped/early hello signals auto-retry every ~4s
+      retrySyncTimer = window.setInterval(() => {
+        if (disposed || !rtcManagerRef.current) return;
+        const vList = viewersRef.current;
+        const sList = stageParticipantsRef.current;
+        const peerUids = new Set<string>();
+        vList.forEach((v) => peerUids.add(v.uid));
+        sList.forEach((p) => peerUids.add(p.uid));
+        rtcManagerRef.current.syncPeers({
+          activePeerUids: [...peerUids],
+          activeStageBroadcasters: sList.map((p) => ({
+            uid: p.uid,
+            sessionEpoch: p.sessionEpoch,
+          })),
+        });
+      }, 4000);
+
+      window.addEventListener('pagehide', handlePageHide);
+      window.addEventListener('beforeunload', handlePageHide);
     }
 
     return () => {
+      disposed = true;
       unsubMsgs();
-      unsubViewers();
-      unsubStage();
-      unsubSignals?.();
+      if (presenceKeepAlive !== null) window.clearInterval(presenceKeepAlive);
+      if (retrySyncTimer !== null) window.clearInterval(retrySyncTimer);
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('beforeunload', handlePageHide);
+      es?.close();
       rtcManagerRef.current?.dispose();
       rtcManagerRef.current = null;
     };
@@ -407,56 +809,13 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
     });
   }, [remoteStreams]);
 
-  // Viewer heartbeat while inside a live room
-  useEffect(() => {
-    if (!activeLive || activeLive.status !== 'live' || !fbUser) return;
-    void sendLiveViewerHeartbeat(fbUser, myProfile, activeLive.id);
-    const timer = window.setInterval(() => {
-      void sendLiveViewerHeartbeat(fbUser, myProfile, activeLive.id);
-    }, 12_000);
-    return () => window.clearInterval(timer);
-  }, [activeLive?.id, activeLive?.status, fbUser?.uid, myProfile.username, myProfile.avatarUrl]);
-
-  // Stage participant heartbeat while on stage
-  useEffect(() => {
-    if (!activeLive || activeLive.status !== 'live' || !fbUser || !onStage || stageEpoch <= 0) {
-      return;
-    }
-    const pushStageDoc = () =>
-      joinLiveStage(fbUser, myProfile, activeLive.id, {
-        mode: stageMode,
-        micEnabled,
-        camEnabled,
-        sessionEpoch: stageEpoch,
-        joinedAt: stageJoinedAt || stageEpoch,
-      }).catch(() => {});
-
-    void pushStageDoc();
-    const timer = window.setInterval(() => {
-      void pushStageDoc();
-    }, 12_000);
-    return () => window.clearInterval(timer);
-  }, [
-    activeLive?.id,
-    activeLive?.status,
-    fbUser?.uid,
-    onStage,
-    stageMode,
-    micEnabled,
-    camEnabled,
-    stageEpoch,
-    stageJoinedAt,
-    myProfile.username,
-    myProfile.avatarUrl,
-  ]);
-
   const activeViewers = useMemo(
-    () => viewers.filter((v) => nowTick - v.lastHeartbeatAt < 45_000),
+    () => viewers.filter((v) => nowTick - v.lastHeartbeatAt < 90_000),
     [viewers, nowTick]
   );
 
   const activeStageParticipants = useMemo(
-    () => stageParticipants.filter((p) => nowTick - p.lastHeartbeatAt < 45_000),
+    () => stageParticipants.filter((p) => nowTick - p.lastHeartbeatAt < 90_000),
     [stageParticipants, nowTick]
   );
 
@@ -479,18 +838,82 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
     });
   }, [activeLive?.id, activeLive?.status, onStage, localStreamState, stageEpoch, activeViewers, activeStageParticipants]);
 
-  // Detect if Host/Admin kicked this guest off stage
-  useEffect(() => {
-    if (!onStage || !fbUser || !activeLive || activeLive.hostUid === fbUser.uid) return;
-    if (Date.now() - stageJoinedAt < 4000) return;
-    const stillHere = stageParticipants.some((p) => p.uid === fbUser.uid);
-    if (!stillHere) {
-      void stopLocalMedia();
-      onStatusToast(
-        isBn ? 'হোস্ট/অ্যাডমিন আপনাকে স্টেজ থেকে সরিয়েছেন।' : 'Removed from live stage by host/admin.'
-      );
+  const handleUnlockAudio = useCallback(() => {
+    setViewerAudioMuted(false);
+    setAudioAutoplayBlocked(false);
+    setUnmuteTick((t) => t + 1);
+    unlockAllRemoteAudioElements();
+    recorderRef.current?.resumeAudio();
+  }, []);
+
+  const acquireUserStream = async (
+    requestedMode: SocialLiveMode,
+    facing: 'user' | 'environment'
+  ): Promise<{ stream: MediaStream; actualMode: SocialLiveMode; notice: string | null }> => {
+    if (requestedMode === 'screen' && navigator.mediaDevices.getDisplayMedia) {
+      const display = await navigator.mediaDevices.getDisplayMedia({
+        video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 24, max: 30 } },
+        audio: true,
+      });
+      if (display.getAudioTracks().length === 0) {
+        try {
+          const mic = await navigator.mediaDevices.getUserMedia({
+            audio: AUDIO_CONSTRAINTS,
+            video: false,
+          });
+          mic.getAudioTracks().forEach((t) => display.addTrack(t));
+        } catch {
+          // Screen share works even if mic is denied
+        }
+      }
+      return { stream: display, actualMode: 'screen', notice: null };
     }
-  }, [stageParticipants, onStage, fbUser?.uid, activeLive?.hostUid, stageJoinedAt, stopLocalMedia, isBn, onStatusToast]);
+
+    if (requestedMode === 'audio') {
+      const audioStream = await navigator.mediaDevices.getUserMedia({
+        audio: AUDIO_CONSTRAINTS,
+        video: false,
+      });
+      return { stream: audioStream, actualMode: 'audio', notice: null };
+    }
+
+    // Camera + Audio with echo cancellation and graceful fallbacks
+    try {
+      const camStream = await navigator.mediaDevices.getUserMedia({
+        video: buildVideoConstraints(facing),
+        audio: AUDIO_CONSTRAINTS,
+      });
+      return { stream: camStream, actualMode: 'camera', notice: null };
+    } catch (err) {
+      const errName = err instanceof Error ? err.name : '';
+      if (errName === 'OverconstrainedError') {
+        try {
+          const fallbackCam = await navigator.mediaDevices.getUserMedia({
+            video: true,
+            audio: AUDIO_CONSTRAINTS,
+          });
+          return { stream: fallbackCam, actualMode: 'camera', notice: null };
+        } catch {
+          // Proceed to audio-only fallback below
+        }
+      }
+      // If camera is unavailable/busy, gracefully fall back to audio-only
+      if (errName !== 'NotAllowedError' && errName !== 'PermissionDeniedError') {
+        const audioOnly = await navigator.mediaDevices.getUserMedia({
+          audio: AUDIO_CONSTRAINTS,
+          video: false,
+        });
+        return {
+          stream: audioOnly,
+          actualMode: 'audio',
+          notice: isBn
+            ? 'ক্যামেরা না পাওয়ায় শুধু অডিও মাইক চালু হয়েছে।'
+            : 'Camera unavailable — switched to audio microphone broadcast.',
+        };
+      }
+      throw err;
+    }
+  };
 
   const startStageBroadcast = async (
     targetLive: SocialLiveSession,
@@ -501,10 +924,12 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
       onRequestSignIn();
       return;
     }
+    // Synchronously unlock audio contexts & remote speakers on user gesture!
+    handleUnlockAudio();
     setJoiningStage(true);
     setMediaNotice(null);
 
-    if (!navigator.mediaDevices) {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       setMediaNotice(
         isBn
           ? 'এই ব্রাউজারে ক্যামেরা/মাইক অ্যাক্সেস পাওয়া যাচ্ছে না।'
@@ -515,35 +940,8 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
     }
 
     try {
-      let stream: MediaStream;
-      if (mode === 'screen' && navigator.mediaDevices.getDisplayMedia) {
-        const display = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
-        // Try merging microphone audio if screen capture had no mic track
-        if (display.getAudioTracks().length === 0) {
-          try {
-            const mic = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-            mic.getAudioTracks().forEach((t) => display.addTrack(t));
-          } catch {
-            // Optional mic fallback
-          }
-        }
-        stream = display;
-      } else if (mode === 'audio') {
-        stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-      } else {
-        try {
-          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
-        } catch {
-          // Graceful fallback to audio-only if webcam is missing/busy
-          stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-          mode = 'audio';
-          setMediaNotice(
-            isBn
-              ? 'ক্যামেরা না পাওয়ায় শুধু অডিও মাইক চালু হয়েছে।'
-              : 'Camera unavailable — switched to audio microphone broadcast.'
-          );
-        }
-      }
+      const { stream, actualMode, notice } = await acquireUserStream(mode, facingMode);
+      if (notice) setMediaNotice(notice);
 
       // Stop old tracks if any
       if (streamRef.current) {
@@ -551,29 +949,37 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
       }
 
       const epoch = Date.now();
-      const hasCam = stream.getVideoTracks().some((t) => t.enabled);
-      const hasMic = stream.getAudioTracks().some((t) => t.enabled);
+      const hasCam = stream.getVideoTracks().some((t) => t.enabled && t.readyState !== 'ended');
+      const hasMic = stream.getAudioTracks().some((t) => t.enabled && t.readyState !== 'ended');
 
       // Handle browser screen-share Stop button cleanly
       stream.getVideoTracks().forEach((vt) => {
         vt.onended = () => {
           if (streamRef.current === stream) {
-            void stopLocalMedia(targetLive.id);
+            void stopLocalMedia(targetLive.id, false);
           }
         };
       });
 
       streamRef.current = stream;
+      onStageRef.current = true;
+      stageModeRef.current = actualMode;
+      stageEpochRef.current = epoch;
+      stageJoinedAtRef.current = epoch;
+      micEnabledRef.current = hasMic;
+      camEnabledRef.current = hasCam;
+
       setLocalStreamState(stream);
-      setStageMode(mode);
+      setStageMode(actualMode);
       setCamEnabled(hasCam);
       setMicEnabled(hasMic);
       setStageEpoch(epoch);
       setStageJoinedAt(epoch);
       setOnStage(true);
 
-      await joinLiveStage(fbUser, myProfile, targetLive.id, {
-        mode,
+      await pushPresenceNow(targetLive.id, {
+        onStage: true,
+        mode: actualMode,
         micEnabled: hasMic,
         camEnabled: hasCam,
         sessionEpoch: epoch,
@@ -581,6 +987,18 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
       });
 
       rtcManagerRef.current?.setLocalBroadcast(stream, epoch);
+      if (rtcManagerRef.current) {
+        const peerUids = new Set<string>();
+        viewersRef.current.forEach((v) => peerUids.add(v.uid));
+        stageParticipantsRef.current.forEach((p) => peerUids.add(p.uid));
+        rtcManagerRef.current.syncPeers({
+          activePeerUids: [...peerUids],
+          activeStageBroadcasters: stageParticipantsRef.current.map((p) => ({
+            uid: p.uid,
+            sessionEpoch: p.sessionEpoch,
+          })),
+        });
+      }
 
       if (startRecordingIfHost && targetLive.hostUid === fbUser.uid) {
         recorderRef.current?.abort();
@@ -590,19 +1008,17 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
           title: targetLive.title,
           hostName: targetLive.hostName,
           topic: targetLive.topic,
-          mode,
+          mode: actualMode,
         });
         if (ok) {
           recorderRef.current = rec;
           recordedLiveIdRef.current = targetLive.id;
+          // Attach any already-connected guest audio tracks
+          Object.values(remoteStreams).forEach((rs) => rec.attachAudioStream(rs));
         }
       }
-    } catch {
-      setMediaNotice(
-        isBn
-          ? 'ক্যামেরা/মাইক অনুমতি দেওয়া হয়নি — রুম দেখা, চ্যাট ও রিঅ্যাকশন সচল রয়েছে।'
-          : 'Camera/mic permission denied — watching, live chat, and reactions remain active.'
-      );
+    } catch (err) {
+      setMediaNotice(describeMediaError(err, isBn));
     } finally {
       setJoiningStage(false);
     }
@@ -627,7 +1043,7 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
         recordedLiveIdRef.current = null;
       }
 
-      await stopLocalMedia(live.id);
+      await stopLocalMedia(live.id, false);
 
       let uploadedMedia: SocialMediaAttachment | null = null;
       let oversizeNote = '';
@@ -645,15 +1061,17 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
               onProgressDetail: (d) => setUploadProgress(d),
             });
           } catch (err) {
+            downloadRecordedFile(recordedFile);
             const msg = err instanceof Error ? err.message : 'Upload failed';
             oversizeNote = isBn
-              ? `\n(ভিডিও সরাসরি ক্লাউডে সেভ করা যায়নি: ${msg})`
-              : `\n(Cloud replay upload skipped: ${msg})`;
+              ? `\n(ভিডিও সরাসরি ক্লাউডে সেভ করা যায়নি, তাই আপনার ডিভাইসে ডাউনলোড করা হয়েছে: ${msg})`
+              : `\n(Cloud replay upload skipped — downloaded locally: ${msg})`;
           }
         } else {
+          downloadRecordedFile(recordedFile);
           oversizeNote = isBn
             ? `\n(ভিডিও ${formatBytesCompact(recordedFile.size)} হওয়ায় সম্পূর্ণ ফাইল ব্রাউজারে ডাউনলোড হয়েছে)`
-            : `\n(Full ${formatBytesCompact(recordedFile.size)} recording saved locally)`;
+            : `\n(Full ${formatBytesCompact(recordedFile.size)} recording downloaded locally)`;
         }
       }
 
@@ -694,23 +1112,38 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
             hashtags: ['zihnoralive', 'livereplay'],
           });
 
-          await updateSocialLiveRecording(live.id, {
-            ...(uploadedMedia?.url ? { recordingUrl: uploadedMedia.url } : {}),
-            ...(uploadedMedia?.thumbUrl ? { recordingThumbUrl: uploadedMedia.thumbUrl } : {}),
-            ...(typeof postId === 'string' && postId ? { endedPostId: postId } : {}),
-          });
+          const savedPostId = typeof postId === 'string' && postId ? postId : undefined;
+          try {
+            await updateSocialLiveRecording(live.id, {
+              ...(uploadedMedia?.url ? { recordingUrl: uploadedMedia.url } : {}),
+              ...(uploadedMedia?.thumbUrl ? { recordingThumbUrl: uploadedMedia.thumbUrl } : {}),
+              ...(savedPostId ? { endedPostId: savedPostId } : {}),
+            });
+          } catch (recErr) {
+            console.warn('Could not update live recording metadata:', recErr);
+          }
+          await postLiveEndRelay(live.id, savedPostId);
 
-          setJustPostedToFeed(true);
-          onStatusToast(
-            uploadedMedia
-              ? isBn
-                ? 'লাইভ শেষ হয়েছে ও রেকর্ডিং ভিডিও ফিডে পোস্ট করা হয়েছে!'
-                : 'Live ended and video replay posted to Community Feed!'
-              : isBn
-                ? 'লাইভ শেষ হয়েছে ও সারসংক্ষেপ ফিডে পোস্ট করা হয়েছে!'
-                : 'Live ended and session recap posted to Community Feed!'
-          );
+          if (savedPostId) {
+            setJustPostedToFeed(true);
+            onStatusToast(
+              uploadedMedia
+                ? isBn
+                  ? 'লাইভ শেষ হয়েছে ও রেকর্ডিং ভিডিও ফিডে পোস্ট করা হয়েছে!'
+                  : 'Live ended and video replay posted to Community Feed!'
+                : isBn
+                  ? 'লাইভ শেষ হয়েছে ও সারসংক্ষেপ ফিডে পোস্ট করা হয়েছে!'
+                  : 'Live ended and session recap posted to Community Feed!'
+            );
+          } else {
+            onStatusToast(
+              isBn
+                ? 'লাইভ শেষ হয়েছে। তবে ফিডে পোস্ট করতে সাইন-ইন বা ইন্টারনেট/কোটা পরীক্ষা করুন।'
+                : 'Live ended, but replay could not be posted to Feed. Check sign-in or quota.'
+            );
+          }
         } catch (err) {
+          await postLiveEndRelay(live.id);
           onStatusToast(err instanceof Error ? err.message : 'Could not post live replay to Feed.');
         }
       }
@@ -744,6 +1177,7 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
       setStartError(isBn ? 'লাইভ সেশনের শিরোনাম লিখুন।' : 'Please enter a live session title.');
       return;
     }
+    handleUnlockAudio();
     setStarting(true);
     setStartError(null);
     try {
@@ -791,13 +1225,21 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
 
   const handleEndLive = async (live: SocialLiveSession) => {
     try {
-      // Mark ended immediately so viewers & co-hosts see ended state, while recording finishes & posts to Feed
       await endSocialLive(live.id);
+    } catch (err) {
+      console.warn('endSocialLive Firestore update failed (continuing local finalization):', err);
+    }
+    try {
+      await postLiveEndRelay(live.id);
+    } catch {
+      // ignore relay end error
+    }
+    try {
       await finalizeRecordingAndPostToFeed(live, true);
     } catch (err) {
       setEndingStatus(null);
       setUploadProgress(null);
-      onStatusToast(err instanceof Error ? err.message : 'Could not end live.');
+      onStatusToast(err instanceof Error ? err.message : 'Could not finalize live replay.');
     }
   };
 
@@ -840,24 +1282,70 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
   };
 
   const toggleMic = () => {
-    if (!streamRef.current) return;
+    if (!streamRef.current || !activeLive) return;
     const next = !micEnabled;
     streamRef.current.getAudioTracks().forEach((t) => {
       t.enabled = next;
     });
+    micEnabledRef.current = next;
     setMicEnabled(next);
+    void pushPresenceNow(activeLive.id, { micEnabled: next });
   };
 
   const toggleCam = () => {
-    if (!streamRef.current) return;
+    if (!streamRef.current || !activeLive) return;
     const next = !camEnabled;
     streamRef.current.getVideoTracks().forEach((t) => {
       t.enabled = next;
     });
+    camEnabledRef.current = next;
     setCamEnabled(next);
+    void pushPresenceNow(activeLive.id, { camEnabled: next });
+  };
+
+  const handleFlipCamera = async () => {
+    if (!streamRef.current || !activeLive || stageMode !== 'camera' || flippingCam) return;
+    if (!navigator.mediaDevices?.getUserMedia) return;
+    const nextFacing: 'user' | 'environment' = facingMode === 'user' ? 'environment' : 'user';
+    setFlippingCam(true);
+    try {
+      const nextCamStream = await navigator.mediaDevices.getUserMedia({
+        video: buildVideoConstraints(nextFacing),
+        audio: false,
+      });
+      const newVideoTrack = nextCamStream.getVideoTracks()[0];
+      if (!newVideoTrack) return;
+      newVideoTrack.enabled = camEnabledRef.current;
+
+      const oldStream = streamRef.current;
+      const oldVideoTracks = oldStream.getVideoTracks();
+      const audioTracks = oldStream.getAudioTracks();
+      const combined = new MediaStream([...audioTracks, newVideoTrack]);
+
+      oldVideoTracks.forEach((t) => t.stop());
+      streamRef.current = combined;
+      setLocalStreamState(combined);
+      setFacingMode(nextFacing);
+
+      if (rtcManagerRef.current) {
+        await rtcManagerRef.current.replaceLocalTrack('video', newVideoTrack);
+      }
+    } catch (err) {
+      onStatusToast(describeMediaError(err, isBn));
+    } finally {
+      setFlippingCam(false);
+    }
+  };
+
+  const handleKickParticipant = (targetUid: string) => {
+    if (!activeLive) return;
+    rtcManagerRef.current?.sendKick(targetUid);
+    void postLiveLeaveRelay(activeLive.id, targetUid, true);
+    onStatusToast(isBn ? 'অতিথিকে স্টেজ থেকে সরানো হয়েছে।' : 'Guest removed from stage.');
   };
 
   const handleReconnect = () => {
+    handleUnlockAudio();
     if (!rtcManagerRef.current) return;
     const peerUids = new Set<string>();
     activeViewers.forEach((v) => peerUids.add(v.uid));
@@ -866,7 +1354,7 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
       [...peerUids],
       activeStageParticipants.map((p) => ({ uid: p.uid, sessionEpoch: p.sessionEpoch }))
     );
-    onStatusToast(isBn ? 'লাইভ স্ট্রিম পুনঃসংযোগ করা হচ্ছে...' : 'Reconnecting live stream...');
+    onStatusToast(isBn ? 'লাইভ অডিও ও ভিডিও পুনঃসংযোগ করা হচ্ছে...' : 'Reconnecting live audio & video...');
   };
 
   // Active Live Room View
@@ -903,7 +1391,7 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
                     : 'Please press End Live first so your replay posts to the Feed.'
                 );
               }
-              void stopLocalMedia(activeLive.id);
+              void stopLocalMedia(activeLive.id, true);
               setActiveLiveId(null);
             }}
             className="fm-btn-secondary px-3.5 py-2 text-xs font-semibold cursor-pointer"
@@ -1035,8 +1523,11 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        setViewerAudioMuted((m) => !m);
-                        setAudioAutoplayBlocked(false);
+                        if (viewerAudioMuted || audioAutoplayBlocked) {
+                          handleUnlockAudio();
+                        } else {
+                          setViewerAudioMuted(true);
+                        }
                       }}
                       className="px-2.5 py-1 rounded-full bg-black/60 hover:bg-black/80 border border-white/15 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                     >
@@ -1088,11 +1579,14 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
                           isHostTile={isHostTile}
                           isMe={isMe}
                           stream={stream}
+                          connState={peerStates[participant.uid]}
                           audioMuted={viewerAudioMuted}
+                          unmuteTick={unmuteTick}
+                          mirrorLocal={isMe && stageMode === 'camera' && facingMode === 'user'}
                           canKick={canKick}
                           isBn={isBn}
                           onAudioBlocked={() => setAudioAutoplayBlocked(true)}
-                          onKick={(uid) => void leaveLiveStage(activeLive.id, uid)}
+                          onKick={handleKickParticipant}
                         />
                       );
                     })}
@@ -1134,13 +1628,10 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
                 {audioAutoplayBlocked && isLiveNow && (
                   <button
                     type="button"
-                    onClick={() => {
-                      setViewerAudioMuted(false);
-                      setAudioAutoplayBlocked(false);
-                    }}
-                    className="mt-2 mx-auto px-4 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-lg cursor-pointer"
+                    onClick={handleUnlockAudio}
+                    className="mt-2.5 mx-auto px-4 py-2 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-lg cursor-pointer animate-pulse"
                   >
-                    <Volume2 className="w-3.5 h-3.5" />
+                    <Volume2 className="w-4 h-4" />
                     <span>{isBn ? 'লাইভের সাউন্ড শুনতে ট্যাপ করুন' : 'Tap to Unmute Live Audio'}</span>
                   </button>
                 )}
@@ -1172,33 +1663,48 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
                           <button
                             type="button"
                             onClick={toggleMic}
-                            className="p-2 rounded-full bg-white/20 hover:bg-white/30 cursor-pointer"
-                            title={micEnabled ? 'Mute mic' : 'Unmute mic'}
+                            className={`p-2 rounded-full cursor-pointer ${
+                              micEnabled ? 'bg-white/20 hover:bg-white/30' : 'bg-red-600/90 hover:bg-red-600'
+                            }`}
+                            title={micEnabled ? (isBn ? 'মাইক বন্ধ করুন' : 'Mute mic') : isBn ? 'মাইক চালু করুন' : 'Unmute mic'}
                           >
                             {micEnabled ? (
                               <Mic className="w-4 h-4" />
                             ) : (
-                              <MicOff className="w-4 h-4 text-red-400" />
+                              <MicOff className="w-4 h-4 text-white" />
                             )}
                           </button>
                           {stageMode !== 'audio' && (
                             <button
                               type="button"
                               onClick={toggleCam}
-                              className="p-2 rounded-full bg-white/20 hover:bg-white/30 cursor-pointer"
-                              title={camEnabled ? 'Turn off camera' : 'Turn on camera'}
+                              className={`p-2 rounded-full cursor-pointer ${
+                                camEnabled ? 'bg-white/20 hover:bg-white/30' : 'bg-red-600/90 hover:bg-red-600'
+                              }`}
+                              title={camEnabled ? (isBn ? 'ক্যামেরা বন্ধ করুন' : 'Turn off camera') : isBn ? 'ক্যামেরা চালু করুন' : 'Turn on camera'}
                             >
                               {camEnabled ? (
                                 <Video className="w-4 h-4" />
                               ) : (
-                                <VideoOff className="w-4 h-4 text-red-400" />
+                                <VideoOff className="w-4 h-4 text-white" />
                               )}
+                            </button>
+                          )}
+                          {stageMode === 'camera' && camEnabled && (
+                            <button
+                              type="button"
+                              disabled={flippingCam}
+                              onClick={() => void handleFlipCamera()}
+                              className="p-2 rounded-full bg-white/20 hover:bg-white/30 cursor-pointer disabled:opacity-50"
+                              title={isBn ? 'ক্যামেরা বদল করুন' : 'Flip camera'}
+                            >
+                              <SwitchCamera className="w-4 h-4" />
                             </button>
                           )}
                           {!isHost && (
                             <button
                               type="button"
-                              onClick={() => void stopLocalMedia(activeLive.id)}
+                              onClick={() => void stopLocalMedia(activeLive.id, false)}
                               className="px-3 py-1.5 rounded-full bg-red-600/85 hover:bg-red-600 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                             >
                               <PhoneOff className="w-3.5 h-3.5" />

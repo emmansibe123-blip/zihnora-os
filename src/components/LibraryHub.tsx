@@ -406,6 +406,37 @@ export const LibraryHub: React.FC<LibraryHubProps> = ({
     return null;
   }, [localBookBlob, dataUrlBookBlob, cloudBookBlob, proxyPdfBlob, viewerEngine]);
 
+  const vaultPreviewSource = useMemo<PdfSourceDescriptor | null>(() => {
+    if (previewBlob) return { type: 'blob', blob: previewBlob };
+    if (!previewUrl) return null;
+    if (/^blob:/i.test(previewUrl) || /^data:/i.test(previewUrl)) {
+      return { type: 'url', url: previewUrl };
+    }
+    if (/^https?:\/\//i.test(previewUrl)) {
+      return { type: 'url', url: `/api/proxy/pdf?url=${encodeURIComponent(previewUrl)}` };
+    }
+    return null;
+  }, [previewBlob, previewUrl]);
+
+  const handleVaultPageCountDetected = useCallback(
+    (pages: number) => {
+      if (previewItem?.origin === 'local' && pages > 0 && previewItem.pageCount !== pages) {
+        void updateLocalVaultFilePages(previewItem.id, pages).then(() => void refreshVault());
+      }
+    },
+    [previewItem, refreshVault]
+  );
+
+  const openExternalPdfSafely = useCallback((url: string) => {
+    const a = document.createElement('a');
+    a.href = url;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }, []);
+
   const externalFallbackIframeSrc = useMemo(() => {
     if (activePdfJsSource || !pdfMeta) return '';
     if (viewerEngine === 'gview') return pdfMeta.gview;
@@ -1758,7 +1789,7 @@ export const LibraryHub: React.FC<LibraryHubProps> = ({
                         onOpenLocalPicker={() => localFileInputRef.current?.click()}
                         onFallbackOpenNewTab={
                           pdfMeta?.rawUrl
-                            ? () => window.open(pdfMeta.rawUrl, '_blank', 'noopener,noreferrer')
+                            ? () => openExternalPdfSafely(pdfMeta.rawUrl)
                             : undefined
                         }
                         onSwitchToExternalViewer={
@@ -1784,6 +1815,16 @@ export const LibraryHub: React.FC<LibraryHubProps> = ({
                             </span>
                           </div>
                         )}
+                        {!pdfMeta?.isDrive && (
+                          <div className="p-2.5 rounded-xl border border-amber-500/25 bg-amber-500/10 text-[11px] flex items-center gap-2 text-amber-200">
+                            <Info className="w-4 h-4 shrink-0" />
+                            <span>
+                              {isBn
+                                ? 'সাদা দেখালে এই ওয়েবসাইটটি বাহ্যিক প্রিভিউ ব্লক করেছে — উপরে "নতুন ট্যাব ↗" অথবা "ডিভাইস থেকে PDF" বাটনে আপনার ডাউনলোড করা বইটি খুলুন।'
+                                : 'If this frame appears blank, the remote host blocks embedded viewing — click "New Tab ↗" or "Load Local PDF" above.'}
+                            </span>
+                          </div>
+                        )}
                         <div
                           className="rounded-2xl overflow-hidden border bg-slate-900"
                           style={{ borderColor: 'var(--fm-line)', height: '62vh', minHeight: '420px' }}
@@ -1792,7 +1833,7 @@ export const LibraryHub: React.FC<LibraryHubProps> = ({
                             key={`${iframeKey}-${externalFallbackIframeSrc}`}
                             title={activeBook.title}
                             src={externalFallbackIframeSrc}
-                            className="w-full h-full bg-slate-900"
+                            className="w-full h-full bg-white"
                             allow="autoplay"
                           />
                         </div>
@@ -1941,22 +1982,14 @@ export const LibraryHub: React.FC<LibraryHubProps> = ({
                   <Loader2 className="w-6 h-6 animate-spin" />
                   <span>{isBn ? 'ফাইল প্রস্তুত হচ্ছে...' : 'Loading preview...'}</span>
                 </div>
-              ) : previewItem.category === 'pdf' && (previewBlob || previewUrl) ? (
+              ) : previewItem.category === 'pdf' && vaultPreviewSource ? (
                 <PdfReaderCanvas
-                  source={
-                    previewBlob
-                      ? { type: 'blob', blob: previewBlob }
-                      : { type: 'url', url: `/api/proxy/pdf?url=${encodeURIComponent(previewUrl)}` }
-                  }
+                  source={vaultPreviewSource}
                   progressKey={`vault_${previewItem.origin}_${previewItem.id}`}
                   title={previewItem.name}
                   language={language}
                   initialBookPageCount={previewItem.pageCount}
-                  onPageCountDetected={(pages) => {
-                    if (previewItem.origin === 'local') {
-                      void updateLocalVaultFilePages(previewItem.id, pages).then(() => void refreshVault());
-                    }
-                  }}
+                  onPageCountDetected={handleVaultPageCountDetected}
                 />
               ) : previewItem.category === 'image' && previewUrl ? (
                 <div className="flex items-center justify-center">

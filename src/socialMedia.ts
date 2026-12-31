@@ -36,6 +36,8 @@ export const ACCEPTED_AUDIO_MIMES = new Set([
   'audio/x-m4a',
   'audio/ogg',
   'audio/wav',
+  'audio/webm',
+  'audio/webm;codecs=opus',
 ]);
 
 // Up to 200 MB via Firebase Storage resumable transfer; up to 17 MB (~16.2 MiB, <=44 chunks) via chunked Firestore cloud fallback
@@ -367,7 +369,7 @@ async function tryUploadToFirebaseStorage(
 export async function uploadToChunkedFirestoreMedia(
   user: User,
   blob: Blob,
-  kind: 'image' | 'video' | 'pdf' | 'document',
+  kind: 'image' | 'video' | 'audio' | 'pdf' | 'document',
   mimeType: string,
   mediaId: string,
   opts?: {
@@ -390,6 +392,11 @@ export async function uploadToChunkedFirestoreMedia(
       'image/webp',
       'video/mp4',
       'video/webm',
+      'audio/webm',
+      'audio/ogg',
+      'audio/mp4',
+      'audio/mpeg',
+      'audio/wav',
       'application/pdf',
       'text/plain',
       'text/markdown',
@@ -398,9 +405,11 @@ export async function uploadToChunkedFirestoreMedia(
       'application/octet-stream',
     ].includes(mimeType)
       ? mimeType
-      : kind === 'document'
-        ? 'application/octet-stream'
-        : 'application/pdf'
+      : kind === 'audio'
+        ? 'audio/webm'
+        : kind === 'document'
+          ? 'application/octet-stream'
+          : 'application/pdf'
   ) as string;
 
   let cp: ChunkedUploadCheckpoint;
@@ -1213,5 +1222,71 @@ export const SocialMediaVideo: React.FC<SocialMediaVideoProps> = ({
     playsInline: true,
     preload: 'metadata',
     className,
+  });
+};
+
+export async function uploadChatVoiceNote(
+  user: User,
+  blob: Blob,
+  rawMimeType: string,
+  onProgress?: (pct: number) => void
+): Promise<{ url: string; mimeType: string }> {
+  if (!auth.currentUser || auth.currentUser.uid !== user.uid) {
+    throw new Error('Sign in required to send voice messages.');
+  }
+  if (blob.size <= 0 || blob.size > 12 * 1024 * 1024) {
+    throw new Error('Voice message must be under 12 MB.');
+  }
+  const cleanMime = (rawMimeType || 'audio/webm').split(';')[0].trim().toLowerCase();
+  const safeAudioMime = ['audio/webm', 'audio/ogg', 'audio/mp4', 'audio/mpeg', 'audio/wav'].includes(cleanMime)
+    ? cleanMime
+    : 'audio/webm';
+  const mediaId = makeMediaId();
+  onProgress?.(12);
+
+  const storageRes = await tryUploadToFirebaseStorage(
+    user,
+    blob,
+    safeAudioMime,
+    'voice',
+    mediaId,
+    { onProgress, timeoutMs: 12_000 }
+  );
+  if (storageRes.url) {
+    onProgress?.(100);
+    return { url: storageRes.url, mimeType: safeAudioMime };
+  }
+
+  const mediaRef = await uploadToChunkedFirestoreMedia(
+    user,
+    blob,
+    'audio',
+    safeAudioMime,
+    mediaId,
+    { onProgress }
+  );
+  return { url: mediaRef, mimeType: safeAudioMime };
+}
+
+interface SocialMediaAudioProps {
+  src?: string | null;
+  className?: string;
+}
+
+export const SocialMediaAudio: React.FC<SocialMediaAudioProps> = ({ src, className = '' }) => {
+  const resolved = useResolvedMediaUrl(src);
+  if (!src) return null;
+  if (!resolved) {
+    return React.createElement(
+      'div',
+      { className: `text-[11px] opacity-80 py-1 px-2 ${className}` },
+      'Loading voice note...'
+    );
+  }
+  return React.createElement('audio', {
+    src: resolved,
+    controls: true,
+    preload: 'metadata',
+    className: `w-full max-w-[240px] h-9 ${className}`,
   });
 };

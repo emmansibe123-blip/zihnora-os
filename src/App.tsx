@@ -519,12 +519,21 @@ export default function App() {
         console.error('Library books sync error:', err);
       }
     );
+    const onSyncNoticeDismiss = () => {
+      try {
+        setDismissedNoticeAt(
+          Number(localStorage.getItem('zihnora_dismissed_live_notice_at') || '0') || 0
+        );
+      } catch {}
+    };
+    window.addEventListener('zihnora:live-notice-dismissed', onSyncNoticeDismiss);
     return () => {
       unsubPacks();
       unsubBatches();
       unsubScholarRows();
       unsubLiveNotice();
       unsubLibraryBooks();
+      window.removeEventListener('zihnora:live-notice-dismissed', onSyncNoticeDismiss);
     };
   }, [fbUser, pushNotification]);
 
@@ -659,7 +668,12 @@ export default function App() {
     };
   }, [fbAuthReady, fbUser, hydratedCloudUid]);
 
-  // Throttled Full Firestore Workspace Sync + Batch Weekly Leaderboard Sync
+  const lastSyncedWorkspaceSigRef = useRef<string>('');
+  const lastSyncedSummarySigRef = useRef<string>('');
+  const lastSyncedLeaderSigRef = useRef<string>('');
+  const syncBaselineHydratedUidRef = useRef<string | null>(null);
+
+  // Throttled Full Firestore Workspace Sync + Batch Weekly Leaderboard Sync (no-op guarded for quota)
   useEffect(() => {
     if (!fbAuthReady || !fbUser || hydratedCloudUid !== fbUser.uid) return;
     const totalMinutes = Object.values(state.days).reduce(
@@ -685,32 +699,83 @@ export default function App() {
       state.activeSession && state.activeSession.pausedAt === null && state.activeSession.phase === 'focus'
     );
     const studySubject = isStudyingNow ? state.activeSession?.subject || '' : '';
+    const displayName =
+      state.studentProfile.fullName || fbUser.displayName || state.settings.ownerName || 'Scholar';
+    const academicLevel = state.settings.academicLevel || 'hsc';
+
+    // Build signature excluding cloud-fed creatorPacks so incoming pack snapshots never echo-write back
+    let workspaceSig = '';
+    try {
+      const { creatorPacks: _ignoredPacks, ...syncableState } = state;
+      void _ignoredPacks;
+      workspaceSig = JSON.stringify(syncableState);
+    } catch {
+      workspaceSig = `${state.xp}:${totalMinutes}:${state.mockTests.length}`;
+    }
+    const summarySig = JSON.stringify({
+      xp: state.xp,
+      totalMinutes,
+      batches: state.settings.unlockedBatches ?? [],
+    });
+    const leaderSig = JSON.stringify({
+      displayName,
+      primaryBatchTag,
+      academicLevel,
+      weeklyFocusMinutes,
+      weeklyExamScore,
+      totalExamsTaken: state.mockTests.length,
+      xp: state.xp,
+      isStudyingNow,
+      studySubject,
+    });
+
+    // Seed baseline right after hydration so we don't immediately rewrite what we just loaded from cloud
+    if (syncBaselineHydratedUidRef.current !== fbUser.uid) {
+      syncBaselineHydratedUidRef.current = fbUser.uid;
+      lastSyncedWorkspaceSigRef.current = workspaceSig;
+      lastSyncedSummarySigRef.current = summarySig;
+      lastSyncedLeaderSigRef.current = leaderSig;
+      return;
+    }
+
+    const needWorkspace = workspaceSig !== lastSyncedWorkspaceSigRef.current;
+    const needSummary = summarySig !== lastSyncedSummarySigRef.current;
+    const needLeader = leaderSig !== lastSyncedLeaderSigRef.current;
+    if (!needWorkspace && !needSummary && !needLeader) return;
 
     const id = window.setTimeout(() => {
-      void syncStudyWorkspaceSummary(fbUser, {
-        xp: state.xp,
-        totalFocusMinutes: totalMinutes,
-        unlockedBatches: state.settings.unlockedBatches ?? [],
-      }).catch((err) => {
-        console.error(err);
-      });
-      void syncFullWorkspaceToFirestore(fbUser, state).catch((err) => {
-        console.error(err);
-      });
-      void syncScholarLeaderboardEntry(fbUser, {
-        displayName:
-          state.studentProfile.fullName || fbUser.displayName || state.settings.ownerName || 'Scholar',
-        batchTag: primaryBatchTag,
-        academicLevel: state.settings.academicLevel || 'hsc',
-        weeklyFocusMinutes,
-        weeklyExamScore,
-        totalExamsTaken: state.mockTests.length,
-        xp: state.xp,
-        isStudyingNow,
-        studySubject,
-        studyHeartbeatAt: isStudyingNow ? Date.now() : 0,
-      });
-    }, 2000);
+      if (needSummary) {
+        lastSyncedSummarySigRef.current = summarySig;
+        void syncStudyWorkspaceSummary(fbUser, {
+          xp: state.xp,
+          totalFocusMinutes: totalMinutes,
+          unlockedBatches: state.settings.unlockedBatches ?? [],
+        }).catch((err) => {
+          console.error(err);
+        });
+      }
+      if (needWorkspace) {
+        lastSyncedWorkspaceSigRef.current = workspaceSig;
+        void syncFullWorkspaceToFirestore(fbUser, state).catch((err) => {
+          console.error(err);
+        });
+      }
+      if (needLeader) {
+        lastSyncedLeaderSigRef.current = leaderSig;
+        void syncScholarLeaderboardEntry(fbUser, {
+          displayName,
+          batchTag: primaryBatchTag,
+          academicLevel,
+          weeklyFocusMinutes,
+          weeklyExamScore,
+          totalExamsTaken: state.mockTests.length,
+          xp: state.xp,
+          isStudyingNow,
+          studySubject,
+          studyHeartbeatAt: isStudyingNow ? Date.now() : 0,
+        });
+      }
+    }, 15_000);
     return () => window.clearTimeout(id);
   }, [fbAuthReady, fbUser, hydratedCloudUid, state]);
 
@@ -756,7 +821,9 @@ export default function App() {
 
     pushPresence(isStudying);
     if (!isStudying) return;
-    const hbId = window.setInterval(() => pushPresence(true), 90_000);
+    const hbId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') pushPresence(true);
+    }, 300_000);
     return () => window.clearInterval(hbId);
   }, [
     fbAuthReady,
@@ -2365,10 +2432,13 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   const stamp = globalLiveNotice.updatedAt || Date.now();
+                  const key = `${globalLiveNotice.updatedAt || 0}:${globalLiveNotice.title}:${globalLiveNotice.message}`;
                   setDismissedNoticeAt(stamp);
                   try {
+                    localStorage.setItem('zihnora_dismissed_live_notice_key', key);
                     localStorage.setItem('zihnora_dismissed_live_notice_at', String(stamp));
                   } catch {}
+                  window.dispatchEvent(new CustomEvent('zihnora:live-notice-dismissed'));
                 }}
                 className="p-1.5 rounded-lg cursor-pointer shrink-0"
                 style={{ color: 'var(--fm-muted)' }}
@@ -3305,7 +3375,8 @@ export default function App() {
         </footer>
         {!state.activeSession && <FloatingScroller language={state.settings.language} />}
 
-        {/* Floating 2026 Liquid Glass Dynamic Pill Mobile Navigation Bar */}
+        {/* Floating 2026 Liquid Glass Dynamic Pill Mobile Navigation Bar (hidden in Community to prevent double bottom-bar overlap) */}
+        {activeNav !== 'community' && (
         <nav
           aria-label="Mobile quick navigation"
           className="no-print md:hidden fixed bottom-2.5 left-3 right-3 z-40 rounded-2xl fm-dynamic-pill pb-safe"
@@ -3363,6 +3434,7 @@ export default function App() {
             })}
           </div>
         </nav>
+        )}
       </div>
 
       <AppUpdatePopup

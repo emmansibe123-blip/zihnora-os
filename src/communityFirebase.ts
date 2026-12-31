@@ -258,8 +258,8 @@ export function subscribePublicCommunityProfiles(
 ): () => void {
   const path = 'communityProfiles';
   const q = isAdmin
-    ? query(collection(db, path), limit(150))
-    : query(collection(db, path), where('showProfilePublicly', '==', true), limit(120));
+    ? query(collection(db, path), limit(80))
+    : query(collection(db, path), where('showProfilePublicly', '==', true), limit(60));
   return onSnapshot(
     q,
     (snap) => {
@@ -426,15 +426,12 @@ export async function ensureCommunityProfileDoc(
 export async function updateSocialPresence(user: User | null): Promise<void> {
   if (!user?.uid || auth.currentUser?.uid !== user.uid) return;
   try {
-    const ref = doc(db, 'communityProfiles', user.uid);
-    const snap = await getDoc(ref);
-    if (!snap.exists()) return;
-    await updateDoc(ref, {
+    await updateDoc(doc(db, 'communityProfiles', user.uid), {
       lastSeenAt: Date.now(),
       updatedAt: serverTimestamp(),
     });
   } catch {
-    // Presence heartbeat fails silently offline
+    // Presence heartbeat fails silently offline / if profile not yet created / quota reached
   }
 }
 
@@ -638,8 +635,8 @@ export function subscribeCommunityComments(
 ): () => void {
   const path = 'communityComments';
   const q = isAdmin
-    ? query(collection(db, path), limit(220))
-    : query(collection(db, path), where('moderationStatus', '==', 'active'), limit(220));
+    ? query(collection(db, path), limit(100))
+    : query(collection(db, path), where('moderationStatus', '==', 'active'), limit(100));
   return onSnapshot(
     q,
     (snap) => {
@@ -676,8 +673,8 @@ export function subscribeCommunityQuestions(
 ): () => void {
   const path = 'communityQuestions';
   const q = isAdmin
-    ? query(collection(db, path), limit(80))
-    : query(collection(db, path), where('moderationStatus', '==', 'active'), limit(80));
+    ? query(collection(db, path), limit(40))
+    : query(collection(db, path), where('moderationStatus', '==', 'active'), limit(40));
   return onSnapshot(
     q,
     (snap) => {
@@ -716,8 +713,8 @@ export function subscribeCommunityAnswers(
 ): () => void {
   const path = 'communityAnswers';
   const q = isAdmin
-    ? query(collection(db, path), limit(150))
-    : query(collection(db, path), where('moderationStatus', '==', 'active'), limit(150));
+    ? query(collection(db, path), limit(80))
+    : query(collection(db, path), where('moderationStatus', '==', 'active'), limit(80));
   return onSnapshot(
     q,
     (snap) => {
@@ -755,7 +752,7 @@ export function subscribeCommunityReactions(
   onUpdate: (reactions: CommunityReaction[]) => void
 ): () => void {
   const path = 'communityReactions';
-  const q = query(collection(db, path), limit(1000));
+  const q = query(collection(db, path), limit(250));
   return onSnapshot(
     q,
     (snap) => {
@@ -1208,7 +1205,7 @@ export async function toggleCommunityReaction(
 export function subscribeSocialPollVotes(
   onUpdate: (votes: SocialPollVote[]) => void
 ): () => void {
-  const q = query(collection(db, 'socialPollVotes'), limit(400));
+  const q = query(collection(db, 'socialPollVotes'), limit(150));
   return onSnapshot(
     q,
     (snap) => {
@@ -1283,7 +1280,7 @@ export function subscribeSocialFriendRequests(
 
   if (isAdmin) {
     unsubs.push(
-      onSnapshot(query(collection(db, 'socialFriendRequests'), limit(250)), (snap) => {
+      onSnapshot(query(collection(db, 'socialFriendRequests'), limit(120)), (snap) => {
         const m = new Map<string, SocialFriendRequest>();
         snap.forEach((d) => m.set(d.id, parse(d.id, d.data() as Record<string, unknown>)));
         buckets.set('all', m);
@@ -1296,7 +1293,7 @@ export function subscribeSocialFriendRequests(
   // Accepted friendships globally so friends lists/counts work across profiles
   unsubs.push(
     onSnapshot(
-      query(collection(db, 'socialFriendRequests'), where('status', '==', 'accepted'), limit(250)),
+      query(collection(db, 'socialFriendRequests'), where('status', '==', 'accepted'), limit(120)),
       (snap) => {
         const m = new Map<string, SocialFriendRequest>();
         snap.forEach((d) => m.set(d.id, parse(d.id, d.data() as Record<string, unknown>)));
@@ -1310,7 +1307,7 @@ export function subscribeSocialFriendRequests(
   // Own outgoing requests (pending/rejected)
   unsubs.push(
     onSnapshot(
-      query(collection(db, 'socialFriendRequests'), where('fromUid', '==', uid), limit(100)),
+      query(collection(db, 'socialFriendRequests'), where('fromUid', '==', uid), limit(50)),
       (snap) => {
         const m = new Map<string, SocialFriendRequest>();
         snap.forEach((d) => m.set(d.id, parse(d.id, d.data() as Record<string, unknown>)));
@@ -1324,7 +1321,7 @@ export function subscribeSocialFriendRequests(
   // Own incoming requests
   unsubs.push(
     onSnapshot(
-      query(collection(db, 'socialFriendRequests'), where('toUid', '==', uid), limit(100)),
+      query(collection(db, 'socialFriendRequests'), where('toUid', '==', uid), limit(50)),
       (snap) => {
         const m = new Map<string, SocialFriendRequest>();
         snap.forEach((d) => m.set(d.id, parse(d.id, d.data() as Record<string, unknown>)));
@@ -1428,7 +1425,7 @@ export async function removeFriendOrCancelRequest(reqId: string): Promise<void> 
 
 export function subscribeSocialFollows(onUpdate: (follows: SocialFollow[]) => void): () => void {
   return onSnapshot(
-    query(collection(db, 'socialFollows'), limit(400)),
+    query(collection(db, 'socialFollows'), limit(200)),
     (snap) => {
       const items: SocialFollow[] = [];
       snap.forEach((d) => {
@@ -1717,8 +1714,8 @@ export function subscribeSocialGroups(
   onUpdate: (groups: SocialGroup[]) => void
 ): () => void {
   const q = isAdmin
-    ? query(collection(db, 'socialGroups'), limit(80))
-    : query(collection(db, 'socialGroups'), where('moderationStatus', '==', 'active'), limit(80));
+    ? query(collection(db, 'socialGroups'), limit(40))
+    : query(collection(db, 'socialGroups'), where('moderationStatus', '==', 'active'), limit(40));
   return onSnapshot(
     q,
     (snap) => {
@@ -1990,7 +1987,9 @@ export function subscribeChatMessages(
           senderAvatar: String(raw.senderAvatar || ''),
           text: String(raw.text || ''),
           mediaKind:
-            raw.mediaKind === 'image' || raw.mediaKind === 'video' ? raw.mediaKind : 'none',
+            raw.mediaKind === 'image' || raw.mediaKind === 'video' || raw.mediaKind === 'audio'
+              ? raw.mediaKind
+              : 'none',
           mediaUrl: String(raw.mediaUrl || ''),
           createdAt: toMillis(raw.createdAt),
         });
@@ -2008,7 +2007,7 @@ export async function sendChatMessage(
   thread: SocialChatThread,
   payload: {
     text: string;
-    mediaKind?: 'none' | 'image' | 'video';
+    mediaKind?: 'none' | 'image' | 'video' | 'audio';
     mediaUrl?: string;
   }
 ): Promise<string> {
@@ -2034,7 +2033,13 @@ export async function sendChatMessage(
 
     const preview =
       cleanText.slice(0, 120) ||
-      (mediaKind === 'video' ? 'Sent a video' : mediaKind === 'image' ? 'Sent a photo' : 'New message');
+      (mediaKind === 'audio'
+        ? 'Voice message'
+        : mediaKind === 'video'
+          ? 'Sent a video'
+          : mediaKind === 'image'
+            ? 'Sent a photo'
+            : 'New message');
 
     const nextTyping = { ...(thread.typingBy || {}) };
     delete nextTyping[user.uid];
@@ -2295,7 +2300,7 @@ export function subscribeSocialLives(
   const q = query(
     collection(db, 'socialLives'),
     where('moderationStatus', '==', 'active'),
-    limit(60)
+    limit(25)
   );
   return onSnapshot(
     q,

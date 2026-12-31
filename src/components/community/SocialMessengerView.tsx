@@ -1,14 +1,20 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
+  ArrowLeft,
   CheckCheck,
   Image as ImageIcon,
   LogIn,
   MessageCircle,
+  Mic,
+  Phone,
   Plus,
   Search,
   Send,
+  Square,
+  Trash2,
   Users,
+  Video,
   X,
 } from 'lucide-react';
 import type {
@@ -29,8 +35,10 @@ import {
 import {
   ACCEPTED_PHOTO_MIMES,
   ACCEPTED_VIDEO_MIMES,
+  SocialMediaAudio,
   SocialMediaImage,
   SocialMediaVideo,
+  uploadChatVoiceNote,
   uploadSocialMedia,
 } from '../../socialMedia';
 import { MediaViewerModal } from './MediaViewerModal';
@@ -44,6 +52,13 @@ interface SocialMessengerViewProps {
   activeChatId: string | null;
   blockedUserIds: string[];
   onSelectChat: (chatId: string | null) => void;
+  onOpenUserProfile: (uid: string, fallbackName: string) => void;
+  onStartCall?: (target: {
+    uid: string;
+    name: string;
+    avatarUrl: string;
+    mode: 'audio' | 'video';
+  }) => void;
   onRequestSignIn: () => void;
   onStatusToast: (msg: string) => void;
 }
@@ -57,6 +72,8 @@ export const SocialMessengerView: React.FC<SocialMessengerViewProps> = ({
   activeChatId,
   blockedUserIds,
   onSelectChat,
+  onOpenUserProfile,
+  onStartCall,
   onRequestSignIn,
   onStatusToast,
 }) => {
@@ -71,8 +88,16 @@ export const SocialMessengerView: React.FC<SocialMessengerViewProps> = ({
   const [groupTitle, setGroupTitle] = useState('');
   const [selectedGroupUids, setSelectedGroupUids] = useState<string[]>([]);
   const [viewerMedia, setViewerMedia] = useState<SocialMediaAttachment[] | null>(null);
+  const [mobileShowChat, setMobileShowChat] = useState<boolean>(Boolean(activeChatId));
+  const [recordingVoice, setRecordingVoice] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const typingTimerRef = useRef<number | null>(null);
+  const voiceRecorderRef = useRef<MediaRecorder | null>(null);
+  const voiceChunksRef = useRef<Blob[]>([]);
+  const voiceStreamRef = useRef<MediaStream | null>(null);
+  const voiceTimerRef = useRef<number | null>(null);
+  const voiceDiscardRef = useRef(false);
 
   const profileMap = useMemo(() => {
     const m = new Map<string, CommunityProfile>();
@@ -108,6 +133,27 @@ export const SocialMessengerView: React.FC<SocialMessengerViewProps> = ({
     [visibleChats, activeChatId]
   );
 
+  useEffect(() => {
+    if (activeChatId) setMobileShowChat(true);
+  }, [activeChatId]);
+
+  useEffect(() => {
+    return () => {
+      if (voiceTimerRef.current) window.clearInterval(voiceTimerRef.current);
+      if (voiceStreamRef.current) {
+        voiceStreamRef.current.getTracks().forEach((t) => t.stop());
+      }
+      if (voiceRecorderRef.current && voiceRecorderRef.current.state !== 'inactive') {
+        voiceDiscardRef.current = true;
+        try {
+          voiceRecorderRef.current.stop();
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }, []);
+
   // Subscribe messages of active thread + mark as read
   useEffect(() => {
     if (!activeThread || !fbUser) {
@@ -132,6 +178,7 @@ export const SocialMessengerView: React.FC<SocialMessengerViewProps> = ({
   const getThreadMeta = (thread: SocialChatThread) => {
     if (thread.type === 'group') {
       return {
+        otherUid: '',
         name: thread.title || (isBn ? 'গ্রুপ চ্যাট' : 'Group Chat'),
         avatar: '',
         online: thread.participantUids.some(
@@ -144,6 +191,7 @@ export const SocialMessengerView: React.FC<SocialMessengerViewProps> = ({
     const other = profileMap.get(otherUid);
     const online = isUserOnline(other);
     return {
+      otherUid,
       name: other?.username || thread.title || 'ZIHNORA Scholar',
       avatar: other?.avatarUrl || '',
       online,
@@ -239,6 +287,91 @@ export const SocialMessengerView: React.FC<SocialMessengerViewProps> = ({
   const handleStartDirectChat = async (target: CommunityProfile) => {
     const cid = await getOrCreateDirectChat(fbUser, target.uid, target.username);
     onSelectChat(cid);
+    setMobileShowChat(true);
+  };
+
+  const handleStartVoiceRecord = async () => {
+    if (!activeThread || recordingVoice) return;
+    if (typeof MediaRecorder === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      onStatusToast(
+        isBn
+          ? 'এই ব্রাউজারে ভয়েস রেকর্ডিং সমর্থিত নয়।'
+          : 'Voice recording is not supported in this browser.'
+      );
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      voiceStreamRef.current = stream;
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : MediaRecorder.isTypeSupported('audio/webm')
+          ? 'audio/webm'
+          : MediaRecorder.isTypeSupported('audio/ogg')
+            ? 'audio/ogg'
+            : '';
+      const rec = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      voiceChunksRef.current = [];
+      voiceDiscardRef.current = false;
+      rec.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) voiceChunksRef.current.push(ev.data);
+      };
+      rec.onstop = async () => {
+        if (voiceTimerRef.current) {
+          window.clearInterval(voiceTimerRef.current);
+          voiceTimerRef.current = null;
+        }
+        voiceStreamRef.current?.getTracks().forEach((t) => t.stop());
+        voiceStreamRef.current = null;
+        setRecordingVoice(false);
+        setRecordSeconds(0);
+        if (voiceDiscardRef.current || !activeThread) {
+          voiceChunksRef.current = [];
+          return;
+        }
+        const blobType = rec.mimeType || mimeType || 'audio/webm';
+        const blob = new Blob(voiceChunksRef.current, { type: blobType });
+        voiceChunksRef.current = [];
+        if (blob.size < 400) return;
+        setUploadPct(12);
+        try {
+          const uploaded = await uploadChatVoiceNote(fbUser, blob, blobType, setUploadPct);
+          await sendChatMessage(fbUser, myProfile, activeThread, {
+            text: '',
+            mediaKind: 'audio',
+            mediaUrl: uploaded.url,
+          });
+        } catch (err) {
+          onStatusToast(err instanceof Error ? err.message : 'Voice message failed.');
+        } finally {
+          setUploadPct(null);
+        }
+      };
+      voiceRecorderRef.current = rec;
+      rec.start(250);
+      setRecordingVoice(true);
+      setRecordSeconds(0);
+      voiceTimerRef.current = window.setInterval(() => {
+        setRecordSeconds((s) => s + 1);
+      }, 1000);
+    } catch {
+      onStatusToast(
+        isBn
+          ? 'মাইক্রোফোন অনুমতি পাওয়া যায়নি। ব্রাউজার সেটিংস পরীক্ষা করুন।'
+          : 'Microphone permission denied.'
+      );
+    }
+  };
+
+  const handleStopVoiceRecord = (discard = false) => {
+    voiceDiscardRef.current = discard;
+    if (voiceRecorderRef.current && voiceRecorderRef.current.state !== 'inactive') {
+      try {
+        voiceRecorderRef.current.stop();
+      } catch {
+        // ignore stop error
+      }
+    }
   };
 
   const handleCreateGroupChat = async (e: React.FormEvent) => {
@@ -273,10 +406,10 @@ export const SocialMessengerView: React.FC<SocialMessengerViewProps> = ({
   const quickPeople = profiles.filter((p) => p.uid !== currentUid && !blockedSet.has(p.uid));
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 h-[74vh] min-h-[520px]">
-      {/* Left Sidebar: Conversations */}
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:h-[74vh] lg:min-h-[520px] min-w-0">
+      {/* Left Sidebar: Conversations (hidden on mobile while inside an active chat) */}
       <div
-        className="lg:col-span-4 fm-card p-3 sm:p-4 flex flex-col gap-3 overflow-hidden"
+        className={`${mobileShowChat && activeThread ? 'hidden lg:flex' : 'flex'} lg:col-span-4 fm-card p-3 sm:p-4 flex-col gap-3 overflow-hidden min-h-[420px] max-h-[72vh] lg:max-h-none`}
         style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
       >
         <div className="flex items-center justify-between gap-2">
@@ -359,7 +492,10 @@ export const SocialMessengerView: React.FC<SocialMessengerViewProps> = ({
                 <button
                   key={thread.id}
                   type="button"
-                  onClick={() => onSelectChat(thread.id)}
+                  onClick={() => {
+                    onSelectChat(thread.id);
+                    setMobileShowChat(true);
+                  }}
                   className="w-full p-2.5 rounded-xl border text-left flex items-center gap-2.5 cursor-pointer transition-colors"
                   style={{
                     background: selected ? 'var(--fm-accent-soft)' : 'transparent',
@@ -417,9 +553,9 @@ export const SocialMessengerView: React.FC<SocialMessengerViewProps> = ({
         </div>
       </div>
 
-      {/* Right Pane: Active Conversation */}
+      {/* Right Pane: Active Conversation (shown fullscreen-width on mobile when selected) */}
       <div
-        className="lg:col-span-8 fm-card flex flex-col overflow-hidden"
+        className={`${mobileShowChat && activeThread ? 'flex' : 'hidden lg:flex'} lg:col-span-8 fm-card flex-col overflow-hidden h-[calc(100dvh-13.5rem)] min-h-[430px] max-h-[76vh] lg:h-auto lg:max-h-none`}
         style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
       >
         {!activeThread || !activeMeta ? (
@@ -434,43 +570,120 @@ export const SocialMessengerView: React.FC<SocialMessengerViewProps> = ({
           </div>
         ) : (
           <>
-            {/* Chat Header */}
+            {/* Chat Header (clickable user profile + Back button on mobile + Audio/Video call buttons) */}
             <div
-              className="px-4 py-3 border-b flex items-center justify-between gap-3 shrink-0"
+              className="px-3 sm:px-4 py-2.5 sm:py-3 border-b flex items-center justify-between gap-2 shrink-0"
               style={{ borderColor: 'var(--fm-line)' }}
             >
-              <div className="flex items-center gap-3 min-w-0">
-                <div
-                  className="relative w-9 h-9 rounded-full overflow-hidden border flex items-center justify-center font-bold text-xs shrink-0"
-                  style={{
-                    background: 'var(--fm-accent-soft)',
-                    borderColor: 'var(--fm-line)',
-                    color: 'var(--fm-accent)',
-                  }}
+              <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setMobileShowChat(false)}
+                  className="lg:hidden p-1.5 rounded-xl border cursor-pointer shrink-0"
+                  style={{ borderColor: 'var(--fm-line)', color: 'var(--fm-text)' }}
+                  aria-label="Back to chats"
                 >
-                  {activeThread.type === 'group' ? (
-                    <Users className="w-4 h-4" />
-                  ) : activeMeta.avatar ? (
-                    <SocialMediaImage src={activeMeta.avatar} alt={activeMeta.name} className="w-full h-full object-cover" />
-                  ) : (
-                    activeMeta.name.charAt(0).toUpperCase()
-                  )}
-                </div>
-                <div className="min-w-0">
-                  <div className="text-sm font-bold truncate" style={{ color: 'var(--fm-text)' }}>
-                    {activeMeta.name}
+                  <ArrowLeft className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  disabled={activeThread.type !== 'direct' || !activeMeta.otherUid}
+                  onClick={() => {
+                    if (activeThread.type === 'direct' && activeMeta.otherUid) {
+                      onOpenUserProfile(activeMeta.otherUid, activeMeta.name);
+                    }
+                  }}
+                  className={`flex items-center gap-2.5 min-w-0 text-left ${
+                    activeThread.type === 'direct' && activeMeta.otherUid
+                      ? 'cursor-pointer hover:opacity-85 transition-opacity'
+                      : 'cursor-default'
+                  }`}
+                  title={
+                    activeThread.type === 'direct'
+                      ? isBn ? 'প্রোফাইল দেখুন' : 'View profile'
+                      : undefined
+                  }
+                >
+                  <div
+                    className="relative w-9 h-9 rounded-full overflow-hidden border flex items-center justify-center font-bold text-xs shrink-0"
+                    style={{
+                      background: 'var(--fm-accent-soft)',
+                      borderColor: 'var(--fm-line)',
+                      color: 'var(--fm-accent)',
+                    }}
+                  >
+                    {activeThread.type === 'group' ? (
+                      <Users className="w-4 h-4" />
+                    ) : activeMeta.avatar ? (
+                      <SocialMediaImage src={activeMeta.avatar} alt={activeMeta.name} className="w-full h-full object-cover" />
+                    ) : (
+                      activeMeta.name.charAt(0).toUpperCase()
+                    )}
+                    {activeMeta.online && (
+                      <span
+                        className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2"
+                        style={{ background: '#22c55e', borderColor: 'var(--fm-surface)' }}
+                      />
+                    )}
                   </div>
-                  <div className="text-[11px]" style={{ color: activeMeta.online ? '#22c55e' : 'var(--fm-muted)' }}>
-                    {typingNowNames.length > 0
-                      ? `${typingNowNames.join(', ')} ${isBn ? 'টাইপ করছে...' : 'typing...'}`
-                      : activeMeta.subtitle}
+                  <div className="min-w-0">
+                    <div
+                      className={`text-sm font-bold truncate ${activeThread.type === 'direct' ? 'hover:underline' : ''}`}
+                      style={{ color: 'var(--fm-text)' }}
+                    >
+                      {activeMeta.name}
+                    </div>
+                    <div className="text-[11px] truncate" style={{ color: activeMeta.online ? '#22c55e' : 'var(--fm-muted)' }}>
+                      {typingNowNames.length > 0
+                        ? `${typingNowNames.join(', ')} ${isBn ? 'টাইপ করছে...' : 'typing...'}`
+                        : activeMeta.subtitle}
+                    </div>
                   </div>
-                </div>
+                </button>
               </div>
+
+              {activeThread.type === 'direct' && activeMeta.otherUid && onStartCall && (
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onStartCall({
+                        uid: activeMeta.otherUid,
+                        name: activeMeta.name,
+                        avatarUrl: activeMeta.avatar,
+                        mode: 'audio',
+                      })
+                    }
+                    className="w-9 h-9 rounded-xl border flex items-center justify-center cursor-pointer hover:bg-[var(--fm-surface-2)]"
+                    style={{ borderColor: 'var(--fm-line)', color: 'var(--fm-green)' }}
+                    title={isBn ? 'অডিও কল' : 'Audio call'}
+                    aria-label="Audio call"
+                  >
+                    <Phone className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onStartCall({
+                        uid: activeMeta.otherUid,
+                        name: activeMeta.name,
+                        avatarUrl: activeMeta.avatar,
+                        mode: 'video',
+                      })
+                    }
+                    className="w-9 h-9 rounded-xl border flex items-center justify-center cursor-pointer hover:bg-[var(--fm-surface-2)]"
+                    style={{ borderColor: 'var(--fm-line)', color: 'var(--fm-cyan)' }}
+                    title={isBn ? 'ভিডিও কল' : 'Video call'}
+                    aria-label="Video call"
+                  >
+                    <Video className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* Message Stream */}
-            <div className="flex-1 overflow-y-auto p-4 space-y-3">
+            <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-3">
               {messages.map((msg) => {
                 const isMine = msg.senderUid === currentUid;
                 return (
@@ -479,12 +692,17 @@ export const SocialMessengerView: React.FC<SocialMessengerViewProps> = ({
                     className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
                   >
                     {!isMine && activeThread.type === 'group' && (
-                      <span className="text-[10px] font-semibold mb-0.5 px-1" style={{ color: 'var(--fm-muted)' }}>
+                      <button
+                        type="button"
+                        onClick={() => onOpenUserProfile(msg.senderUid, msg.senderName)}
+                        className="text-[10px] font-semibold mb-0.5 px-1 cursor-pointer hover:underline"
+                        style={{ color: 'var(--fm-muted)' }}
+                      >
                         {msg.senderName}
-                      </span>
+                      </button>
                     )}
                     <div
-                      className="max-w-[78%] rounded-2xl px-3.5 py-2 space-y-1.5"
+                      className="max-w-[82%] sm:max-w-[78%] rounded-2xl px-3.5 py-2 space-y-1.5"
                       style={{
                         background: isMine ? 'var(--fm-accent)' : 'var(--fm-surface-2)',
                         color: isMine ? '#ffffff' : 'var(--fm-text)',
@@ -514,6 +732,9 @@ export const SocialMessengerView: React.FC<SocialMessengerViewProps> = ({
                           className="max-h-60 rounded-xl bg-black"
                         />
                       )}
+                      {msg.mediaKind === 'audio' && msg.mediaUrl && (
+                        <SocialMediaAudio src={msg.mediaUrl} />
+                      )}
                       {msg.text && (
                         <p className="text-xs sm:text-sm leading-relaxed whitespace-pre-wrap break-words">
                           {msg.text}
@@ -542,7 +763,7 @@ export const SocialMessengerView: React.FC<SocialMessengerViewProps> = ({
             {/* Composer */}
             <form
               onSubmit={handleSendText}
-              className="p-3 border-t space-y-2 shrink-0"
+              className="p-2.5 sm:p-3 border-t space-y-2 shrink-0"
               style={{ borderColor: 'var(--fm-line)' }}
             >
               {uploadPct !== null && (
@@ -551,38 +772,85 @@ export const SocialMessengerView: React.FC<SocialMessengerViewProps> = ({
                 </div>
               )}
 
-              <div className="flex items-center gap-2">
-                <label
-                  className="p-2 rounded-xl border hover:bg-[var(--fm-surface-2)] cursor-pointer shrink-0"
-                  style={{ borderColor: 'var(--fm-line)', color: 'var(--fm-cyan)' }}
-                  title={isBn ? 'ছবি বা ভিডিও পাঠান' : 'Attach photo or video'}
+              {recordingVoice ? (
+                <div
+                  className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border"
+                  style={{ background: 'rgba(239,68,68,0.1)', borderColor: '#ef4444' }}
                 >
-                  <ImageIcon className="w-4 h-4" />
+                  <div className="flex items-center gap-2 text-xs font-bold text-red-400">
+                    <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse" />
+                    <span>
+                      {isBn ? 'রেকর্ডিং' : 'Recording'}{' '}
+                      {String(Math.floor(recordSeconds / 60)).padStart(2, '0')}:
+                      {String(recordSeconds % 60).padStart(2, '0')}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleStopVoiceRecord(true)}
+                      className="px-2.5 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      style={{ borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">{isBn ? 'বাতিল' : 'Cancel'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleStopVoiceRecord(false)}
+                      className="fm-btn-primary px-3 py-1.5 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Square className="w-3 h-3 fill-current" />
+                      <span>{isBn ? 'পাঠান' : 'Send'}</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex items-center gap-1.5 sm:gap-2">
+                  <label
+                    className="p-2 rounded-xl border hover:bg-[var(--fm-surface-2)] cursor-pointer shrink-0"
+                    style={{ borderColor: 'var(--fm-line)', color: 'var(--fm-cyan)' }}
+                    title={isBn ? 'ছবি বা ভিডিও পাঠান' : 'Attach photo or video'}
+                  >
+                    <ImageIcon className="w-4 h-4" />
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/jpg,image/png,image/webp,video/mp4,video/webm"
+                      className="hidden"
+                      onChange={(e) => void handleSendMedia(e.target.files?.[0] || null)}
+                    />
+                  </label>
+
+                  <button
+                    type="button"
+                    disabled={uploadPct !== null}
+                    onClick={() => void handleStartVoiceRecord()}
+                    className="p-2 rounded-xl border hover:bg-[var(--fm-surface-2)] cursor-pointer shrink-0 disabled:opacity-50"
+                    style={{ borderColor: 'var(--fm-line)', color: 'var(--fm-gold)' }}
+                    title={isBn ? 'ভয়েস মেসেজ রেকর্ড করুন' : 'Record voice message'}
+                    aria-label="Record voice message"
+                  >
+                    <Mic className="w-4 h-4" />
+                  </button>
+
                   <input
-                    type="file"
-                    accept="image/jpeg,image/jpg,image/png,image/webp,video/mp4,video/webm"
-                    className="hidden"
-                    onChange={(e) => void handleSendMedia(e.target.files?.[0] || null)}
+                    type="text"
+                    value={draftText}
+                    onChange={(e) => handleTypingChange(e.target.value)}
+                    maxLength={3500}
+                    placeholder={isBn ? 'মেসেজ লিখুন...' : 'Write a message...'}
+                    className="fm-input flex-1 min-w-0 px-3 py-2 text-xs sm:text-sm"
                   />
-                </label>
 
-                <input
-                  type="text"
-                  value={draftText}
-                  onChange={(e) => handleTypingChange(e.target.value)}
-                  maxLength={3500}
-                  placeholder={isBn ? 'মেসেজ লিখুন...' : 'Write a message...'}
-                  className="fm-input flex-1 px-3.5 py-2 text-xs sm:text-sm"
-                />
-
-                <button
-                  type="submit"
-                  disabled={!draftText.trim() || sending || uploadPct !== null}
-                  className="fm-btn-primary px-4 py-2 text-xs font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                >
-                  <Send className="w-3.5 h-3.5" />
-                </button>
-              </div>
+                  <button
+                    type="submit"
+                    disabled={!draftText.trim() || sending || uploadPct !== null}
+                    className="fm-btn-primary px-3.5 sm:px-4 py-2 text-xs font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 shrink-0"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
             </form>
           </>
         )}

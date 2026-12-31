@@ -25,7 +25,7 @@ export const FloatingScroller: React.FC<FloatingScrollerProps> = ({ language }) 
   if (!visible) return null;
 
   return (
-    <div className="no-print fixed bottom-6 right-6 z-[150] flex flex-col gap-2">
+    <div className="no-print fixed bottom-24 md:bottom-6 right-4 md:right-6 z-[55] flex flex-col gap-2">
       <button
         type="button"
         onClick={scrollToTop}

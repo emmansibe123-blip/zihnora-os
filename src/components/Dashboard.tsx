@@ -291,13 +291,40 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const isBn = state.settings.language === 'bn';
   const isAdmin = Boolean(isAdminProp);
   const [liveNotice, setLiveNotice] = useState<LiveAnnouncement | null>(null);
-  const [dismissedNoticeKey, setDismissedNoticeKey] = useState<string | null>(null);
+  const [dismissedNoticeKey, setDismissedNoticeKey] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem('zihnora_dismissed_live_notice_key');
+    } catch {
+      return null;
+    }
+  });
+  const [dismissedNoticeAt, setDismissedNoticeAt] = useState<number>(() => {
+    try {
+      return Number(localStorage.getItem('zihnora_dismissed_live_notice_at') || '0') || 0;
+    } catch {
+      return 0;
+    }
+  });
 
   useEffect(() => {
     const unsub = subscribeLiveAnnouncement((notice) => {
       setLiveNotice(notice);
     });
-    return () => unsub();
+    const onSyncDismiss = () => {
+      try {
+        setDismissedNoticeKey(localStorage.getItem('zihnora_dismissed_live_notice_key'));
+        setDismissedNoticeAt(
+          Number(localStorage.getItem('zihnora_dismissed_live_notice_at') || '0') || 0
+        );
+      } catch {
+        // ignore storage errors
+      }
+    };
+    window.addEventListener('zihnora:live-notice-dismissed', onSyncDismiss);
+    return () => {
+      unsub();
+      window.removeEventListener('zihnora:live-notice-dismissed', onSyncDismiss);
+    };
   }, []);
   const todayKey = getDateKey();
   const todayStats = state.days[todayKey] ?? createEmptyDay();
@@ -797,7 +824,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const showLiveNotice =
     Boolean(liveNotice?.active) &&
     Boolean(liveNotice?.title || liveNotice?.message) &&
-    dismissedNoticeKey !== liveNoticeKey;
+    dismissedNoticeKey !== liveNoticeKey &&
+    (liveNotice?.updatedAt || 0) > dismissedNoticeAt;
 
   const noticeAccent =
     liveNotice?.priority === 'urgent'
@@ -864,7 +892,19 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </div>
           <button
             type="button"
-            onClick={() => liveNoticeKey && setDismissedNoticeKey(liveNoticeKey)}
+            onClick={() => {
+              if (!liveNoticeKey || !liveNotice) return;
+              const stamp = liveNotice.updatedAt || Date.now();
+              setDismissedNoticeKey(liveNoticeKey);
+              setDismissedNoticeAt(stamp);
+              try {
+                localStorage.setItem('zihnora_dismissed_live_notice_key', liveNoticeKey);
+                localStorage.setItem('zihnora_dismissed_live_notice_at', String(stamp));
+              } catch {
+                // ignore storage errors
+              }
+              window.dispatchEvent(new CustomEvent('zihnora:live-notice-dismissed'));
+            }}
             className="p-1.5 rounded-lg hover:opacity-80 cursor-pointer shrink-0"
             style={{ color: 'var(--fm-muted)' }}
             title={isBn ? 'বন্ধ করুন' : 'Dismiss'}

@@ -95,7 +95,7 @@ export const CommunityProfileView: React.FC<CommunityProfileViewProps> = ({
 }) => {
   const isBn = language === 'bn';
   const [profileTab, setProfileTab] = useState<
-    'posts' | 'about' | 'photos' | 'videos' | 'friends'
+    'posts' | 'about' | 'photos' | 'videos' | 'friends' | 'followers' | 'following'
   >('posts');
   const [editOpen, setEditOpen] = useState(false);
 
@@ -179,14 +179,42 @@ export const CommunityProfileView: React.FC<CommunityProfileViewProps> = ({
       .filter((p): p is CommunityProfile => Boolean(p));
   }, [friendRequests, profile.uid, profileMap]);
 
-  const followersCount = useMemo(
-    () => follows.filter((f) => f.followingUid === profile.uid).length,
-    [follows, profile.uid]
-  );
-  const followingCount = useMemo(
-    () => follows.filter((f) => f.followerUid === profile.uid).length,
-    [follows, profile.uid]
-  );
+  const userFollowers = useMemo(() => {
+    const uids = new Set<string>();
+    follows.forEach((f) => {
+      if (f.followingUid === profile.uid && f.followerUid) uids.add(f.followerUid);
+    });
+    return Array.from(uids).map((u) => {
+      const found = profileMap.get(u);
+      return found || {
+        ...profile,
+        uid: u,
+        username: `Scholar ${u.slice(0, 6)}`,
+        handle: u.slice(0, 8),
+        avatarUrl: '',
+      };
+    });
+  }, [follows, profile, profileMap]);
+
+  const userFollowing = useMemo(() => {
+    const uids = new Set<string>();
+    follows.forEach((f) => {
+      if (f.followerUid === profile.uid && f.followingUid) uids.add(f.followingUid);
+    });
+    return Array.from(uids).map((u) => {
+      const found = profileMap.get(u);
+      return found || {
+        ...profile,
+        uid: u,
+        username: `Scholar ${u.slice(0, 6)}`,
+        handle: u.slice(0, 8),
+        avatarUrl: '',
+      };
+    });
+  }, [follows, profile, profileMap]);
+
+  const followersCount = userFollowers.length;
+  const followingCount = userFollowing.length;
 
   const relationEdge = currentUid
     ? friendRequests.find(
@@ -471,35 +499,42 @@ export const CommunityProfileView: React.FC<CommunityProfileViewProps> = ({
             </p>
           )}
 
-          {/* 4 Counters: Friends, Followers, Following, Posts */}
-          <div className="grid grid-cols-4 gap-2 sm:gap-4 mt-4 pt-3 border-t text-center" style={{ borderColor: 'var(--fm-line)' }}>
-            <div>
-              <div className="text-base font-extrabold tabular-nums" style={{ color: 'var(--fm-text)' }}>
-                {userFriends.length}
-              </div>
-              <div className="text-[11px]" style={{ color: 'var(--fm-muted)' }}>{isBn ? 'বন্ধু' : 'Friends'}</div>
-            </div>
-            <div>
-              <div className="text-base font-extrabold tabular-nums" style={{ color: 'var(--fm-text)' }}>
-                {followersCount}
-              </div>
-              <div className="text-[11px]" style={{ color: 'var(--fm-muted)' }}>{isBn ? 'ফলোয়ার' : 'Followers'}</div>
-            </div>
-            <div>
-              <div className="text-base font-extrabold tabular-nums" style={{ color: 'var(--fm-text)' }}>
-                {followingCount}
-              </div>
-              <div className="text-[11px]" style={{ color: 'var(--fm-muted)' }}>{isBn ? 'ফলোয়িং' : 'Following'}</div>
-            </div>
-            <div>
-              <div className="text-base font-extrabold tabular-nums" style={{ color: 'var(--fm-text)' }}>
-                {userPosts.length}
-              </div>
-              <div className="text-[11px]" style={{ color: 'var(--fm-muted)' }}>{isBn ? 'পোস্ট' : 'Posts'}</div>
-            </div>
+          {/* 4 Clickable Real-Time Counters: Friends, Followers, Following, Posts */}
+          <div className="grid grid-cols-4 gap-1.5 sm:gap-4 mt-4 pt-3 border-t text-center" style={{ borderColor: 'var(--fm-line)' }}>
+            {(
+              [
+                { tab: 'friends', count: userFriends.length, bn: 'বন্ধু', en: 'Friends' },
+                { tab: 'followers', count: followersCount, bn: 'ফলোয়ার', en: 'Followers' },
+                { tab: 'following', count: followingCount, bn: 'ফলোয়িং', en: 'Following' },
+                { tab: 'posts', count: userPosts.length, bn: 'পোস্ট', en: 'Posts' },
+              ] as const
+            ).map((stat) => {
+              const active = profileTab === stat.tab;
+              return (
+                <button
+                  key={stat.tab}
+                  type="button"
+                  onClick={() => setProfileTab(stat.tab)}
+                  className="py-1.5 px-1 rounded-xl cursor-pointer transition-colors hover:bg-[var(--fm-surface-2)]"
+                  style={{
+                    background: active ? 'var(--fm-accent-soft)' : 'transparent',
+                  }}
+                >
+                  <div
+                    className="text-sm sm:text-base font-extrabold tabular-nums"
+                    style={{ color: active ? 'var(--fm-accent)' : 'var(--fm-text)' }}
+                  >
+                    {stat.count}
+                  </div>
+                  <div className="text-[10px] sm:text-[11px]" style={{ color: 'var(--fm-muted)' }}>
+                    {isBn ? stat.bn : stat.en}
+                  </div>
+                </button>
+              );
+            })}
           </div>
 
-          {/* Profile Tabs: Posts, About, Photos, Videos, Friends */}
+          {/* Profile Tabs: Posts, About, Photos, Videos, Friends, Followers, Following */}
           <div className="flex items-center gap-1.5 overflow-x-auto mt-4 pt-3 border-t" style={{ borderColor: 'var(--fm-line)' }}>
             {(
               [
@@ -508,6 +543,8 @@ export const CommunityProfileView: React.FC<CommunityProfileViewProps> = ({
                 { id: 'photos', en: `Photos (${userPhotos.length})`, bn: `ছবি (${userPhotos.length})` },
                 { id: 'videos', en: `Videos (${userVideos.length})`, bn: `ভিডিও (${userVideos.length})` },
                 { id: 'friends', en: `Friends (${userFriends.length})`, bn: `বন্ধু (${userFriends.length})` },
+                { id: 'followers', en: `Followers (${followersCount})`, bn: `ফলোয়ার (${followersCount})` },
+                { id: 'following', en: `Following (${followingCount})`, bn: `ফলোয়িং (${followingCount})` },
               ] as const
             ).map((t) => {
               const active = profileTab === t.id;
@@ -516,7 +553,7 @@ export const CommunityProfileView: React.FC<CommunityProfileViewProps> = ({
                   key={t.id}
                   type="button"
                   onClick={() => setProfileTab(t.id)}
-                  className="px-3.5 py-1.5 rounded-xl border text-xs font-bold cursor-pointer whitespace-nowrap"
+                  className="px-3.5 py-1.5 rounded-xl border text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
                   style={{
                     background: active ? 'var(--fm-accent-soft)' : 'transparent',
                     borderColor: active ? 'var(--fm-accent)' : 'transparent',
@@ -840,6 +877,70 @@ export const CommunityProfileView: React.FC<CommunityProfileViewProps> = ({
                 <div className="min-w-0">
                   <div className="text-xs font-bold truncate" style={{ color: 'var(--fm-text)' }}>{fr.username}</div>
                   <div className="text-[11px] truncate" style={{ color: 'var(--fm-muted)' }}>@{fr.handle || fr.uid.slice(0, 8)}</div>
+                </div>
+              </button>
+            ))
+          )}
+        </div>
+      )}
+
+      {profileTab === 'followers' && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+          {userFollowers.length === 0 ? (
+            <div className="sm:col-span-3 fm-card p-6 text-center text-xs" style={{ color: 'var(--fm-muted)' }}>
+              <Users className="w-6 h-6 mx-auto mb-2 opacity-60" />
+              {isBn ? 'এখনও কোনো ফলোয়ার নেই।' : 'No followers yet.'}
+            </div>
+          ) : (
+            userFollowers.map((fl) => (
+              <button
+                key={fl.uid}
+                type="button"
+                onClick={() => onOpenUserProfile(fl.uid, fl.username)}
+                className="fm-card p-3.5 flex items-center gap-3 text-left cursor-pointer hover:border-[var(--fm-accent)]"
+              >
+                <div className="w-10 h-10 rounded-full overflow-hidden border flex items-center justify-center font-bold text-xs shrink-0" style={{ background: 'var(--fm-accent-soft)', borderColor: 'var(--fm-line)', color: 'var(--fm-accent)' }}>
+                  {fl.avatarUrl ? (
+                    <SocialMediaImage src={fl.avatarUrl} alt={fl.username} className="w-full h-full object-cover" />
+                  ) : (
+                    fl.username.charAt(0).toUpperCase()
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-bold truncate" style={{ color: 'var(--fm-text)' }}>{fl.username}</div>
+                  <div className="text-[11px] truncate" style={{ color: 'var(--fm-muted)' }}>@{fl.handle || fl.uid.slice(0, 8)}</div>
+                </div>
+              </button>
+            ))
+          )}
+        </div>
+      )}
+
+      {profileTab === 'following' && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+          {userFollowing.length === 0 ? (
+            <div className="sm:col-span-3 fm-card p-6 text-center text-xs" style={{ color: 'var(--fm-muted)' }}>
+              <Users className="w-6 h-6 mx-auto mb-2 opacity-60" />
+              {isBn ? 'এখনও কাউকে ফলো করছেন না।' : 'Not following anyone yet.'}
+            </div>
+          ) : (
+            userFollowing.map((fl) => (
+              <button
+                key={fl.uid}
+                type="button"
+                onClick={() => onOpenUserProfile(fl.uid, fl.username)}
+                className="fm-card p-3.5 flex items-center gap-3 text-left cursor-pointer hover:border-[var(--fm-accent)]"
+              >
+                <div className="w-10 h-10 rounded-full overflow-hidden border flex items-center justify-center font-bold text-xs shrink-0" style={{ background: 'var(--fm-accent-soft)', borderColor: 'var(--fm-line)', color: 'var(--fm-accent)' }}>
+                  {fl.avatarUrl ? (
+                    <SocialMediaImage src={fl.avatarUrl} alt={fl.username} className="w-full h-full object-cover" />
+                  ) : (
+                    fl.username.charAt(0).toUpperCase()
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-bold truncate" style={{ color: 'var(--fm-text)' }}>{fl.username}</div>
+                  <div className="text-[11px] truncate" style={{ color: 'var(--fm-muted)' }}>@{fl.handle || fl.uid.slice(0, 8)}</div>
                 </div>
               </button>
             ))

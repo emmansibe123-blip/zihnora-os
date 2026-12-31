@@ -28,7 +28,37 @@ const DISMISSED_UPDATE_KEY = 'zihnora_dismissed_update_version';
 const INSTALLED_VERSION_KEY = 'zihnora_installed_version';
 const LAST_SEEN_MANIFEST_AT_KEY = 'zihnora_last_seen_manifest_at';
 const LAST_VERSION_JSON_FETCH_KEY = 'zihnora_last_version_json_fetch';
+const UPDATE_SHOW_COUNTS_KEY = 'zihnora_update_shown_counts_v1';
+const MAX_UPDATE_POPUP_SHOWS = 2;
 const VERSION_JSON_COOLDOWN_MS = 3 * 60 * 1000; // 3 minutes throttle on focus/load
+
+function readUpdateShowCounts(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(UPDATE_SHOW_COUNTS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, number>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function canAutoShowUpdate(key: string): boolean {
+  if (!key) return false;
+  const counts = readUpdateShowCounts();
+  return (counts[key] || 0) < MAX_UPDATE_POPUP_SHOWS;
+}
+
+function recordAutoShowUpdate(key: string) {
+  if (!key) return;
+  try {
+    const counts = readUpdateShowCounts();
+    counts[key] = (counts[key] || 0) + 1;
+    localStorage.setItem(UPDATE_SHOW_COUNTS_KEY, JSON.stringify(counts));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export const AppUpdatePopup: React.FC<AppUpdatePopupProps> = ({
   language,
@@ -54,7 +84,7 @@ export const AppUpdatePopup: React.FC<AppUpdatePopupProps> = ({
     } catch {
       // ignore storage access issues
     }
-    return true;
+    return canAutoShowUpdate(`ver:${incoming}`);
   }, []);
 
   const checkVersionJson = useCallback(async () => {
@@ -79,6 +109,7 @@ export const AppUpdatePopup: React.FC<AppUpdatePopupProps> = ({
         return;
       }
       if (shouldShowForVersion(incoming)) {
+        recordAutoShowUpdate(`ver:${incoming}`);
         const bn = manifest.notesBn || ZIHNORA_VERSION_HIGHLIGHTS.bn;
         const en = manifest.notesEn || ZIHNORA_VERSION_HIGHLIGHTS.en;
         setRemoteVersion(incoming);
@@ -106,6 +137,12 @@ export const AppUpdatePopup: React.FC<AppUpdatePopupProps> = ({
     } catch {}
 
     const swHandler = (event: Event) => {
+      const swKey = `sw:${ZIHNORA_VERSION}`;
+      try {
+        if (localStorage.getItem(DISMISSED_UPDATE_KEY) === swKey) return;
+      } catch {}
+      if (!canAutoShowUpdate(swKey)) return;
+      recordAutoShowUpdate(swKey);
       const detail = (event as CustomEvent<{ reload?: () => void }>).detail;
       if (detail?.reload) {
         setSwReloadFn(() => detail.reload!);
@@ -152,9 +189,13 @@ export const AppUpdatePopup: React.FC<AppUpdatePopupProps> = ({
       }
 
       const versionChanged = Boolean(incoming && shouldShowForVersion(incoming));
-      const liveBroadcastUpdated = updatedAt > 0 && updatedAt > lastSeenAt + 1500;
+      const broadcastKey = `bc:${updatedAt}`;
+      const liveBroadcastUpdated =
+        updatedAt > 0 && updatedAt > lastSeenAt + 1500 && canAutoShowUpdate(broadcastKey);
 
       if (versionChanged || liveBroadcastUpdated) {
+        if (versionChanged && incoming) recordAutoShowUpdate(`ver:${incoming}`);
+        else if (liveBroadcastUpdated) recordAutoShowUpdate(broadcastKey);
         const bn = manifest.notesBn || ZIHNORA_VERSION_HIGHLIGHTS.bn;
         const en = manifest.notesEn || ZIHNORA_VERSION_HIGHLIGHTS.en;
         setRemoteVersion(incoming || ZIHNORA_VERSION);
@@ -187,6 +228,8 @@ export const AppUpdatePopup: React.FC<AppUpdatePopupProps> = ({
     try {
       if (remoteVersion && remoteVersion !== ZIHNORA_VERSION) {
         localStorage.setItem(DISMISSED_UPDATE_KEY, remoteVersion);
+      } else {
+        localStorage.setItem(DISMISSED_UPDATE_KEY, `sw:${ZIHNORA_VERSION}`);
       }
       const stamp = Math.max(manifestStamp, Date.now());
       localStorage.setItem(LAST_SEEN_MANIFEST_AT_KEY, String(stamp));

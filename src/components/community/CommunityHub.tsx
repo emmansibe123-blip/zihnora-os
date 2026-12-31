@@ -16,6 +16,8 @@ import {
   MessageSquare,
   Music2,
   Pause,
+  Phone,
+  PhoneOff,
   Play,
   Radio,
   Search,
@@ -27,6 +29,7 @@ import {
   User as UserIcon,
   UserPlus,
   Users,
+  Video,
   X,
 } from 'lucide-react';
 import type {
@@ -147,6 +150,7 @@ import { SocialExploreView } from './SocialExploreView';
 import { SocialReelsView } from './SocialReelsView';
 import { SocialLiveView } from './SocialLiveView';
 import { SocialNasheedView } from './SocialNasheedView';
+import { SocialCallModal, type ActiveDirectCallSession } from './SocialCallModal';
 import { ZihnoraSocialLogo } from './ZihnoraSocialLogo';
 
 const LOCAL_PREFS_KEY = 'zihnora_community_local_prefs_v1';
@@ -230,6 +234,14 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
   const [initialLiveRoomId, setInitialLiveRoomId] = useState<string | null>(null);
   const [feedHashtagFilter, setFeedHashtagFilter] = useState<string>('');
+  const [incomingCall, setIncomingCall] = useState<{
+    roomId: string;
+    fromUid: string;
+    fromName: string;
+    fromAvatar: string;
+    mode: 'audio' | 'video';
+  } | null>(null);
+  const [activeDirectCall, setActiveDirectCall] = useState<ActiveDirectCallSession | null>(null);
 
   const [publicProfiles, setPublicProfiles] = useState<CommunityProfile[]>([]);
   const [ownProfileDoc, setOwnProfileDoc] = useState<CommunityProfile | null>(null);
@@ -440,8 +452,10 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
 
     void updateSocialPresence(fbUser);
     const hb = window.setInterval(() => {
-      void updateSocialPresence(fbUser);
-    }, 60_000);
+      if (document.visibilityState === 'visible') {
+        void updateSocialPresence(fbUser);
+      }
+    }, 300_000);
 
     return () => {
       window.clearInterval(hb);
@@ -453,6 +467,178 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
       unsubReports();
     };
   }, [fbUser, isAdmin]);
+
+  // Zero-quota SSE listener for incoming 1-on-1 Audio/Video calls
+  useEffect(() => {
+    if (!fbUser?.uid) {
+      setIncomingCall(null);
+      setActiveDirectCall(null);
+      return;
+    }
+    const es = new EventSource(`/api/call/events?uid=${encodeURIComponent(fbUser.uid)}`);
+
+    es.addEventListener('call_invite', (ev) => {
+      try {
+        const data = JSON.parse((ev as MessageEvent).data) as {
+          roomId: string;
+          fromUid: string;
+          fromName: string;
+          fromAvatar: string;
+          mode: 'audio' | 'video';
+        };
+        if (!data.roomId || !data.fromUid || data.fromUid === fbUser.uid) return;
+        setIncomingCall({
+          roomId: data.roomId,
+          fromUid: data.fromUid,
+          fromName: data.fromName || 'ZIHNORA Scholar',
+          fromAvatar: data.fromAvatar || '',
+          mode: data.mode === 'audio' ? 'audio' : 'video',
+        });
+      } catch {
+        // ignore malformed invite
+      }
+    });
+
+    es.addEventListener('call_response', (ev) => {
+      try {
+        const data = JSON.parse((ev as MessageEvent).data) as {
+          roomId: string;
+          status: 'accepted' | 'declined' | 'busy';
+        };
+        if (data.status === 'accepted') {
+          setActiveDirectCall((prev) =>
+            prev && prev.roomId === data.roomId ? { ...prev, accepted: true } : prev
+          );
+        } else {
+          setActiveDirectCall((prev) =>
+            prev && prev.roomId === data.roomId ? null : prev
+          );
+          showToast(
+            isBn
+              ? 'কলটি রিসিভ করা হয়নি বা বাতিল হয়েছে।'
+              : 'Call was declined or unavailable.'
+          );
+        }
+      } catch {
+        // ignore malformed response
+      }
+    });
+
+    es.addEventListener('call_hangup', (ev) => {
+      try {
+        const data = JSON.parse((ev as MessageEvent).data) as { roomId: string };
+        setIncomingCall((prev) => (prev && prev.roomId === data.roomId ? null : prev));
+        setActiveDirectCall((prev) => (prev && prev.roomId === data.roomId ? null : prev));
+      } catch {
+        // ignore malformed hangup
+      }
+    });
+
+    return () => {
+      es.close();
+    };
+  }, [fbUser?.uid, isBn]);
+
+  const handleStartDirectCall = (target: {
+    uid: string;
+    name: string;
+    avatarUrl: string;
+    mode: 'audio' | 'video';
+  }) => {
+    if (!fbUser) {
+      onRequestSignIn();
+      return;
+    }
+    const roomId = `call_${[fbUser.uid, target.uid].sort().join('_')}`.slice(0, 118);
+    setActiveDirectCall({
+      roomId,
+      peerUid: target.uid,
+      peerName: target.name,
+      peerAvatar: target.avatarUrl,
+      mode: target.mode,
+      direction: 'outgoing',
+      accepted: false,
+    });
+    void fetch('/api/call/invite', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        roomId,
+        fromUid: fbUser.uid,
+        fromName: myProfile.username || fbUser.displayName || 'ZIHNORA Scholar',
+        fromAvatar: myProfile.avatarUrl || '',
+        toUid: target.uid,
+        mode: target.mode,
+      }),
+    })
+      .then((r) => r.json())
+      .then((res: { reachable?: boolean }) => {
+        if (res && res.reachable === false) {
+          showToast(
+            isBn
+              ? `${target.name} এই মুহূর্তে অফলাইনে আছেন।`
+              : `${target.name} appears offline right now.`
+          );
+        }
+      })
+      .catch(() => {});
+  };
+
+  const handleAcceptIncomingCall = () => {
+    if (!fbUser || !incomingCall) return;
+    const call = incomingCall;
+    setIncomingCall(null);
+    setActiveDirectCall({
+      roomId: call.roomId,
+      peerUid: call.fromUid,
+      peerName: call.fromName,
+      peerAvatar: call.fromAvatar,
+      mode: call.mode,
+      direction: 'incoming',
+      accepted: true,
+    });
+    void fetch('/api/call/respond', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        roomId: call.roomId,
+        fromUid: fbUser.uid,
+        toUid: call.fromUid,
+        status: 'accepted',
+      }),
+    }).catch(() => {});
+  };
+
+  const handleDeclineIncomingCall = () => {
+    if (!fbUser || !incomingCall) return;
+    const call = incomingCall;
+    setIncomingCall(null);
+    void fetch('/api/call/respond', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        roomId: call.roomId,
+        fromUid: fbUser.uid,
+        toUid: call.fromUid,
+        status: 'declined',
+      }),
+    }).catch(() => {});
+  };
+
+  const handleHangupDirectCall = () => {
+    if (fbUser && activeDirectCall) {
+      void fetch('/api/call/hangup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          roomId: activeDirectCall.roomId,
+          fromUid: fbUser.uid,
+          toUid: activeDirectCall.peerUid,
+        }),
+      }).catch(() => {});
+    }
+    setActiveDirectCall(null);
+  };
 
   const baseMyProfile = useMemo<CommunityProfile>(() => {
     if (ownProfileDoc) return ownProfileDoc;
@@ -1724,7 +1910,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
       activeTab === 'challenges');
 
   return (
-    <div className="space-y-4 pb-20 lg:pb-6">
+    <div className="space-y-4 pb-24 lg:pb-6">
       {/* Clean ZIHNORA Social Top Bar */}
       <header
         className="px-1 pt-1 pb-3 space-y-3 border-b"
@@ -1971,18 +2157,29 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
               </div>
             </div>
             <div
-              className="px-3.5 py-2 border-t flex items-center gap-2 text-[11px] tabular-nums"
+              className="px-3.5 py-2 border-t flex items-center flex-wrap gap-x-2 gap-y-1 text-[11px] tabular-nums"
               style={{ borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}
             >
-              <span className="font-semibold" style={{ color: 'var(--fm-text)' }}>
-                {friendUids.length}
-              </span>{' '}
-              <span>{isBn ? 'বন্ধু' : 'friends'}</span>
+              <span>
+                <span className="font-semibold" style={{ color: 'var(--fm-text)' }}>
+                  {friendUids.length}
+                </span>{' '}
+                {isBn ? 'বন্ধু' : 'friends'}
+              </span>
               <span aria-hidden="true">·</span>
-              <span className="font-semibold" style={{ color: 'var(--fm-accent)' }}>
-                {myProfile.postsCount}
-              </span>{' '}
-              <span>{isBn ? 'পোস্ট' : 'posts'}</span>
+              <span>
+                <span className="font-semibold" style={{ color: 'var(--fm-cyan)' }}>
+                  {effectiveFollows.filter((f) => f.followingUid === currentUid).length}
+                </span>{' '}
+                {isBn ? 'ফলোয়ার' : 'followers'}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                <span className="font-semibold" style={{ color: 'var(--fm-accent)' }}>
+                  {myProfile.postsCount}
+                </span>{' '}
+                {isBn ? 'পোস্ট' : 'posts'}
+              </span>
             </div>
           </button>
 
@@ -2218,6 +2415,8 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                   activeChatId={activeChatId}
                   blockedUserIds={privatePrefs.blockedUserIds}
                   onSelectChat={setActiveChatId}
+                  onOpenUserProfile={handleOpenAuthorProfile}
+                  onStartCall={handleStartDirectCall}
                   onRequestSignIn={onRequestSignIn}
                   onStatusToast={showToast}
                 />
@@ -2634,7 +2833,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
         typeof document !== 'undefined' &&
         createPortal(
           <div
-            className="fixed bottom-16 lg:bottom-4 right-3 left-3 sm:left-auto sm:w-80 z-[70] rounded-2xl border px-3 py-2.5 flex items-center gap-2.5 shadow-2xl backdrop-blur-md"
+            className="fixed bottom-20 lg:bottom-4 right-3 left-3 sm:left-auto sm:w-80 z-[70] rounded-2xl border px-3 py-2.5 flex items-center gap-2.5 shadow-2xl backdrop-blur-md"
             style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-accent)' }}
           >
             <button
@@ -2739,6 +2938,82 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
           );
         })}
       </nav>
+
+      {/* Incoming 1-on-1 Audio/Video Call Ring Banner */}
+      {incomingCall &&
+        !activeDirectCall &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed top-4 left-3 right-3 sm:left-auto sm:right-5 sm:w-80 z-[210] rounded-2xl border p-4 shadow-2xl backdrop-blur-md flex items-center justify-between gap-3"
+            style={{
+              background: 'var(--fm-surface)',
+              borderColor: 'var(--fm-green)',
+            }}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div
+                className="w-10 h-10 rounded-full overflow-hidden border flex items-center justify-center font-bold text-xs shrink-0 animate-pulse"
+                style={{ borderColor: 'var(--fm-green)', background: 'var(--fm-accent-soft)' }}
+              >
+                {incomingCall.fromAvatar ? (
+                  <SocialMediaImage
+                    src={incomingCall.fromAvatar}
+                    alt={incomingCall.fromName}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  incomingCall.fromName.charAt(0).toUpperCase()
+                )}
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs font-extrabold truncate" style={{ color: 'var(--fm-text)' }}>
+                  {incomingCall.fromName}
+                </div>
+                <div className="text-[11px]" style={{ color: 'var(--fm-green)' }}>
+                  {incomingCall.mode === 'video'
+                    ? isBn ? 'ইনকামিং ভিডিও কল...' : 'Incoming video call...'
+                    : isBn ? 'ইনকামিং অডিও কল...' : 'Incoming audio call...'}
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleDeclineIncomingCall}
+                className="w-9 h-9 rounded-full bg-red-600 hover:bg-red-500 text-white flex items-center justify-center cursor-pointer"
+                aria-label="Decline call"
+              >
+                <PhoneOff className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={handleAcceptIncomingCall}
+                className="w-9 h-9 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white flex items-center justify-center cursor-pointer"
+                aria-label="Accept call"
+              >
+                {incomingCall.mode === 'video' ? (
+                  <Video className="w-4 h-4" />
+                ) : (
+                  <Phone className="w-4 h-4" />
+                )}
+              </button>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Active 1-on-1 Audio/Video Call Modal */}
+      {fbUser && activeDirectCall && (
+        <SocialCallModal
+          language={language}
+          fbUser={fbUser}
+          myProfile={myProfile}
+          call={activeDirectCall}
+          onHangup={handleHangupDirectCall}
+          onStatusToast={showToast}
+        />
+      )}
     </div>
   );
 };

@@ -1065,7 +1065,7 @@ export interface SocialChatMessage {
   senderName: string;
   senderAvatar: string;
   text: string;
-  mediaKind: 'none' | 'image' | 'video';
+  mediaKind: 'none' | 'image' | 'video' | 'audio';
   mediaUrl: string;
   createdAt: number;
 }

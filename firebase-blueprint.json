@@ -909,8 +909,8 @@
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "kind": { "type": "string", "enum": ["image", "video"] },
-        "mimeType": { "type": "string", "enum": ["image/jpeg", "image/png", "image/webp", "video/mp4", "video/webm"] },
+        "kind": { "type": "string", "enum": ["image", "video", "audio", "pdf", "document"] },
+        "mimeType": { "type": "string", "enum": ["image/jpeg", "image/png", "image/webp", "video/mp4", "video/webm", "audio/webm", "audio/ogg", "audio/mp4", "audio/mpeg", "audio/wav", "application/pdf", "text/plain", "text/markdown", "text/csv", "application/json", "application/octet-stream"] },
         "chunkCount": { "type": "integer" },
         "byteSize": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" }
@@ -1076,7 +1076,7 @@
         "senderName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "senderAvatar": { "type": "string", "maxLength": 1000 },
         "text": { "type": "string", "maxLength": 4000 },
-        "mediaKind": { "type": "string", "enum": ["none", "image", "video"] },
+        "mediaKind": { "type": "string", "enum": ["none", "image", "video", "audio"] },
         "mediaUrl": { "type": "string", "maxLength": 1200 },
         "createdAt": { "type": "string", "format": "date-time" }
       },

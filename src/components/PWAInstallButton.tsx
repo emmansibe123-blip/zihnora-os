@@ -234,7 +234,7 @@ export const OfflineIndicator: React.FC<{ language: Language }> = ({ language })
   if (isOnline) return null;
 
   return (
-    <div className="no-print fixed bottom-4 left-4 z-[140] flex flex-col gap-2">
+    <div className="no-print fixed bottom-24 md:bottom-4 left-3 right-3 md:right-auto z-[58] flex flex-col gap-2 pointer-events-none">
       <div
         className="flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-bold shadow-lg"
         style={{

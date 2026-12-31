@@ -1,8 +1,4 @@
 import type { User } from 'firebase/auth';
-import {
-  deleteLiveRtcSignal,
-  sendLiveRtcSignal,
-} from '../communityFirebase';
 import type { SocialLiveSignal } from '../types';
 
 export const LIVE_RTC_CONFIG: RTCConfiguration = {
@@ -12,8 +8,132 @@ export const LIVE_RTC_CONFIG: RTCConfiguration = {
     { urls: 'stun:stun2.l.google.com:19302' },
     { urls: 'stun:stun.cloudflare.com:3478' },
   ],
-  iceCandidatePoolSize: 6,
+  iceCandidatePoolSize: 8,
 };
+
+export interface LiveRtcSignalPayload {
+  toUid: string;
+  sessionEpoch: number;
+  kind: 'offer' | 'answer' | 'candidate' | 'kick';
+  payload: string;
+}
+
+export async function postLiveSignalRelay(
+  liveId: string,
+  fromUid: string,
+  data: LiveRtcSignalPayload
+): Promise<boolean> {
+  try {
+    const resp = await fetch('/api/live/signal', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        liveId,
+        fromUid,
+        toUid: data.toUid,
+        sessionEpoch: data.sessionEpoch,
+        kind: data.kind,
+        payload: data.payload,
+      }),
+    });
+    return resp.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function postLivePresenceRelay(payload: {
+  liveId: string;
+  uid: string;
+  displayName: string;
+  avatarUrl: string;
+  onStage: boolean;
+  mode: 'camera' | 'audio' | 'screen';
+  micEnabled: boolean;
+  camEnabled: boolean;
+  sessionEpoch: number;
+  joinedAt: number;
+}): Promise<boolean> {
+  try {
+    const resp = await fetch('/api/live/presence', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return resp.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function postLiveLeaveRelay(
+  liveId: string,
+  uid: string,
+  stageOnly = false
+): Promise<void> {
+  try {
+    await fetch('/api/live/leave', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ liveId, uid, stageOnly }),
+    });
+  } catch {
+    // ignore transient leave error
+  }
+}
+
+export async function postLiveEndRelay(liveId: string, endedPostId?: string): Promise<void> {
+  try {
+    await fetch('/api/live/end', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ liveId, endedPostId }),
+    });
+  } catch {
+    // ignore transient end error
+  }
+}
+
+export function postLiveLeaveBeacon(liveId: string, uid: string, stageOnly = false): void {
+  const payload = JSON.stringify({ liveId, uid, stageOnly });
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+      const blob = new Blob([payload], { type: 'application/json' });
+      const sent = navigator.sendBeacon('/api/live/leave', blob);
+      if (sent) return;
+    }
+  } catch {
+    // Fallback to keepalive fetch
+  }
+  try {
+    void fetch('/api/live/leave', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: payload,
+      keepalive: true,
+    });
+  } catch {
+    // ignore unload errors
+  }
+}
+
+export function downloadRecordedFile(file: File): void {
+  if (typeof document === 'undefined' || typeof URL === 'undefined') return;
+  try {
+    const url = URL.createObjectURL(file);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = file.name || 'zihnora-live-replay.webm';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  } catch {
+    // ignore download errors
+  }
+}
+
+export type LivePeerConnState = 'new' | 'connecting' | 'connected' | 'disconnected' | 'failed';
 
 interface OutPeerEntry {
   peerUid: string;
@@ -21,6 +141,7 @@ interface OutPeerEntry {
   localEpoch: number;
   pc: RTCPeerConnection;
   pendingCandidates: RTCIceCandidateInit[];
+  disconnectTimer: number | null;
 }
 
 interface InPeerEntry {
@@ -28,25 +149,25 @@ interface InPeerEntry {
   sessionEpoch: number;
   pc: RTCPeerConnection;
   pendingCandidates: RTCIceCandidateInit[];
+  tracks: Map<string, MediaStreamTrack>;
+  lastTrackSig: string;
+  disconnectTimer: number | null;
 }
 
+const HELLO_RETRY_MS = 3500;
+
 /**
- * Zero-glare Multi-Broadcaster WebRTC Mesh Controller over Firestore signaling.
- *
- * Design:
- * - Every active Broadcaster (Host or on-stage Co-Broadcaster) creates a dedicated
- *   send-only peer connection TO each connected Viewer/Peer (`outPeers`).
- * - Viewers & Co-Broadcasters receive offers (`inPeers`), set remote SDP, flush ICE
- *   candidates, reply with SDP answer, and expose incoming `MediaStream` per broadcaster.
- * - If a Viewer enters or reloads after a Broadcaster already opened the room, the Viewer
- *   sends a lightweight `{ hello: true }` signal carrying its `viewerBootEpoch` so the
- *   Broadcaster cleanly resets stale state and initiates a fresh `offer`.
+ * Zero-glare Multi-Broadcaster WebRTC Mesh Controller over Express SSE/REST signaling.
+ * Uses directional ICE tags (`from_broadcaster` / `from_viewer`) so Host & Guest speaking
+ * simultaneously NEVER collide ICE candidates.
  */
 export class LiveRtcMeshManager {
   private liveId: string;
   private fbUser: User;
   private viewerBootEpoch: number;
   private onRemoteStreamsChange: (streams: Record<string, MediaStream>) => void;
+  private onPeerStatesChange?: (states: Record<string, LivePeerConnState>) => void;
+  private onKicked?: () => void;
 
   private localStream: MediaStream | null = null;
   private localEpoch = 0;
@@ -54,8 +175,9 @@ export class LiveRtcMeshManager {
   private outPeers = new Map<string, OutPeerEntry>();
   private inPeers = new Map<string, InPeerEntry>();
   private remoteStreams = new Map<string, MediaStream>();
+  private peerStates = new Map<string, LivePeerConnState>();
   private processedSignalIds = new Set<string>();
-  private sentHelloEpochs = new Map<string, string>();
+  private sentHelloEpochs = new Map<string, { key: string; sentAt: number }>();
   private disposed = false;
 
   constructor(opts: {
@@ -63,11 +185,25 @@ export class LiveRtcMeshManager {
     fbUser: User;
     viewerBootEpoch: number;
     onRemoteStreamsChange: (streams: Record<string, MediaStream>) => void;
+    onPeerStatesChange?: (states: Record<string, LivePeerConnState>) => void;
+    onKicked?: () => void;
   }) {
     this.liveId = opts.liveId;
     this.fbUser = opts.fbUser;
     this.viewerBootEpoch = opts.viewerBootEpoch;
     this.onRemoteStreamsChange = opts.onRemoteStreamsChange;
+    this.onPeerStatesChange = opts.onPeerStatesChange;
+    this.onKicked = opts.onKicked;
+  }
+
+  public sendKick(targetUid: string) {
+    if (this.disposed || !targetUid || targetUid === this.fbUser.uid) return;
+    void postLiveSignalRelay(this.liveId, this.fbUser.uid, {
+      toUid: targetUid,
+      sessionEpoch: Date.now(),
+      kind: 'kick',
+      payload: JSON.stringify({ kick: true }),
+    });
   }
 
   public setLocalBroadcast(stream: MediaStream | null, localEpoch: number) {
@@ -85,9 +221,33 @@ export class LiveRtcMeshManager {
   }
 
   /**
-   * Synchronize outbound offers to all active viewers/participants in the room,
-   * and send hello triggers to active stage broadcasters we are not yet receiving.
+   * Synchronize live audio/video track switches (e.g. camera flip) on existing outbound PCs
+   * without dropping the call or interrupting voice!
    */
+  public async replaceLocalTrack(
+    kind: 'audio' | 'video',
+    newTrack: MediaStreamTrack | null
+  ): Promise<boolean> {
+    if (this.disposed) return false;
+    let updatedAny = false;
+    for (const entry of this.outPeers.values()) {
+      const transceiver = entry.pc.getTransceivers().find(
+        (tr) => tr.sender.track?.kind === kind || tr.receiver.track?.kind === kind
+      );
+      const sender =
+        transceiver?.sender || entry.pc.getSenders().find((s) => s.track?.kind === kind);
+      if (sender) {
+        try {
+          await sender.replaceTrack(newTrack);
+          updatedAny = true;
+        } catch {
+          // ignore transient replaceTrack error
+        }
+      }
+    }
+    return updatedAny;
+  }
+
   public syncPeers(opts: {
     activePeerUids: string[];
     activeStageBroadcasters: Array<{ uid: string; sessionEpoch: number }>;
@@ -96,23 +256,26 @@ export class LiveRtcMeshManager {
     const myUid = this.fbUser.uid;
     const activeSet = new Set(opts.activePeerUids.filter((u) => u && u !== myUid));
 
-    // Close outbound peers no longer active in room
     for (const [peerUid, entry] of this.outPeers.entries()) {
       if (!activeSet.has(peerUid) || !this.localStream) {
         this.closeOutPeer(peerUid, entry);
       }
     }
 
-    // Create outbound offer if we have local stream and don't have an active PC for this peer yet
     if (this.localStream && this.localEpoch > 0) {
       for (const peerUid of activeSet) {
-        if (!this.outPeers.has(peerUid)) {
+        const existingOut = this.outPeers.get(peerUid);
+        if (
+          !existingOut ||
+          existingOut.pc.connectionState === 'failed' ||
+          existingOut.pc.connectionState === 'closed'
+        ) {
+          if (existingOut) this.closeOutPeer(peerUid, existingOut);
           void this.startOutboundOffer(peerUid, 1);
         }
       }
     }
 
-    // Clean up inbound streams for broadcasters who left the stage
     const stageMap = new Map<string, number>();
     for (const p of opts.activeStageBroadcasters) {
       if (p.uid && p.uid !== myUid) {
@@ -126,21 +289,32 @@ export class LiveRtcMeshManager {
       }
     }
 
-    // Ensure we request streams from active broadcasters we aren't connected to yet
+    const now = Date.now();
     for (const [bUid, bEpoch] of stageMap.entries()) {
       const existingIn = this.inPeers.get(bUid);
-      const alreadyReceiving =
+      const stream = this.remoteStreams.get(bUid);
+      const hasLiveTrack = Boolean(stream && stream.getTracks().some((t) => t.readyState !== 'ended'));
+      const pcHealthy =
         existingIn &&
         existingIn.sessionEpoch === bEpoch &&
-        this.remoteStreams.has(bUid) &&
         existingIn.pc.connectionState !== 'failed' &&
-        existingIn.pc.connectionState !== 'closed';
-      if (alreadyReceiving) continue;
+        existingIn.pc.connectionState !== 'closed' &&
+        existingIn.pc.iceConnectionState !== 'failed' &&
+        existingIn.pc.iceConnectionState !== 'closed';
+
+      if (pcHealthy && hasLiveTrack) continue;
 
       const key = `${bEpoch}:${this.viewerBootEpoch}`;
-      if (this.sentHelloEpochs.get(bUid) !== key) {
-        this.sentHelloEpochs.set(bUid, key);
-        void sendLiveRtcSignal(this.fbUser, this.liveId, {
+      const prevHello = this.sentHelloEpochs.get(bUid);
+      const shouldRetry =
+        !prevHello || prevHello.key !== key || now - prevHello.sentAt >= HELLO_RETRY_MS;
+
+      if (shouldRetry) {
+        this.sentHelloEpochs.set(bUid, { key, sentAt: now });
+        if (!existingIn) {
+          this.setPeerState(bUid, 'connecting');
+        }
+        void postLiveSignalRelay(this.liveId, myUid, {
           toUid: bUid,
           sessionEpoch: this.viewerBootEpoch,
           kind: 'candidate',
@@ -150,9 +324,6 @@ export class LiveRtcMeshManager {
     }
   }
 
-  /**
-   * Force renegotiation/hello for all broadcasters (e.g. when user clicks Reconnect).
-   */
   public forceReconnect(
     activePeerUids: string[],
     activeStageBroadcasters: Array<{ uid: string; sessionEpoch: number }>
@@ -164,90 +335,138 @@ export class LiveRtcMeshManager {
       this.closeInPeer(bUid);
     }
     this.closeAllOutPeers();
+    for (const p of activeStageBroadcasters) {
+      if (p.uid !== this.fbUser.uid) {
+        this.setPeerState(p.uid, 'connecting');
+        void postLiveSignalRelay(this.liveId, this.fbUser.uid, {
+          toUid: p.uid,
+          sessionEpoch: this.viewerBootEpoch,
+          kind: 'candidate',
+          payload: JSON.stringify({ hello: true, stageEpoch: p.sessionEpoch, force: true }),
+        });
+      }
+    }
     this.syncPeers({ activePeerUids, activeStageBroadcasters });
   }
 
-  public async handleIncomingSignals(signals: SocialLiveSignal[]) {
+  public async handleIncomingSignal(
+    sig:
+      | SocialLiveSignal
+      | (Omit<SocialLiveSignal, 'kind'> & { kind: 'offer' | 'answer' | 'candidate' | 'kick' })
+  ) {
     if (this.disposed) return;
-    for (const sig of signals) {
-      if (this.processedSignalIds.has(sig.id)) continue;
+    if (this.processedSignalIds.has(sig.id)) return;
+    this.processedSignalIds.add(sig.id);
+    if (this.processedSignalIds.size > 2500) {
+      this.processedSignalIds.clear();
       this.processedSignalIds.add(sig.id);
-      // Clean up consumed signal doc asynchronously
-      void deleteLiveRtcSignal(this.liveId, sig.id);
+    }
 
-      let parsed: Record<string, unknown> | null = null;
-      try {
-        parsed = JSON.parse(sig.payload) as Record<string, unknown>;
-      } catch {
-        continue;
-      }
-      if (!parsed) continue;
+    if (sig.kind === 'kick') {
+      this.onKicked?.();
+      return;
+    }
 
-      // 1. Viewer Hello / Reconnect trigger received by Broadcaster
-      if (sig.kind === 'candidate' && parsed.hello === true) {
-        if (this.localStream && this.localEpoch > 0) {
-          const existing = this.outPeers.get(sig.fromUid);
+    let parsed: Record<string, unknown> | null = null;
+    try {
+      parsed = JSON.parse(sig.payload) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+    if (!parsed) return;
+
+    // 1. Viewer Hello / Reconnect trigger received by Broadcaster
+    if (sig.kind === 'candidate' && parsed.hello === true) {
+      if (this.localStream && this.localEpoch > 0) {
+        const existing = this.outPeers.get(sig.fromUid);
+        const isForce = parsed.force === true;
+        if (existing && !isForce) {
+          const healthyState =
+            existing.pc.connectionState === 'connected' ||
+            existing.pc.connectionState === 'connecting' ||
+            existing.pc.connectionState === 'new';
+          // Upgrade bootstrap epoch=1 offer without tearing down an active connecting PC
+          if (healthyState && existing.targetBootEpoch === 1) {
+            existing.targetBootEpoch = sig.sessionEpoch;
+            return;
+          }
           if (
-            !existing ||
-            existing.targetBootEpoch !== sig.sessionEpoch ||
-            existing.pc.connectionState === 'failed' ||
-            existing.pc.connectionState === 'closed'
+            healthyState &&
+            existing.targetBootEpoch === sig.sessionEpoch &&
+            existing.pc.iceConnectionState !== 'failed' &&
+            existing.pc.iceConnectionState !== 'disconnected'
           ) {
-            if (existing) this.closeOutPeer(sig.fromUid, existing);
-            await this.startOutboundOffer(sig.fromUid, sig.sessionEpoch);
+            return;
           }
         }
-        continue;
+        if (existing) this.closeOutPeer(sig.fromUid, existing);
+        await this.startOutboundOffer(sig.fromUid, sig.sessionEpoch);
       }
+      return;
+    }
 
-      // 2. Offer received by Viewer / Co-Broadcaster
-      if (sig.kind === 'offer' && typeof parsed.sdp === 'string') {
-        await this.handleOffer(sig.fromUid, sig.sessionEpoch, {
-          type: 'offer',
-          sdp: parsed.sdp,
-        });
-        continue;
-      }
+    // 2. Offer received by Viewer / Co-Broadcaster
+    if (sig.kind === 'offer' && typeof parsed.sdp === 'string') {
+      await this.handleOffer(sig.fromUid, sig.sessionEpoch, {
+        type: 'offer',
+        sdp: parsed.sdp,
+      });
+      return;
+    }
 
-      // 3. Answer received by Broadcaster
-      if (sig.kind === 'answer' && typeof parsed.sdp === 'string') {
-        const outEntry = this.outPeers.get(sig.fromUid);
-        if (!outEntry || outEntry.localEpoch !== sig.sessionEpoch) continue;
-        try {
-          if (outEntry.pc.signalingState === 'have-local-offer') {
-            await outEntry.pc.setRemoteDescription(
-              new RTCSessionDescription({ type: 'answer', sdp: parsed.sdp })
-            );
-            for (const cand of outEntry.pendingCandidates) {
-              await outEntry.pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
-            }
-            outEntry.pendingCandidates = [];
-          }
-        } catch (err) {
-          console.warn('WebRTC setRemoteDescription(answer) warning:', err);
-        }
-        continue;
-      }
-
-      // 4. ICE Candidate (could belong to either inbound PC or outbound PC)
-      if (sig.kind === 'candidate' && parsed.candidate) {
-        const cand = parsed.candidate as RTCIceCandidateInit;
-        const inEntry = this.inPeers.get(sig.fromUid);
-        const outEntry = this.outPeers.get(sig.fromUid);
-
-        if (inEntry && inEntry.sessionEpoch === sig.sessionEpoch) {
-          if (inEntry.pc.remoteDescription) {
-            await inEntry.pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
-          } else {
-            inEntry.pendingCandidates.push(cand);
-          }
-        } else if (outEntry && outEntry.localEpoch === sig.sessionEpoch) {
-          if (outEntry.pc.remoteDescription) {
+    // 3. Answer received by Broadcaster
+    if (sig.kind === 'answer' && typeof parsed.sdp === 'string') {
+      const outEntry = this.outPeers.get(sig.fromUid);
+      if (!outEntry || outEntry.localEpoch !== sig.sessionEpoch) return;
+      try {
+        if (outEntry.pc.signalingState === 'have-local-offer') {
+          await outEntry.pc.setRemoteDescription(
+            new RTCSessionDescription({ type: 'answer', sdp: parsed.sdp })
+          );
+          for (const cand of outEntry.pendingCandidates) {
             await outEntry.pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
-          } else {
-            outEntry.pendingCandidates.push(cand);
           }
+          outEntry.pendingCandidates = [];
         }
+      } catch (err) {
+        console.warn('WebRTC setRemoteDescription(answer) warning:', err);
+      }
+      return;
+    }
+
+    // 4. ICE Candidate (directional routing prevents Host<->Guest collisions!)
+    if (sig.kind === 'candidate' && parsed.candidate) {
+      const cand = parsed.candidate as RTCIceCandidateInit;
+      const dir = parsed.dir;
+      const inEntry = this.inPeers.get(sig.fromUid);
+      const outEntry = this.outPeers.get(sig.fromUid);
+
+      const addToEntry = async (target: InPeerEntry | OutPeerEntry) => {
+        if (target.pc.remoteDescription) {
+          await target.pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+        } else {
+          target.pendingCandidates.push(cand);
+        }
+      };
+
+      if (dir === 'from_broadcaster') {
+        if (inEntry && inEntry.sessionEpoch === sig.sessionEpoch) {
+          await addToEntry(inEntry);
+        }
+        return;
+      }
+      if (dir === 'from_viewer') {
+        if (outEntry && outEntry.localEpoch === sig.sessionEpoch) {
+          await addToEntry(outEntry);
+        }
+        return;
+      }
+
+      // Fallback for legacy untagged candidates
+      if (inEntry && inEntry.sessionEpoch === sig.sessionEpoch) {
+        await addToEntry(inEntry);
+      } else if (outEntry && outEntry.localEpoch === sig.sessionEpoch) {
+        await addToEntry(outEntry);
       }
     }
   }
@@ -262,30 +481,60 @@ export class LiveRtcMeshManager {
       localEpoch,
       pc,
       pendingCandidates: [],
+      disconnectTimer: null,
     };
     this.outPeers.set(peerUid, entry);
 
-    for (const track of this.localStream.getTracks()) {
+    // Add live audio tracks first, then video tracks so voice negotiates smoothly
+    const liveTracks = this.localStream
+      .getTracks()
+      .filter((t) => t.readyState !== 'ended')
+      .sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'audio' ? -1 : 1));
+    for (const track of liveTracks) {
       pc.addTrack(track, this.localStream);
     }
 
     pc.onicecandidate = (ev) => {
       if (this.disposed || !ev.candidate || this.outPeers.get(peerUid) !== entry) return;
-      void sendLiveRtcSignal(this.fbUser, this.liveId, {
+      void postLiveSignalRelay(this.liveId, this.fbUser.uid, {
         toUid: peerUid,
         sessionEpoch: localEpoch,
         kind: 'candidate',
-        payload: JSON.stringify({ candidate: ev.candidate.toJSON() }),
+        payload: JSON.stringify({
+          dir: 'from_broadcaster',
+          candidate: ev.candidate.toJSON(),
+        }),
       });
     };
 
-    pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed') {
+    const handleOutState = () => {
+      if (entry.disconnectTimer !== null) {
+        window.clearTimeout(entry.disconnectTimer);
+        entry.disconnectTimer = null;
+      }
+      const state = pc.connectionState;
+      const iceState = pc.iceConnectionState;
+      if (state === 'failed' || iceState === 'failed') {
         if (this.outPeers.get(peerUid) === entry) {
           this.closeOutPeer(peerUid, entry);
         }
+      } else if (state === 'disconnected' || iceState === 'disconnected') {
+        entry.disconnectTimer = window.setTimeout(() => {
+          if (
+            this.outPeers.get(peerUid) === entry &&
+            (pc.connectionState === 'disconnected' || pc.iceConnectionState === 'disconnected')
+          ) {
+            this.closeOutPeer(peerUid, entry);
+            if (this.localStream) {
+              void this.startOutboundOffer(peerUid, targetBootEpoch);
+            }
+          }
+        }, 4500);
       }
     };
+
+    pc.onconnectionstatechange = handleOutState;
+    pc.oniceconnectionstatechange = handleOutState;
 
     try {
       const offer = await pc.createOffer({
@@ -294,7 +543,7 @@ export class LiveRtcMeshManager {
       });
       if (this.disposed || this.outPeers.get(peerUid) !== entry) return;
       await pc.setLocalDescription(offer);
-      await sendLiveRtcSignal(this.fbUser, this.liveId, {
+      await postLiveSignalRelay(this.liveId, this.fbUser.uid, {
         toUid: peerUid,
         sessionEpoch: localEpoch,
         kind: 'offer',
@@ -323,45 +572,96 @@ export class LiveRtcMeshManager {
       sessionEpoch,
       pc,
       pendingCandidates: [],
+      tracks: new Map(),
+      lastTrackSig: '',
+      disconnectTimer: null,
     };
     this.inPeers.set(broadcasterUid, entry);
+    this.setPeerState(broadcasterUid, 'connecting');
 
-    const assembledStream = new MediaStream();
+    const publishStreamIfChanged = (force = false) => {
+      if (this.disposed || this.inPeers.get(broadcasterUid) !== entry) return;
+      const aliveTracks = [...entry.tracks.values()].filter((t) => t.readyState !== 'ended');
+      const sig = aliveTracks
+        .map((t) => `${t.id}:${t.kind}:${t.readyState}:${t.muted ? 'm' : 'u'}`)
+        .sort()
+        .join('|');
+      if (!force && sig === entry.lastTrackSig) return;
+      entry.lastTrackSig = sig;
+      const freshStream = new MediaStream(aliveTracks);
+      this.remoteStreams.set(broadcasterUid, freshStream);
+      this.emitRemoteStreams();
+    };
 
     pc.ontrack = (ev) => {
       if (this.disposed || this.inPeers.get(broadcasterUid) !== entry) return;
-      const incomingTrack = ev.track;
-      if (!assembledStream.getTracks().some((t) => t.id === incomingTrack.id)) {
-        assembledStream.addTrack(incomingTrack);
-      }
+      const addTracked = (t: MediaStreamTrack) => {
+        if (!entry.tracks.has(t.id)) {
+          entry.tracks.set(t.id, t);
+          t.onunmute = () => publishStreamIfChanged(false);
+          t.onended = () => publishStreamIfChanged(true);
+        }
+      };
+      addTracked(ev.track);
       if (ev.streams[0]) {
         for (const t of ev.streams[0].getTracks()) {
-          if (!assembledStream.getTracks().some((x) => x.id === t.id)) {
-            assembledStream.addTrack(t);
-          }
+          addTracked(t);
         }
       }
-      this.remoteStreams.set(broadcasterUid, assembledStream);
-      this.emitRemoteStreams();
+      publishStreamIfChanged(false);
     };
 
     pc.onicecandidate = (ev) => {
       if (this.disposed || !ev.candidate || this.inPeers.get(broadcasterUid) !== entry) return;
-      void sendLiveRtcSignal(this.fbUser, this.liveId, {
+      void postLiveSignalRelay(this.liveId, this.fbUser.uid, {
         toUid: broadcasterUid,
         sessionEpoch,
         kind: 'candidate',
-        payload: JSON.stringify({ candidate: ev.candidate.toJSON() }),
+        payload: JSON.stringify({
+          dir: 'from_viewer',
+          candidate: ev.candidate.toJSON(),
+        }),
       });
     };
 
-    pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+    const handleInState = () => {
+      if (entry.disconnectTimer !== null) {
+        window.clearTimeout(entry.disconnectTimer);
+        entry.disconnectTimer = null;
+      }
+      const state = pc.connectionState;
+      const iceState = pc.iceConnectionState;
+
+      if (state === 'connected' || iceState === 'connected' || iceState === 'completed') {
+        this.setPeerState(broadcasterUid, 'connected');
+      } else if (state === 'failed' || iceState === 'failed' || state === 'closed') {
+        this.setPeerState(broadcasterUid, 'failed');
         if (this.inPeers.get(broadcasterUid) === entry) {
           this.sentHelloEpochs.delete(broadcasterUid);
         }
+      } else if (state === 'disconnected' || iceState === 'disconnected') {
+        this.setPeerState(broadcasterUid, 'disconnected');
+        entry.disconnectTimer = window.setTimeout(() => {
+          if (
+            this.inPeers.get(broadcasterUid) === entry &&
+            (pc.connectionState === 'disconnected' || pc.iceConnectionState === 'disconnected')
+          ) {
+            this.sentHelloEpochs.delete(broadcasterUid);
+            void postLiveSignalRelay(this.liveId, this.fbUser.uid, {
+              toUid: broadcasterUid,
+              sessionEpoch: this.viewerBootEpoch,
+              kind: 'candidate',
+              payload: JSON.stringify({ hello: true, stageEpoch: sessionEpoch, force: true }),
+            });
+          }
+        }, 4500);
+      } else {
+        this.setPeerState(broadcasterUid, 'connecting');
       }
     };
+
+    pc.onconnectionstatechange = handleInState;
+    pc.oniceconnectionstatechange = handleInState;
 
     try {
       await pc.setRemoteDescription(new RTCSessionDescription(sdp));
@@ -373,7 +673,7 @@ export class LiveRtcMeshManager {
       const answer = await pc.createAnswer();
       if (this.disposed || this.inPeers.get(broadcasterUid) !== entry) return;
       await pc.setLocalDescription(answer);
-      await sendLiveRtcSignal(this.fbUser, this.liveId, {
+      await postLiveSignalRelay(this.liveId, this.fbUser.uid, {
         toUid: broadcasterUid,
         sessionEpoch,
         kind: 'answer',
@@ -385,13 +685,31 @@ export class LiveRtcMeshManager {
     }
   }
 
+  private setPeerState(uid: string, state: LivePeerConnState) {
+    if (this.disposed) return;
+    if (this.peerStates.get(uid) === state) return;
+    this.peerStates.set(uid, state);
+    if (this.onPeerStatesChange) {
+      const obj: Record<string, LivePeerConnState> = {};
+      for (const [k, v] of this.peerStates.entries()) {
+        obj[k] = v;
+      }
+      this.onPeerStatesChange(obj);
+    }
+  }
+
   private closeOutPeer(peerUid: string, entry: OutPeerEntry) {
+    if (entry.disconnectTimer !== null) {
+      window.clearTimeout(entry.disconnectTimer);
+      entry.disconnectTimer = null;
+    }
     if (this.outPeers.get(peerUid) === entry) {
       this.outPeers.delete(peerUid);
     }
     try {
       entry.pc.onicecandidate = null;
       entry.pc.onconnectionstatechange = null;
+      entry.pc.oniceconnectionstatechange = null;
       entry.pc.close();
     } catch {
       // ignore
@@ -407,14 +725,29 @@ export class LiveRtcMeshManager {
   private closeInPeer(broadcasterUid: string) {
     const entry = this.inPeers.get(broadcasterUid);
     if (entry) {
+      if (entry.disconnectTimer !== null) {
+        window.clearTimeout(entry.disconnectTimer);
+        entry.disconnectTimer = null;
+      }
       this.inPeers.delete(broadcasterUid);
       try {
         entry.pc.ontrack = null;
         entry.pc.onicecandidate = null;
         entry.pc.onconnectionstatechange = null;
+        entry.pc.oniceconnectionstatechange = null;
         entry.pc.close();
       } catch {
         // ignore
+      }
+    }
+    if (this.peerStates.has(broadcasterUid)) {
+      this.peerStates.delete(broadcasterUid);
+      if (this.onPeerStatesChange) {
+        const obj: Record<string, LivePeerConnState> = {};
+        for (const [k, v] of this.peerStates.entries()) {
+          obj[k] = v;
+        }
+        this.onPeerStatesChange(obj);
       }
     }
     if (this.remoteStreams.has(broadcasterUid)) {
@@ -438,6 +771,7 @@ export class LiveRtcMeshManager {
     for (const bUid of [...this.inPeers.keys()]) {
       this.closeInPeer(bUid);
     }
+    this.peerStates.clear();
     this.processedSignalIds.clear();
     this.sentHelloEpochs.clear();
   }
@@ -474,7 +808,6 @@ export class LiveSessionRecorder {
     const mixed = new MediaStream();
     this.mixedStream = mixed;
 
-    // 1. Video track (either host video/screen track OR clean fallback canvas card for audio mode)
     const videoTracks = opts.hostStream?.getVideoTracks() || [];
     if (videoTracks.length > 0 && opts.mode !== 'audio') {
       mixed.addTrack(videoTracks[0]);
@@ -526,7 +859,6 @@ export class LiveSessionRecorder {
       }
     }
 
-    // 2. Mix audio via AudioContext so guest audio can be added dynamically too
     try {
       const AudioCtx =
         window.AudioContext ||
@@ -534,6 +866,10 @@ export class LiveSessionRecorder {
       if (AudioCtx) {
         const actx = new AudioCtx();
         this.audioCtx = actx;
+        // CRITICAL: Always resume suspended AudioContext so recorded audio isn't silent!
+        if (actx.state === 'suspended') {
+          void actx.resume().catch(() => {});
+        }
         const dest = actx.createMediaStreamDestination();
         this.audioDest = dest;
         if (opts.hostStream) {
@@ -590,10 +926,18 @@ export class LiveSessionRecorder {
     }
   }
 
+  public resumeAudio() {
+    if (this.stopped || !this.audioCtx) return;
+    if (this.audioCtx.state === 'suspended') {
+      void this.audioCtx.resume().catch(() => {});
+    }
+  }
+
   public attachAudioStream(stream: MediaStream) {
     if (this.stopped || !this.audioCtx || !this.audioDest) return;
+    this.resumeAudio();
     for (const track of stream.getAudioTracks()) {
-      if (this.attachedAudioTrackIds.has(track.id)) continue;
+      if (track.readyState === 'ended' || this.attachedAudioTrackIds.has(track.id)) continue;
       this.attachedAudioTrackIds.add(track.id);
       try {
         const single = new MediaStream([track]);
@@ -624,6 +968,13 @@ export class LiveSessionRecorder {
         window.clearTimeout(fallbackTimer);
         resolve();
       };
+      try {
+        if (typeof rec.requestData === 'function' && rec.state === 'recording') {
+          rec.requestData();
+        }
+      } catch {
+        // ignore requestData errors
+      }
       try {
         rec.stop();
       } catch {

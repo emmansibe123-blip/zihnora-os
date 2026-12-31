@@ -152,14 +152,14 @@ export const LockScreen: React.FC<LockScreenProps> = ({
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         transition={{ duration: reducedMotion ? 0.15 : 0.35 }}
-        className="fm-overlay fixed inset-0 z-90 flex items-center justify-center p-4 sm:p-6 overflow-hidden fm-holo-grid"
+        className="fm-overlay fixed inset-0 z-90 flex items-start sm:items-center justify-center py-4 px-3 sm:p-6 overflow-y-auto fm-holo-grid"
         style={{
           background: theme.backdrop,
           backdropFilter: 'blur(28px)',
         }}
       >
         {/* Atmospheric Celestial Orbital Rings */}
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden">
+        <div className="pointer-events-none fixed inset-0 flex items-center justify-center overflow-hidden">
           <div
             className={`w-[540px] h-[540px] rounded-full border border-dashed opacity-30 ${animationsEnabled ? 'fm-logo-orbit' : ''}`}
             style={{
@@ -195,7 +195,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
               ? { duration: 0.35 }
               : { duration: reducedMotion ? 0.15 : 0.45, ease: [0.16, 1, 0.3, 1] }
           }
-          className="relative z-10 fm-card w-full max-w-md p-6 sm:p-8 text-center overflow-hidden"
+          className="relative z-10 my-auto fm-card w-full max-w-md p-4 sm:p-8 text-center overflow-hidden"
           style={{
             borderColor: theme.cardBorder,
             boxShadow:
@@ -211,7 +211,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
 
           {/* Live Clock & Sanctuary Status Strip */}
           <div
-            className="relative flex items-center justify-between gap-2 pb-4 mb-5 border-b text-xs"
+            className="relative flex items-center justify-between gap-2 pb-3 mb-3.5 sm:pb-4 sm:mb-5 border-b text-xs"
             style={{ borderColor: 'var(--fm-line)' }}
           >
             <div className="flex items-center gap-2 font-mono-num font-bold tabular-nums" style={{ color: 'var(--fm-text)' }}>
@@ -231,32 +231,37 @@ export const LockScreen: React.FC<LockScreenProps> = ({
           </div>
 
           {/* Animated Emblem with Always-On Halo Frame */}
-          <div className="relative flex justify-center mb-3">
-            <ZihnoraLogo size={76} animated={animationsEnabled} showHalo />
+          <div className="relative flex justify-center mb-2 sm:mb-3">
+            <div className="sm:hidden">
+              <ZihnoraLogo size={56} animated={animationsEnabled} showHalo />
+            </div>
+            <div className="hidden sm:block">
+              <ZihnoraLogo size={76} animated={animationsEnabled} showHalo />
+            </div>
           </div>
 
           {/* Owner Identity */}
-          <div className="relative flex items-center justify-center gap-2 mt-2">
+          <div className="relative flex items-center justify-center gap-2 mt-1.5 sm:mt-2">
             {avatarDataUrl && (
               <img
                 src={avatarDataUrl}
                 alt={ownerName || 'Owner'}
-                className="w-6 h-6 rounded-full object-cover border"
+                className="w-6 h-6 rounded-full object-cover border shrink-0"
                 style={{ borderColor: theme.cardBorder }}
               />
             )}
-            <h1 className="font-display text-xl sm:text-2xl font-extrabold tracking-tight truncate">
+            <h1 className="font-display text-lg sm:text-2xl font-extrabold tracking-tight truncate">
               {ownerName || 'ZIHNORA'}
             </h1>
           </div>
 
-          <p className="text-xs sm:text-sm mt-1.5 leading-relaxed" style={{ color: 'var(--fm-muted)' }}>
+          <p className="text-xs sm:text-sm mt-1 leading-relaxed" style={{ color: 'var(--fm-muted)' }}>
             {isBn
               ? 'আপনার ZIHNORA ওয়ার্কস্পেস আনলক করতে ব্যক্তিগত পাসকোড লিখুন।'
               : 'Enter your personal passcode to unlock your ZIHNORA study vault.'}
           </p>
 
-          <form onSubmit={handleSubmit} className="mt-5 space-y-3.5 text-left">
+          <form onSubmit={handleSubmit} className="mt-4 sm:mt-5 space-y-3 text-left">
             <div className="relative">
               <Lock
                 className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2"

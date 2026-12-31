@@ -293,18 +293,19 @@ async function startServer() {
     const driveMatch = rawParam.match(
       /drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?(?:export=download&)?id=)([^/?&#]+)/i
     );
-    if (driveMatch?.[1]) {
-      targetUrlStr = `https://drive.google.com/uc?export=download&id=${driveMatch[1]}`;
+    const driveFileId = driveMatch?.[1] || '';
+    if (driveFileId) {
+      targetUrlStr = `https://drive.usercontent.google.com/download?id=${driveFileId}&export=download&confirm=t`;
     }
 
     try {
       let currentUrl = await validateExternalPdfTarget(targetUrlStr);
       let upstream: globalThis.Response | null = null;
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 35_000);
+      const timeoutId = setTimeout(() => controller.abort(), 60_000);
 
       try {
-        for (let hop = 0; hop < 5; hop += 1) {
+        for (let hop = 0; hop < 6; hop += 1) {
           const resp = await fetch(currentUrl.toString(), {
             method: 'GET',
             redirect: 'manual',
@@ -327,6 +328,23 @@ async function startServer() {
             continue;
           }
 
+          const ctHop = (resp.headers.get('content-type') || '').toLowerCase();
+          if (driveFileId && ctHop.includes('text/html') && hop < 4) {
+            const htmlText = await resp.text().catch(() => '');
+            const confirmMatch = htmlText.match(/name="confirm"\s+value="([^"]+)"/i);
+            const uuidMatch = htmlText.match(/name="uuid"\s+value="([^"]+)"/i);
+            if (confirmMatch?.[1] || uuidMatch?.[1]) {
+              const confirmVal = encodeURIComponent(confirmMatch?.[1] || 't');
+              const uuidPart = uuidMatch?.[1] ? `&uuid=${encodeURIComponent(uuidMatch[1])}` : '';
+              currentUrl = await validateExternalPdfTarget(
+                `https://drive.usercontent.google.com/download?id=${driveFileId}&export=download&confirm=${confirmVal}${uuidPart}`
+              );
+              continue;
+            }
+            res.status(422).json({ error: 'HTML_RESPONSE_NOT_PDF' });
+            return;
+          }
+
           upstream = resp;
           break;
         }
@@ -341,7 +359,7 @@ async function startServer() {
 
       const contentType = (upstream.headers.get('content-type') || '').toLowerCase();
       const contentLen = Number(upstream.headers.get('content-length') || '0');
-      if (contentLen > 60 * 1024 * 1024) {
+      if (contentLen > 150 * 1024 * 1024) {
         res.status(413).json({ error: 'PDF_TOO_LARGE' });
         return;
       }
@@ -372,6 +390,570 @@ async function startServer() {
         });
       }
     }
+  });
+
+  // ============================================================
+  // REAL-TIME LIVE STREAM SIGNALING & PRESENCE RELAY (Zero Firestore Quota)
+  // ============================================================
+  interface LivePeerRecord {
+    uid: string;
+    displayName: string;
+    avatarUrl: string;
+    onStage: boolean;
+    mode: 'camera' | 'audio' | 'screen';
+    micEnabled: boolean;
+    camEnabled: boolean;
+    sessionEpoch: number;
+    joinedAt: number;
+    lastSeenAt: number;
+    res: Response | null;
+    graceTimer: ReturnType<typeof setTimeout> | null;
+  }
+
+  interface LiveRoomRelay {
+    peers: Map<string, LivePeerRecord>;
+    ended: boolean;
+    endedAt: number;
+    endedPostId?: string;
+    updatedAt: number;
+  }
+
+  const MAX_LIVE_ROOMS = 80;
+  const MAX_PEERS_PER_ROOM = 100;
+  const LIVE_STALE_PEER_MS = 90_000;
+  const LIVE_STAGE_DISCONNECT_GRACE_MS = 18_000;
+  const LIVE_VIEWER_DISCONNECT_GRACE_MS = 8_000;
+  const LIVE_ID_REGEX = /^[a-zA-Z0-9_-]{3,120}$/;
+  const liveRooms = new Map<string, LiveRoomRelay>();
+
+  function sanitizeAvatarUrl(raw: unknown): string {
+    if (typeof raw !== 'string') return '';
+    const trimmed = raw.trim().slice(0, 1200);
+    if (!trimmed) return '';
+    if (trimmed.startsWith('/')) return trimmed;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') return trimmed;
+    } catch {
+      return '';
+    }
+    return '';
+  }
+
+  function clearPeerGraceTimer(peer: LivePeerRecord | undefined) {
+    if (peer?.graceTimer) {
+      clearTimeout(peer.graceTimer);
+      peer.graceTimer = null;
+    }
+  }
+
+  function getOrCreateLiveRoom(liveId: string): LiveRoomRelay {
+    let room = liveRooms.get(liveId);
+    if (!room) {
+      if (liveRooms.size >= MAX_LIVE_ROOMS) {
+        const now = Date.now();
+        for (const [id, r] of liveRooms) {
+          if (r.peers.size === 0 || now - r.updatedAt > 15 * 60_000) {
+            for (const p of r.peers.values()) clearPeerGraceTimer(p);
+            liveRooms.delete(id);
+          }
+        }
+      }
+      room = { peers: new Map(), ended: false, endedAt: 0, updatedAt: Date.now() };
+      liveRooms.set(liveId, room);
+    }
+    return room;
+  }
+
+  function pruneStalePeers(room: LiveRoomRelay) {
+    const now = Date.now();
+    for (const [uid, peer] of room.peers) {
+      if (!peer.res && now - peer.lastSeenAt > LIVE_STALE_PEER_MS) {
+        clearPeerGraceTimer(peer);
+        room.peers.delete(uid);
+      }
+    }
+  }
+
+  function buildRoomSnapshot(room: LiveRoomRelay) {
+    pruneStalePeers(room);
+    const viewers = [] as Array<{ uid: string; displayName: string; avatarUrl: string; lastHeartbeatAt: number }>;
+    const participants = [] as Array<{
+      uid: string;
+      displayName: string;
+      avatarUrl: string;
+      mode: 'camera' | 'audio' | 'screen';
+      micEnabled: boolean;
+      camEnabled: boolean;
+      sessionEpoch: number;
+      joinedAt: number;
+      lastHeartbeatAt: number;
+    }>;
+
+    for (const p of room.peers.values()) {
+      viewers.push({
+        uid: p.uid,
+        displayName: p.displayName,
+        avatarUrl: p.avatarUrl,
+        lastHeartbeatAt: p.lastSeenAt,
+      });
+      if (p.onStage) {
+        participants.push({
+          uid: p.uid,
+          displayName: p.displayName,
+          avatarUrl: p.avatarUrl,
+          mode: p.mode,
+          micEnabled: p.micEnabled,
+          camEnabled: p.camEnabled,
+          sessionEpoch: p.sessionEpoch,
+          joinedAt: p.joinedAt,
+          lastHeartbeatAt: p.lastSeenAt,
+        });
+      }
+    }
+    participants.sort((a, b) => a.joinedAt - b.joinedAt);
+    return {
+      viewers,
+      participants,
+      ended: room.ended,
+      endedPostId: room.endedPostId || null,
+      ts: Date.now(),
+    };
+  }
+
+  function writeSseEvent(res: Response, event: string, data: unknown) {
+    try {
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    } catch {
+      // Closed stream ignored
+    }
+  }
+
+  function broadcastRoomState(liveId: string, room: LiveRoomRelay) {
+    const snap = buildRoomSnapshot(room);
+    for (const peer of room.peers.values()) {
+      if (peer.res) {
+        writeSseEvent(peer.res, 'room_state', { liveId, ...snap });
+      }
+    }
+  }
+
+  app.get('/api/live/events', (req: Request, res: Response) => {
+    const liveId = typeof req.query.liveId === 'string' ? req.query.liveId.trim() : '';
+    const uid = typeof req.query.uid === 'string' ? req.query.uid.trim() : '';
+    const nameRaw = typeof req.query.name === 'string' ? req.query.name.trim() : 'Scholar';
+    const avatarSafe = sanitizeAvatarUrl(req.query.avatar);
+
+    if (!LIVE_ID_REGEX.test(liveId) || !LIVE_ID_REGEX.test(uid)) {
+      res.status(400).json({ error: 'INVALID_LIVE_OR_UID' });
+      return;
+    }
+
+    const room = getOrCreateLiveRoom(liveId);
+    pruneStalePeers(room);
+    if (!room.peers.has(uid) && room.peers.size >= MAX_PEERS_PER_ROOM) {
+      res.status(429).json({ error: 'ROOM_FULL' });
+      return;
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+    try {
+      res.write(': connected\n\n');
+    } catch {
+      return;
+    }
+
+    const now = Date.now();
+    const existing = room.peers.get(uid);
+    clearPeerGraceTimer(existing);
+    if (existing?.res && existing.res !== res) {
+      try {
+        existing.res.end();
+      } catch {
+        // ignore old SSE end error
+      }
+    }
+
+    const peer: LivePeerRecord = {
+      uid,
+      displayName: (nameRaw || existing?.displayName || 'Scholar').slice(0, 80),
+      avatarUrl: avatarSafe || existing?.avatarUrl || '',
+      onStage: existing?.onStage || false,
+      mode: existing?.mode || 'camera',
+      micEnabled: existing ? existing.micEnabled : true,
+      camEnabled: existing ? existing.camEnabled : true,
+      sessionEpoch: existing?.sessionEpoch || 1,
+      joinedAt: existing?.joinedAt || now,
+      lastSeenAt: now,
+      res,
+      graceTimer: null,
+    };
+    room.peers.set(uid, peer);
+    room.updatedAt = now;
+
+    // Broadcast updated snapshot immediately to everyone including newly connected peer
+    broadcastRoomState(liveId, room);
+
+    const keepAlive = setInterval(() => {
+      const current = room.peers.get(uid);
+      if (!current || current.res !== res) {
+        clearInterval(keepAlive);
+        return;
+      }
+      current.lastSeenAt = Date.now();
+      try {
+        res.write(`: ping ${Date.now()}\n\n`);
+      } catch {
+        clearInterval(keepAlive);
+      }
+    }, 15_000);
+
+    req.on('close', () => {
+      clearInterval(keepAlive);
+      const current = room.peers.get(uid);
+      if (current && current.res === res) {
+        current.res = null;
+        current.lastSeenAt = Date.now();
+        clearPeerGraceTimer(current);
+        const graceMs = current.onStage
+          ? LIVE_STAGE_DISCONNECT_GRACE_MS
+          : LIVE_VIEWER_DISCONNECT_GRACE_MS;
+        current.graceTimer = setTimeout(() => {
+          const latest = room.peers.get(uid);
+          if (latest && latest === current && !latest.res) {
+            room.peers.delete(uid);
+            room.updatedAt = Date.now();
+            broadcastRoomState(liveId, room);
+            if (room.peers.size === 0 && room.ended) {
+              liveRooms.delete(liveId);
+            }
+          }
+        }, graceMs);
+      }
+    });
+  });
+
+  app.post('/api/live/presence', (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const liveId = typeof body.liveId === 'string' ? body.liveId.trim() : '';
+    const uid = typeof body.uid === 'string' ? body.uid.trim() : '';
+    if (!LIVE_ID_REGEX.test(liveId) || !LIVE_ID_REGEX.test(uid)) {
+      res.status(400).json({ error: 'INVALID_LIVE_OR_UID' });
+      return;
+    }
+
+    const room = getOrCreateLiveRoom(liveId);
+    const now = Date.now();
+    const existing = room.peers.get(uid);
+    const modeRaw = body.mode;
+    const mode: 'camera' | 'audio' | 'screen' =
+      modeRaw === 'audio' || modeRaw === 'screen' ? modeRaw : 'camera';
+
+    const onStage = typeof body.onStage === 'boolean' ? body.onStage : existing?.onStage || false;
+    const nextPeer: LivePeerRecord = {
+      uid,
+      displayName: (typeof body.displayName === 'string' && body.displayName.trim()
+        ? body.displayName.trim()
+        : existing?.displayName || 'Scholar'
+      ).slice(0, 80),
+      avatarUrl: sanitizeAvatarUrl(body.avatarUrl) || existing?.avatarUrl || '',
+      onStage,
+      mode,
+      micEnabled: typeof body.micEnabled === 'boolean' ? body.micEnabled : existing?.micEnabled ?? true,
+      camEnabled: typeof body.camEnabled === 'boolean' ? body.camEnabled : existing?.camEnabled ?? true,
+      sessionEpoch:
+        typeof body.sessionEpoch === 'number' && Number.isFinite(body.sessionEpoch)
+          ? Math.max(1, Math.round(body.sessionEpoch))
+          : existing?.sessionEpoch || now,
+      joinedAt:
+        typeof body.joinedAt === 'number' && Number.isFinite(body.joinedAt) && body.joinedAt > 0
+          ? Math.round(body.joinedAt)
+          : existing?.joinedAt || now,
+      lastSeenAt: now,
+      res: existing?.res || null,
+      graceTimer: existing?.graceTimer || null,
+    };
+    room.peers.set(uid, nextPeer);
+    room.updatedAt = now;
+    broadcastRoomState(liveId, room);
+    res.json({ ok: true, ...buildRoomSnapshot(room) });
+  });
+
+  app.post('/api/live/signal', (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const liveId = typeof body.liveId === 'string' ? body.liveId.trim() : '';
+    const fromUid = typeof body.fromUid === 'string' ? body.fromUid.trim() : '';
+    const toUid = typeof body.toUid === 'string' ? body.toUid.trim() : '';
+    const kind = body.kind;
+    const payload = typeof body.payload === 'string' ? body.payload : '';
+    const sessionEpoch =
+      typeof body.sessionEpoch === 'number' && Number.isFinite(body.sessionEpoch)
+        ? Math.max(1, Math.round(body.sessionEpoch))
+        : Date.now();
+
+    if (
+      !LIVE_ID_REGEX.test(liveId) ||
+      !LIVE_ID_REGEX.test(fromUid) ||
+      (toUid && !LIVE_ID_REGEX.test(toUid)) ||
+      (kind !== 'offer' && kind !== 'answer' && kind !== 'candidate' && kind !== 'kick') ||
+      payload.length > 36_000
+    ) {
+      res.status(400).json({ error: 'INVALID_SIGNAL' });
+      return;
+    }
+
+    const room = liveRooms.get(liveId);
+    if (!room) {
+      res.json({ ok: false, delivered: 0 });
+      return;
+    }
+
+    const sigEvent = {
+      id: `sig_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      liveId,
+      fromUid,
+      toUid: toUid || '*',
+      sessionEpoch,
+      kind,
+      payload,
+      createdAt: Date.now(),
+    };
+
+    let delivered = 0;
+    if (kind === 'kick' && toUid) {
+      const target = room.peers.get(toUid);
+      if (target) {
+        target.onStage = false;
+        if (target.res) {
+          writeSseEvent(target.res, 'signal', sigEvent);
+          delivered += 1;
+        }
+      }
+      broadcastRoomState(liveId, room);
+      res.json({ ok: true, delivered });
+      return;
+    }
+
+    if (toUid) {
+      const target = room.peers.get(toUid);
+      if (target?.res) {
+        writeSseEvent(target.res, 'signal', sigEvent);
+        delivered = 1;
+      }
+    } else {
+      for (const peer of room.peers.values()) {
+        if (peer.uid !== fromUid && peer.res) {
+          writeSseEvent(peer.res, 'signal', sigEvent);
+          delivered += 1;
+        }
+      }
+    }
+    res.json({ ok: true, delivered });
+  });
+
+  app.post('/api/live/leave', (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const liveId = typeof body.liveId === 'string' ? body.liveId.trim() : '';
+    const uid = typeof body.uid === 'string' ? body.uid.trim() : '';
+    const stageOnly = Boolean(body.stageOnly);
+
+    if (!LIVE_ID_REGEX.test(liveId) || !LIVE_ID_REGEX.test(uid)) {
+      res.status(400).json({ error: 'INVALID_LIVE_OR_UID' });
+      return;
+    }
+
+    const room = liveRooms.get(liveId);
+    if (room) {
+      const peer = room.peers.get(uid);
+      if (peer) {
+        if (stageOnly) {
+          peer.onStage = false;
+        } else {
+          clearPeerGraceTimer(peer);
+          room.peers.delete(uid);
+        }
+        room.updatedAt = Date.now();
+        broadcastRoomState(liveId, room);
+      }
+    }
+    res.json({ ok: true });
+  });
+
+  app.post('/api/live/end', (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const liveId = typeof body.liveId === 'string' ? body.liveId.trim() : '';
+    const endedPostId = typeof body.endedPostId === 'string' ? body.endedPostId.trim().slice(0, 120) : '';
+    if (!LIVE_ID_REGEX.test(liveId)) {
+      res.status(400).json({ error: 'INVALID_LIVE_ID' });
+      return;
+    }
+    const room = getOrCreateLiveRoom(liveId);
+    room.ended = true;
+    room.endedAt = Date.now();
+    if (endedPostId) room.endedPostId = endedPostId;
+    for (const peer of room.peers.values()) {
+      peer.onStage = false;
+      if (peer.res) {
+        writeSseEvent(peer.res, 'live_ended', { liveId, endedPostId: room.endedPostId || null });
+      }
+    }
+    broadcastRoomState(liveId, room);
+    res.json({ ok: true });
+  });
+
+  // ============================================================
+  // REAL-TIME 1-ON-1 AUDIO/VIDEO CALL RING RELAY (Zero Firestore Quota)
+  // ============================================================
+  interface CallUserStream {
+    uid: string;
+    res: Response;
+    connectedAt: number;
+  }
+  const callStreams = new Map<string, CallUserStream>();
+
+  app.get('/api/call/events', (req: Request, res: Response) => {
+    const uid = typeof req.query.uid === 'string' ? req.query.uid.trim() : '';
+    if (!LIVE_ID_REGEX.test(uid)) {
+      res.status(400).json({ error: 'INVALID_UID' });
+      return;
+    }
+
+    const prev = callStreams.get(uid);
+    if (prev && prev.res !== res) {
+      try {
+        prev.res.end();
+      } catch {
+        // ignore previous stream close errors
+      }
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+    try {
+      res.write(': call-connected\n\n');
+    } catch {
+      return;
+    }
+
+    const entry: CallUserStream = { uid, res, connectedAt: Date.now() };
+    callStreams.set(uid, entry);
+
+    const ping = setInterval(() => {
+      if (callStreams.get(uid)?.res !== res) {
+        clearInterval(ping);
+        return;
+      }
+      try {
+        res.write(`: ping ${Date.now()}\n\n`);
+      } catch {
+        clearInterval(ping);
+      }
+    }, 20_000);
+
+    req.on('close', () => {
+      clearInterval(ping);
+      if (callStreams.get(uid)?.res === res) {
+        callStreams.delete(uid);
+      }
+    });
+  });
+
+  app.post('/api/call/invite', (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const roomId = typeof body.roomId === 'string' ? body.roomId.trim() : '';
+    const fromUid = typeof body.fromUid === 'string' ? body.fromUid.trim() : '';
+    const toUid = typeof body.toUid === 'string' ? body.toUid.trim() : '';
+    const mode = body.mode === 'audio' ? 'audio' : 'video';
+    const fromName = (typeof body.fromName === 'string' && body.fromName.trim()
+      ? body.fromName.trim()
+      : 'ZIHNORA Scholar'
+    ).slice(0, 80);
+    const fromAvatar = sanitizeAvatarUrl(body.fromAvatar);
+
+    if (
+      !LIVE_ID_REGEX.test(roomId) ||
+      !LIVE_ID_REGEX.test(fromUid) ||
+      !LIVE_ID_REGEX.test(toUid) ||
+      fromUid === toUid
+    ) {
+      res.status(400).json({ error: 'INVALID_CALL_INVITE' });
+      return;
+    }
+
+    const callee = callStreams.get(toUid);
+    if (!callee) {
+      res.json({ ok: true, reachable: false });
+      return;
+    }
+
+    writeSseEvent(callee.res, 'call_invite', {
+      roomId,
+      fromUid,
+      fromName,
+      fromAvatar,
+      toUid,
+      mode,
+      ts: Date.now(),
+    });
+    res.json({ ok: true, reachable: true });
+  });
+
+  app.post('/api/call/respond', (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const roomId = typeof body.roomId === 'string' ? body.roomId.trim() : '';
+    const fromUid = typeof body.fromUid === 'string' ? body.fromUid.trim() : '';
+    const toUid = typeof body.toUid === 'string' ? body.toUid.trim() : '';
+    const status =
+      body.status === 'accepted' || body.status === 'declined' || body.status === 'busy'
+        ? body.status
+        : 'declined';
+
+    if (!LIVE_ID_REGEX.test(roomId) || !LIVE_ID_REGEX.test(fromUid) || !LIVE_ID_REGEX.test(toUid)) {
+      res.status(400).json({ error: 'INVALID_CALL_RESPONSE' });
+      return;
+    }
+
+    const target = callStreams.get(toUid);
+    if (target) {
+      writeSseEvent(target.res, 'call_response', {
+        roomId,
+        fromUid,
+        toUid,
+        status,
+        ts: Date.now(),
+      });
+    }
+    res.json({ ok: true, delivered: Boolean(target) });
+  });
+
+  app.post('/api/call/hangup', (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const roomId = typeof body.roomId === 'string' ? body.roomId.trim() : '';
+    const fromUid = typeof body.fromUid === 'string' ? body.fromUid.trim() : '';
+    const toUid = typeof body.toUid === 'string' ? body.toUid.trim() : '';
+
+    if (!LIVE_ID_REGEX.test(roomId) || !LIVE_ID_REGEX.test(fromUid) || !LIVE_ID_REGEX.test(toUid)) {
+      res.status(400).json({ error: 'INVALID_CALL_HANGUP' });
+      return;
+    }
+
+    const target = callStreams.get(toUid);
+    if (target) {
+      writeSseEvent(target.res, 'call_hangup', {
+        roomId,
+        fromUid,
+        toUid,
+        ts: Date.now(),
+      });
+    }
+    res.json({ ok: true, delivered: Boolean(target) });
   });
 
   app.all('/api/*', (_req: Request, res: Response) => {
