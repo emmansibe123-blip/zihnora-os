@@ -235,6 +235,16 @@ export class LiveRtcMeshManager {
     kind: string;
     payload?: string;
   }) => void;
+  private firestoreSignalBridge?: (data: {
+    toUid: string;
+    sessionEpoch: number;
+    kind: 'offer' | 'answer' | 'candidate';
+    payload: string;
+  }) => Promise<void> | void;
+  private expressKnownPeers = new Set<string>();
+  private firestoreBridgePeers = new Set<string>();
+  private peerFirstSyncAt = new Map<string, number>();
+  private firestoreCandSentCounts = new Map<string, number>();
   private disposed = false;
 
   constructor(opts: {
@@ -254,6 +264,12 @@ export class LiveRtcMeshManager {
       kind: string;
       payload?: string;
     }) => void;
+    firestoreSignalBridge?: (data: {
+      toUid: string;
+      sessionEpoch: number;
+      kind: 'offer' | 'answer' | 'candidate';
+      payload: string;
+    }) => Promise<void> | void;
   }) {
     this.liveId = opts.liveId;
     this.fbUser = opts.fbUser;
@@ -265,6 +281,7 @@ export class LiveRtcMeshManager {
     this.onRelayNeeded = opts.onRelayNeeded;
     this.onRoomState = opts.onRoomState;
     this.onControlSignal = opts.onControlSignal;
+    this.firestoreSignalBridge = opts.firestoreSignalBridge;
     void refreshLiveRtcConfig();
     this.connectSignalSocket();
   }
@@ -338,10 +355,32 @@ export class LiveRtcMeshManager {
     }
   }
 
+  public markExpressPeers(uids: string[]) {
+    if (this.disposed) return;
+    this.expressKnownPeers = new Set(uids.filter((u) => u && u !== this.fbUser.uid));
+  }
+
+  private shouldMirrorSignalToFirestore(data: LiveRtcSignalPayload): boolean {
+    if (!this.firestoreSignalBridge || !data.toUid || data.toUid === this.fbUser.uid) return false;
+    if (data.kind !== 'offer' && data.kind !== 'answer' && data.kind !== 'candidate') return false;
+    // Mirror always if peer was NOT seen on this Express server, OR if Express P2P stalled > 2.5s
+    const peerMissingOnExpress = !this.expressKnownPeers.has(data.toUid);
+    const peerEnabledBridge = this.firestoreBridgePeers.has(data.toUid);
+    if (!peerMissingOnExpress && !peerEnabledBridge) return false;
+    if (data.kind === 'candidate') {
+      const key = `${data.toUid}:${data.sessionEpoch}`;
+      const count = this.firestoreCandSentCounts.get(key) || 0;
+      if (count >= 16) return false;
+      this.firestoreCandSentCounts.set(key, count + 1);
+    }
+    return true;
+  }
+
   private dispatchSignal(data: LiveRtcSignalPayload): void {
     if (this.disposed) return;
     const sigId = `sig_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const ws = this.signalWs;
+    let sentViaWs = false;
     if (ws && ws.readyState === WebSocket.OPEN) {
       try {
         ws.send(
@@ -354,12 +393,24 @@ export class LiveRtcMeshManager {
             payload: data.payload,
           })
         );
-        return;
+        sentViaWs = true;
       } catch {
         // Fall through to HTTP POST relay
       }
     }
-    void postLiveSignalRelay(this.liveId, this.fbUser.uid, data);
+    if (!sentViaWs) {
+      void postLiveSignalRelay(this.liveId, this.fbUser.uid, data);
+    }
+    if (this.shouldMirrorSignalToFirestore(data)) {
+      void Promise.resolve(
+        this.firestoreSignalBridge?.({
+          toUid: data.toUid,
+          sessionEpoch: data.sessionEpoch,
+          kind: data.kind as 'offer' | 'answer' | 'candidate',
+          payload: data.payload,
+        })
+      ).catch(() => {});
+    }
   }
 
   public requestMediaRelay(targetUid: string) {
@@ -497,6 +548,14 @@ export class LiveRtcMeshManager {
         existingIn.pc.iceConnectionState !== 'failed' &&
         existingIn.pc.iceConnectionState !== 'closed';
 
+      if (!this.peerFirstSyncAt.has(bUid)) {
+        this.peerFirstSyncAt.set(bUid, now);
+      }
+      // If peer hasn't connected over Express within 2.5s, enable Firestore signal bridge for future retries
+      if (now - (this.peerFirstSyncAt.get(bUid) || now) >= 2500) {
+        this.firestoreBridgePeers.add(bUid);
+      }
+
       if ((pcHealthy && hasLiveTrack) || inActivelyConnecting) continue;
 
       const key = `${bEpoch}:${this.viewerBootEpoch}`;
@@ -609,6 +668,11 @@ export class LiveRtcMeshManager {
     if (sig.kind === 'candidate' && parsed.relayNeeded === true) {
       this.onRelayNeeded?.(sig.fromUid);
       return;
+    }
+
+    // If signal arrived from Firestore or while connecting, allow replies to mirror back over Firestore too
+    if (sig.fromUid && sig.fromUid !== this.fbUser.uid && !this.expressKnownPeers.has(sig.fromUid)) {
+      this.firestoreBridgePeers.add(sig.fromUid);
     }
 
     // 1. Viewer Hello / Reconnect trigger received by Broadcaster
@@ -1066,6 +1130,10 @@ export class LiveRtcMeshManager {
     this.peerStates.clear();
     this.processedSignalIds.clear();
     this.sentHelloEpochs.clear();
+    this.expressKnownPeers.clear();
+    this.firestoreBridgePeers.clear();
+    this.peerFirstSyncAt.clear();
+    this.firestoreCandSentCounts.clear();
   }
 }
 

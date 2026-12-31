@@ -65,10 +65,19 @@ import {
 import {
   bumpLiveReactionCount,
   createSocialLive,
+  deleteLiveRtcSignal,
   deleteSocialLive,
   endSocialLive,
+  joinLiveStage,
+  leaveLiveStage,
+  leaveLiveViewer,
   sendLiveMessage,
+  sendLiveRtcSignal,
+  sendLiveViewerHeartbeat,
   subscribeLiveMessages,
+  subscribeLiveRtcSignals,
+  subscribeLiveStageParticipants,
+  subscribeLiveViewers,
   updateSocialLiveRecording,
 } from '../../communityFirebase';
 import {
@@ -942,8 +951,10 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
     });
   }, []);
 
+  const lastFirestoreStageWriteRef = useRef<number>(0);
+
   const pushPresenceNow = useCallback(
-    (
+    async (
       liveId: string,
       overrides?: Partial<{
         onStage: boolean;
@@ -952,21 +963,40 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
         camEnabled: boolean;
         sessionEpoch: number;
         joinedAt: number;
-      }>
+      }>,
+      syncFirestoreStage = false
     ) => {
-      if (!fbUser) return Promise.resolve(false);
+      if (!fbUser) return false;
       const prof = profileRef.current;
+      const nextOnStage = overrides?.onStage ?? onStageRef.current;
+      const nextMode = overrides?.mode ?? stageModeRef.current;
+      const nextMic = overrides?.micEnabled ?? micEnabledRef.current;
+      const nextCam = overrides?.camEnabled ?? camEnabledRef.current;
+      const nextEpoch = overrides?.sessionEpoch ?? (stageEpochRef.current || 1);
+      const nextJoinedAt = overrides?.joinedAt ?? (stageJoinedAtRef.current || Date.now());
+
+      if (nextOnStage && (syncFirestoreStage || Date.now() - lastFirestoreStageWriteRef.current > 4 * 60_000)) {
+        lastFirestoreStageWriteRef.current = Date.now();
+        void joinLiveStage(fbUser, prof, liveId, {
+          mode: nextMode,
+          micEnabled: nextMic,
+          camEnabled: nextCam,
+          sessionEpoch: nextEpoch,
+          joinedAt: nextJoinedAt,
+        }).catch(() => {});
+      }
+
       return postLivePresenceRelay({
         liveId,
         uid: fbUser.uid,
         displayName: prof.username || fbUser.displayName || 'Scholar',
         avatarUrl: prof.avatarUrl || '',
-        onStage: overrides?.onStage ?? onStageRef.current,
-        mode: overrides?.mode ?? stageModeRef.current,
-        micEnabled: overrides?.micEnabled ?? micEnabledRef.current,
-        camEnabled: overrides?.camEnabled ?? camEnabledRef.current,
-        sessionEpoch: overrides?.sessionEpoch ?? (stageEpochRef.current || 1),
-        joinedAt: overrides?.joinedAt ?? (stageJoinedAtRef.current || Date.now()),
+        onStage: nextOnStage,
+        mode: nextMode,
+        micEnabled: nextMic,
+        camEnabled: nextCam,
+        sessionEpoch: nextEpoch,
+        joinedAt: nextJoinedAt,
       });
     },
     [fbUser]
@@ -1076,7 +1106,12 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
         authorizedLiveIdRef.current = null;
       }
       if (liveIdToLeave && fbUser) {
-        await postLiveLeaveRelay(liveIdToLeave, fbUser.uid, !leaveRoomCompletely);
+        lastFirestoreStageWriteRef.current = 0;
+        await Promise.all([
+          postLiveLeaveRelay(liveIdToLeave, fbUser.uid, !leaveRoomCompletely),
+          leaveLiveStage(liveIdToLeave, fbUser.uid),
+          leaveRoomCompletely ? leaveLiveViewer(liveIdToLeave, fbUser.uid) : Promise.resolve(),
+        ]);
       }
     },
     [disconnectLiveKit, fbUser]
@@ -1146,15 +1181,57 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
     let es: EventSource | null = null;
     let presenceKeepAlive: number | null = null;
     let retrySyncTimer: number | null = null;
+    let unsubFsViewers: (() => void) | null = null;
+    let unsubFsStage: (() => void) | null = null;
+    let unsubFsSignals: (() => void) | null = null;
+    let expressViewers: SocialLiveViewer[] = [];
+    let firestoreViewers: SocialLiveViewer[] = [];
+    let expressStage: SocialLiveStageParticipant[] = [];
+    let firestoreStage: SocialLiveStageParticipant[] = [];
     let disposed = false;
+
+    const syncMergedPresence = () => {
+      if (disposed) return;
+      const viewerMap = new Map<string, SocialLiveViewer>();
+      for (const v of firestoreViewers) viewerMap.set(v.uid, v);
+      for (const v of expressViewers) {
+        const prev = viewerMap.get(v.uid);
+        if (!prev || v.lastHeartbeatAt >= prev.lastHeartbeatAt) {
+          viewerMap.set(v.uid, v);
+        }
+      }
+      setViewers(Array.from(viewerMap.values()));
+
+      const stageMap = new Map<string, SocialLiveStageParticipant>();
+      for (const p of firestoreStage) stageMap.set(p.uid, p);
+      for (const p of expressStage) {
+        const prev = stageMap.get(p.uid);
+        if (!prev || p.lastHeartbeatAt >= prev.lastHeartbeatAt || p.sessionEpoch >= prev.sessionEpoch) {
+          stageMap.set(p.uid, p);
+        }
+      }
+      const mergedStage = Array.from(stageMap.values()).sort((a, b) => a.joinedAt - b.joinedAt);
+      setStageParticipants(mergedStage);
+
+      if (rtcManagerRef.current) {
+        const expUids = new Set<string>();
+        expressViewers.forEach((v) => expUids.add(v.uid));
+        expressStage.forEach((p) => expUids.add(p.uid));
+        rtcManagerRef.current.markExpressPeers([...expUids]);
+      }
+    };
 
     const handlePageHide = () => {
       if (fbUser) {
         postLiveLeaveBeacon(roomId, fbUser.uid, false);
+        void leaveLiveStage(roomId, fbUser.uid);
+        void leaveLiveViewer(roomId, fbUser.uid);
       }
     };
 
     if (fbUser && activeLive.status === 'live') {
+      void sendLiveViewerHeartbeat(fbUser, profileRef.current, roomId);
+
       const applyRoomState = (data: {
         viewers?: SocialLiveViewer[];
         participants?: SocialLiveStageParticipant[];
@@ -1167,8 +1244,9 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
         liveKitConfigured?: boolean;
       }) => {
         if (disposed) return;
-        if (Array.isArray(data.viewers)) setViewers(data.viewers);
-        if (Array.isArray(data.participants)) setStageParticipants(data.participants);
+        if (Array.isArray(data.viewers)) expressViewers = data.viewers;
+        if (Array.isArray(data.participants)) expressStage = data.participants;
+        syncMergedPresence();
         if (Array.isArray(data.waitingRequests)) setWaitingRequests(data.waitingRequests);
         if (Array.isArray(data.forcedMutedUids)) setForcedMutedUids(data.forcedMutedUids);
         if (Array.isArray(data.forcedCamOffUids)) setForcedCamOffUids(data.forcedCamOffUids);
@@ -1346,6 +1424,7 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
           applyRoomState(snap as Parameters<typeof applyRoomState>[0]);
         },
         onControlSignal: handleControlSignal,
+        firestoreSignalBridge: (data) => sendLiveRtcSignal(fbUser, roomId, data),
         onRelayNeeded: () => {
           if (!disposed && activeMediaEngineRef.current !== 'livekit') {
             relay.unlockAudio();
@@ -1487,6 +1566,24 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
         });
       }, 8000);
 
+      unsubFsViewers = subscribeLiveViewers(roomId, (fsViewers) => {
+        firestoreViewers = fsViewers;
+        syncMergedPresence();
+      });
+
+      unsubFsStage = subscribeLiveStageParticipants(roomId, (fsStage) => {
+        firestoreStage = fsStage;
+        syncMergedPresence();
+      });
+
+      unsubFsSignals = subscribeLiveRtcSignals(roomId, fbUser.uid, (sigs) => {
+        if (disposed || activeMediaEngineRef.current === 'livekit') return;
+        sigs.forEach((sig) => {
+          void mgr.handleIncomingSignal(sig);
+          void deleteLiveRtcSignal(roomId, sig.id);
+        });
+      });
+
       window.addEventListener('pagehide', handlePageHide);
       window.addEventListener('beforeunload', handlePageHide);
     }
@@ -1494,6 +1591,13 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
     return () => {
       disposed = true;
       unsubMsgs();
+      unsubFsViewers?.();
+      unsubFsStage?.();
+      unsubFsSignals?.();
+      if (fbUser) {
+        void leaveLiveViewer(roomId, fbUser.uid);
+        void leaveLiveStage(roomId, fbUser.uid);
+      }
       if (presenceKeepAlive !== null) window.clearInterval(presenceKeepAlive);
       if (retrySyncTimer !== null) window.clearInterval(retrySyncTimer);
       window.removeEventListener('pagehide', handlePageHide);
@@ -1519,12 +1623,12 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
   }, [remoteStreams, liveKitTiles]);
 
   const activeViewers = useMemo(
-    () => viewers.filter((v) => nowTick - v.lastHeartbeatAt < 90_000),
+    () => viewers.filter((v) => nowTick - v.lastHeartbeatAt < 8 * 60_000),
     [viewers, nowTick]
   );
 
   const activeStageParticipants = useMemo(
-    () => stageParticipants.filter((p) => nowTick - p.lastHeartbeatAt < 90_000),
+    () => stageParticipants.filter((p) => nowTick - p.lastHeartbeatAt < 8 * 60_000),
     [stageParticipants, nowTick]
   );
 
@@ -1782,14 +1886,18 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
       setStageJoinedAt(epoch);
       setOnStage(true);
 
-      await pushPresenceNow(targetLive.id, {
-        onStage: true,
-        mode: actualMode,
-        micEnabled: hasMic,
-        camEnabled: hasCam,
-        sessionEpoch: epoch,
-        joinedAt: epoch,
-      });
+      await pushPresenceNow(
+        targetLive.id,
+        {
+          onStage: true,
+          mode: actualMode,
+          micEnabled: hasMic,
+          camEnabled: hasCam,
+          sessionEpoch: epoch,
+          joinedAt: epoch,
+        },
+        true
+      );
 
       // Ensure secure room token + LiveKit SFU when server configures LIVEKIT_* credentials
       let resolvedToken = opts?.tokenResp || null;
@@ -2655,7 +2763,7 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
     });
     micEnabledRef.current = next;
     setMicEnabled(next);
-    void pushPresenceNow(activeLive.id, { micEnabled: next });
+    void pushPresenceNow(activeLive.id, { micEnabled: next }, true);
   };
 
   const handleMuteAllGuests = () => {
@@ -2685,7 +2793,7 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
     });
     camEnabledRef.current = next;
     setCamEnabled(next);
-    void pushPresenceNow(activeLive.id, { camEnabled: next });
+    void pushPresenceNow(activeLive.id, { camEnabled: next }, true);
   };
 
   const handleFlipCamera = async () => {

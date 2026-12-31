@@ -1086,6 +1086,45 @@ service cloud.firestore {
         && data.createdAt is int && data.createdAt > 0;
     }
 
+    function isValidSocialCall(data, callId) {
+      return data.keys().hasAll([
+          'id', 'roomId', 'callerUid', 'callerName', 'callerAvatar',
+          'calleeUid', 'calleeName', 'mode', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'roomId', 'callerUid', 'callerName', 'callerAvatar',
+          'calleeUid', 'calleeName', 'mode', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == callId && isValidId(data.id)
+        && data.roomId is string && data.roomId == callId && isValidId(data.roomId)
+        && data.callerUid is string && isValidId(data.callerUid)
+        && data.callerName is string && data.callerName.size() >= 1 && data.callerName.size() <= 80
+        && data.callerAvatar is string && data.callerAvatar.size() <= 1200
+        && data.calleeUid is string && isValidId(data.calleeUid) && data.calleeUid != data.callerUid
+        && data.calleeName is string && data.calleeName.size() >= 1 && data.calleeName.size() <= 80
+        && data.mode in ['audio', 'video']
+        && data.status in ['ringing', 'accepted', 'declined', 'ended', 'missed']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSocialCallSignal(data, callId, signalId) {
+      return data.keys().hasAll([
+          'id', 'callId', 'fromUid', 'toUid', 'sessionEpoch', 'kind', 'payload', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'callId', 'fromUid', 'toUid', 'sessionEpoch', 'kind', 'payload', 'createdAt'
+        ])
+        && data.id is string && data.id == signalId && isValidId(data.id)
+        && data.callId is string && data.callId == callId && isValidId(data.callId)
+        && data.fromUid is string && data.fromUid == request.auth.uid && isValidId(data.fromUid)
+        && data.toUid is string && isValidId(data.toUid) && data.toUid != data.fromUid
+        && data.sessionEpoch is int && data.sessionEpoch > 0
+        && data.kind in ['offer', 'answer', 'candidate']
+        && data.payload is string && data.payload.size() >= 2 && data.payload.size() <= 32000
+        && data.createdAt is int && data.createdAt > 0;
+    }
+
     function isValidSocialNasheed(data, trackId) {
       return data.keys().hasAll([
           'id', 'title', 'artist', 'category', 'audioUrl', 'description',
@@ -2131,6 +2170,76 @@ service cloud.firestore {
         allow update: if false;
 
         allow delete: if isVerifiedUser() && isValidId(liveId) && isValidId(signalId) && (
+          existing().toUid == request.auth.uid || existing().fromUid == request.auth.uid || isAdmin()
+        );
+      }
+    }
+
+    match /socialCalls/{callId} {
+      allow get: if isSignedIn() && isValidId(callId) && (
+        existing().callerUid == request.auth.uid ||
+        existing().calleeUid == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().callerUid == request.auth.uid ||
+        existing().calleeUid == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow create: if isVerifiedUser()
+        && isValidId(callId)
+        && isValidSocialCall(incoming(), callId)
+        && incoming().callerUid == request.auth.uid
+        && incoming().status == 'ringing'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(callId)
+        && isValidSocialCall(incoming(), callId)
+        && incoming().id == existing().id
+        && incoming().roomId == existing().roomId
+        && incoming().callerUid == existing().callerUid
+        && incoming().calleeUid == existing().calleeUid
+        && incoming().mode == existing().mode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            (existing().callerUid == request.auth.uid || existing().calleeUid == request.auth.uid) &&
+            existing().status in ['ringing', 'accepted'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(callId) && (
+        existing().callerUid == request.auth.uid ||
+        existing().calleeUid == request.auth.uid ||
+        isAdmin()
+      );
+
+      match /signals/{signalId} {
+        allow get: if isSignedIn() && isValidId(callId) && isValidId(signalId)
+          && exists(/databases/$(database)/documents/socialCalls/$(callId))
+          && (existing().toUid == request.auth.uid || existing().fromUid == request.auth.uid || isAdmin());
+        allow list: if isSignedIn() && isValidId(callId)
+          && exists(/databases/$(database)/documents/socialCalls/$(callId))
+          && (existing().toUid == request.auth.uid || existing().fromUid == request.auth.uid || isAdmin());
+
+        allow create: if isVerifiedUser()
+          && isValidId(callId) && isValidId(signalId)
+          && exists(/databases/$(database)/documents/socialCalls/$(callId))
+          && (
+            get(/databases/$(database)/documents/socialCalls/$(callId)).data.callerUid == request.auth.uid ||
+            get(/databases/$(database)/documents/socialCalls/$(callId)).data.calleeUid == request.auth.uid
+          )
+          && isValidSocialCallSignal(incoming(), callId, signalId);
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser() && isValidId(callId) && isValidId(signalId) && (
           existing().toUid == request.auth.uid || existing().fromUid == request.auth.uid || isAdmin()
         );
       }

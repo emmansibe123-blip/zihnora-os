@@ -26,6 +26,11 @@ import {
 } from '../../utils/liveRtc';
 import { RoomMediaRelayClient } from '../../utils/mediaRelayFallback';
 import { SocialMediaImage } from '../../socialMedia';
+import {
+  deleteDirectCallRtcSignal,
+  sendDirectCallRtcSignal,
+  subscribeDirectCallRtcSignals,
+} from '../../communityFirebase';
 
 export interface ActiveDirectCallSession {
   roomId: string;
@@ -97,9 +102,21 @@ export const SocialCallModal: React.FC<SocialCallModalProps> = ({
   const relayRef = useRef<RoomMediaRelayClient | null>(null);
   const micRef = useRef(true);
   const camRef = useRef(call.mode === 'video');
+  const callAcceptedRef = useRef(call.accepted);
   const stageEpochRef = useRef(Date.now());
   const viewersRef = useRef<SocialLiveViewer[]>([]);
   const participantsRef = useRef<SocialLiveStageParticipant[]>([]);
+
+  useEffect(() => {
+    callAcceptedRef.current = call.accepted;
+    if (call.accepted && rtcRef.current) {
+      const peerEpoch = participantsRef.current.find((p) => p.uid === call.peerUid)?.sessionEpoch || 1;
+      rtcRef.current.syncPeers({
+        activePeerUids: [call.peerUid],
+        activeStageBroadcasters: [{ uid: call.peerUid, sessionEpoch: peerEpoch }],
+      });
+    }
+  }, [call.accepted, call.peerUid]);
 
   const remoteStream = remoteStreams[call.peerUid] || Object.values(remoteStreams)[0] || null;
   const peerConnState = peerStates[call.peerUid];
@@ -256,6 +273,7 @@ export const SocialCallModal: React.FC<SocialCallModalProps> = ({
     let es: EventSource | null = null;
     let keepAlive: number | null = null;
     let retryTimer: number | null = null;
+    let unsubFsSignals: (() => void) | null = null;
 
     const relay = new RoomMediaRelayClient({
       roomId: call.roomId,
@@ -340,7 +358,12 @@ export const SocialCallModal: React.FC<SocialCallModalProps> = ({
           viewersRef.current = vList;
           participantsRef.current = sList;
           setPeerPresentOnRoom(sList.some((p) => p.uid === call.peerUid));
+          mgr.markExpressPeers([
+            ...vList.map((v) => v.uid),
+            ...sList.map((p) => p.uid),
+          ]);
         },
+        firestoreSignalBridge: (data) => sendDirectCallRtcSignal(fbUser, call.roomId, data),
       });
       rtcRef.current = mgr;
       if (localStreamRef.current) {
@@ -400,23 +423,54 @@ export const SocialCallModal: React.FC<SocialCallModalProps> = ({
         }
       });
 
+      const syncWithPeerFallback = () => {
+        if (disposed || !rtcRef.current) return;
+        const peerUids = new Set<string>();
+        viewersRef.current.forEach((v) => peerUids.add(v.uid));
+        participantsRef.current.forEach((p) => peerUids.add(p.uid));
+        const broadcasters = [...participantsRef.current];
+        if (callAcceptedRef.current && !broadcasters.some((p) => p.uid === call.peerUid)) {
+          peerUids.add(call.peerUid);
+          broadcasters.push({
+            uid: call.peerUid,
+            displayName: call.peerName,
+            avatarUrl: call.peerAvatar,
+            mode: call.mode === 'video' ? 'camera' : 'audio',
+            micEnabled: true,
+            camEnabled: call.mode === 'video',
+            sessionEpoch: 1,
+            joinedAt: Date.now(),
+            lastHeartbeatAt: Date.now(),
+          });
+        }
+        rtcRef.current.syncPeers({
+          activePeerUids: [...peerUids],
+          activeStageBroadcasters: broadcasters.map((p) => ({
+            uid: p.uid,
+            sessionEpoch: p.sessionEpoch,
+          })),
+        });
+      };
+
+      unsubFsSignals = subscribeDirectCallRtcSignals(call.roomId, fbUser.uid, (sigs) => {
+        if (disposed) return;
+        sigs.forEach((sig) => {
+          void mgr.handleIncomingSignal(sig);
+          void deleteDirectCallRtcSignal(call.roomId, sig.id);
+        });
+      });
+
+      if (callAcceptedRef.current) {
+        syncWithPeerFallback();
+      }
+
       keepAlive = window.setInterval(() => {
         if (!disposed) void pushPresence();
       }, 20_000);
 
       retryTimer = window.setInterval(() => {
-        if (disposed || !rtcRef.current) return;
-        const peerUids = new Set<string>();
-        viewersRef.current.forEach((v) => peerUids.add(v.uid));
-        participantsRef.current.forEach((p) => peerUids.add(p.uid));
-        rtcRef.current.syncPeers({
-          activePeerUids: [...peerUids],
-          activeStageBroadcasters: participantsRef.current.map((p) => ({
-            uid: p.uid,
-            sessionEpoch: p.sessionEpoch,
-          })),
-        });
-      }, 8000);
+        syncWithPeerFallback();
+      }, 4500);
     };
 
     const handlePageHide = () => {
@@ -428,6 +482,7 @@ export const SocialCallModal: React.FC<SocialCallModalProps> = ({
     return () => {
       disposed = true;
       window.removeEventListener('pagehide', handlePageHide);
+      unsubFsSignals?.();
       if (keepAlive !== null) window.clearInterval(keepAlive);
       if (retryTimer !== null) window.clearInterval(retryTimer);
       es?.close();

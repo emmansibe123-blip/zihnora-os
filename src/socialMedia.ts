@@ -88,16 +88,18 @@ export function normalizeVideoMime(rawMime: string, fileName = ''): 'video/mp4' 
 
 export function isSupportedVideoFile(file: File): boolean {
   const lower = (file.type || '').toLowerCase();
-  if (ACCEPTED_VIDEO_MIMES.has(lower)) return true;
+  if (ACCEPTED_VIDEO_MIMES.has(lower) || lower.startsWith('video/')) return true;
   const name = (file.name || '').toLowerCase();
-  return /\.(mp4|webm|mov|m4v)$/.test(name);
+  return /\.(mp4|webm|mov|m4v|3gp)$/.test(name);
 }
 
 export function isSupportedPhotoFile(file: File): boolean {
   const lower = (file.type || '').toLowerCase();
-  if (ACCEPTED_PHOTO_MIMES.has(lower) || lower === 'image/jpg') return true;
+  if (ACCEPTED_PHOTO_MIMES.has(lower) || lower === 'image/jpg' || lower.startsWith('image/')) {
+    return true;
+  }
   const name = (file.name || '').toLowerCase();
-  return /\.(jpe?g|png|webp)$/.test(name);
+  return /\.(jpe?g|jfif|png|webp|gif|bmp|avif|heic|heif)$/.test(name);
 }
 
 export function isSupportedAudioFile(file: File): boolean {
@@ -1323,6 +1325,7 @@ export const SocialMediaAudio: React.FC<SocialMediaAudioProps> = ({ src, classNa
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [failed, setFailed] = useState(false);
+  const [useWebAudioOnly, setUseWebAudioOnly] = useState(false);
 
   const effectiveSrc = manualUrl || resolved;
 
@@ -1349,6 +1352,7 @@ export const SocialMediaAudio: React.FC<SocialMediaAudioProps> = ({ src, classNa
     setCurrentTime(0);
     setDuration(0);
     setFailed(false);
+    setUseWebAudioOnly(false);
     return () => {
       stopFallbackAudio();
     };
@@ -1383,12 +1387,16 @@ export const SocialMediaAudio: React.FC<SocialMediaAudioProps> = ({ src, classNa
   const handleRetry = () => {
     stopFallbackAudio();
     setFailed(false);
+    setUseWebAudioOnly(false);
     if (src && /^media:/.test(src)) {
       resolvedUrlCache.delete(src);
       resolvedBlobCache.delete(src);
       void resolveSocialMediaUrl(src).then((url) => {
-        if (url) setManualUrl(url);
-        else setFailed(true);
+        if (url) {
+          setManualUrl(url);
+        } else {
+          setFailed(true);
+        }
       });
     }
     setReloadTick((t) => t + 1);
@@ -1408,12 +1416,17 @@ export const SocialMediaAudio: React.FC<SocialMediaAudioProps> = ({ src, classNa
       if (ctx.state === 'suspended') {
         await ctx.resume();
       }
-      const resp = await fetch(url);
-      if (!resp.ok) {
-        setFailed(true);
-        return;
+      let buf: ArrayBuffer;
+      if (src && /^media:/.test(src) && resolvedBlobCache.has(src)) {
+        buf = await resolvedBlobCache.get(src)!.arrayBuffer();
+      } else {
+        const resp = await fetch(url);
+        if (!resp.ok) {
+          setFailed(true);
+          return;
+        }
+        buf = await resp.arrayBuffer();
       }
-      const buf = await resp.arrayBuffer();
       const audioBuf = await ctx.decodeAudioData(buf);
       stopFallbackAudio();
 
@@ -1457,7 +1470,7 @@ export const SocialMediaAudio: React.FC<SocialMediaAudioProps> = ({ src, classNa
       el?.pause();
       return;
     }
-    if (!el) {
+    if (!el || useWebAudioOnly) {
       void playViaWebAudioFallback(effectiveSrc);
       return;
     }
@@ -1470,6 +1483,7 @@ export const SocialMediaAudio: React.FC<SocialMediaAudioProps> = ({ src, classNa
         syncDurationFromElement(el);
       })
       .catch(() => {
+        setUseWebAudioOnly(true);
         void playViaWebAudioFallback(effectiveSrc);
       });
   };
@@ -1517,7 +1531,10 @@ export const SocialMediaAudio: React.FC<SocialMediaAudioProps> = ({ src, classNa
       onPlay: () => setPlaying(true),
       onError: () => {
         setPlaying(false);
-        if (effectiveSrc && !fallbackSourceRef.current) setFailed(true);
+        if (effectiveSrc && !fallbackSourceRef.current) {
+          // Keep the Play button usable on mobile via Web Audio API decoding instead of locking into failed state
+          setUseWebAudioOnly(true);
+        }
       },
     }),
     !effectiveSrc

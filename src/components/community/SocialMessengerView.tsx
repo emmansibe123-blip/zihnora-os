@@ -33,8 +33,8 @@ import {
   subscribeChatMessages,
 } from '../../communityFirebase';
 import {
-  ACCEPTED_PHOTO_MIMES,
-  ACCEPTED_VIDEO_MIMES,
+  isSupportedPhotoFile,
+  isSupportedVideoFile,
   SocialMediaAudio,
   SocialMediaImage,
   SocialMediaVideo,
@@ -257,13 +257,12 @@ export const SocialMessengerView: React.FC<SocialMessengerViewProps> = ({
 
   const handleSendMedia = async (file: File | null) => {
     if (!file || !activeThread) return;
-    const mime = (file.type || '').toLowerCase();
-    if (
-      !ACCEPTED_PHOTO_MIMES.has(mime) &&
-      mime !== 'image/jpg' &&
-      !ACCEPTED_VIDEO_MIMES.has(mime)
-    ) {
-      onStatusToast(isBn ? 'JPG/PNG/WEBP ছবি বা MP4/WebM ভিডিও দিন।' : 'Allowed: JPG, PNG, WEBP, MP4, WebM.');
+    if (!isSupportedPhotoFile(file) && !isSupportedVideoFile(file)) {
+      onStatusToast(
+        isBn
+          ? 'ছবি (JPG/PNG/WEBP) অথবা ভিডিও (MP4/WebM/MOV) ফাইল নির্বাচন করুন।'
+          : 'Supported: photo (JPG, PNG, WEBP) or video (MP4, WebM, MOV).'
+      );
       return;
     }
     setUploadPct(10);
@@ -456,7 +455,7 @@ export const SocialMessengerView: React.FC<SocialMessengerViewProps> = ({
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:h-[74vh] lg:min-h-[520px] min-w-0">
       {/* Left Sidebar: Conversations (hidden on mobile while inside an active chat) */}
       <div
-        className={`${mobileShowChat && activeThread ? 'hidden lg:flex' : 'flex'} lg:col-span-4 fm-card p-3 sm:p-4 flex-col gap-3 overflow-hidden min-h-[420px] max-h-[72vh] lg:max-h-none`}
+        className={`${mobileShowChat && activeThread ? 'hidden lg:flex' : 'flex'} lg:col-span-4 fm-card p-3 sm:p-4 flex-col gap-3 overflow-hidden min-h-[260px] max-h-[74dvh] lg:max-h-none`}
         style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
       >
         <div className="flex items-center justify-between gap-2">
@@ -602,7 +601,7 @@ export const SocialMessengerView: React.FC<SocialMessengerViewProps> = ({
 
       {/* Right Pane: Active Conversation (shown fullscreen-width on mobile when selected) */}
       <div
-        className={`${mobileShowChat && activeThread ? 'flex' : 'hidden lg:flex'} lg:col-span-8 fm-card flex-col overflow-hidden h-[calc(100dvh-13.5rem)] min-h-[430px] max-h-[76vh] lg:h-auto lg:max-h-none`}
+        className={`${mobileShowChat && activeThread ? 'flex' : 'hidden lg:flex'} lg:col-span-8 fm-card flex-col overflow-hidden h-[calc(100dvh-11rem)] min-h-[260px] max-h-[calc(100dvh-8.5rem)] lg:h-auto lg:min-h-0 lg:max-h-none`}
         style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
       >
         {!activeThread || !activeMeta ? (
@@ -862,9 +861,13 @@ export const SocialMessengerView: React.FC<SocialMessengerViewProps> = ({
                     <ImageIcon className="w-4 h-4" />
                     <input
                       type="file"
-                      accept="image/jpeg,image/jpg,image/png,image/webp,video/mp4,video/webm"
+                      accept="image/*,video/*"
                       className="hidden"
-                      onChange={(e) => void handleSendMedia(e.target.files?.[0] || null)}
+                      onChange={(e) => {
+                        const chosen = e.currentTarget.files?.[0] || null;
+                        e.currentTarget.value = '';
+                        void handleSendMedia(chosen);
+                      }}
                     />
                   </label>
 

@@ -1,7 +1,7 @@
-export const ZIHNORA_VERSION = '5.2.0';
-export const ZIHNORA_RELEASE_DATE = '2026-12-30';
+export const ZIHNORA_VERSION = '5.3.0';
+export const ZIHNORA_RELEASE_DATE = '2026-12-31';
 export const ZIHNORA_BUILD_CHANNEL = 'production';
 export const ZIHNORA_VERSION_HIGHLIGHTS = {
-  bn: 'ZIHNORA v5.2.0 — পূর্ণাঙ্গ ZIHNORA Social (নিউজ ফিড, ২৪ ঘণ্টার স্টোরি, ৭টি রিঅ্যাকশন, বন্ধু ও ফলো সিস্টেম, রিয়েল-টাইম মেসেঞ্জার, পাবলিক/প্রাইভেট গ্রুপস এবং তাৎক্ষণিক লাইক রেসপন্স)।',
-  en: 'ZIHNORA v5.2.0 — Full ZIHNORA Social network (News Feed, 24h Stories, 7 reactions, Friends & Follow, Real-time Messenger, Public/Private Groups, and instant reaction sync).',
+  bn: 'ZIHNORA v5.3.0 — ক্রস-ডিভাইস লাইভ ভিডিও ও অডিও সিঙ্ক ফিক্স, মেসেঞ্জার ১-টু-১ অডিও/ভিডিও কল ও ভয়েস মেসেজ ফিক্স, এবং মোবাইল হেডার ও কিবোর্ড লেআউট আপগ্রেড।',
+  en: 'ZIHNORA v5.3.0 — Cross-device Live Video & Audio sync fix, Messenger 1-to-1 Audio/Video calls & Voice Messages fix, plus mobile header & keyboard layout polish.',
 };

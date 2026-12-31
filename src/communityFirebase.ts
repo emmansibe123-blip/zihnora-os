@@ -2818,3 +2818,227 @@ export async function deleteSocialNasheed(trackId: string): Promise<void> {
   }
 }
 
+export async function leaveLiveViewer(liveId: string, viewerUid: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'socialLives', liveId, 'viewers', viewerUid));
+  } catch {
+    // Non-critical viewer cleanup
+  }
+}
+
+// ============================================================
+// CROSS-SERVER 1-ON-1 CALL SIGNALING (socialCalls + /signals)
+// ============================================================
+export interface SocialCallDoc {
+  id: string;
+  roomId: string;
+  callerUid: string;
+  callerName: string;
+  callerAvatar: string;
+  calleeUid: string;
+  calleeName: string;
+  mode: 'audio' | 'video';
+  status: 'ringing' | 'accepted' | 'declined' | 'ended' | 'missed';
+  createdAt: number;
+  updatedAt: number;
+}
+
+export async function createSocialCallInvite(
+  user: User,
+  profile: CommunityProfile,
+  payload: {
+    callId: string;
+    calleeUid: string;
+    calleeName: string;
+    mode: 'audio' | 'video';
+  }
+): Promise<void> {
+  if (!payload.callId || !payload.calleeUid || payload.calleeUid === user.uid) return;
+  try {
+    await setDoc(doc(db, 'socialCalls', payload.callId), {
+      id: payload.callId,
+      roomId: payload.callId,
+      callerUid: user.uid,
+      callerName: profile.username.trim().slice(0, 80) || user.displayName?.slice(0, 80) || 'Scholar',
+      callerAvatar: (profile.avatarUrl || '').trim().slice(0, 1200),
+      calleeUid: payload.calleeUid,
+      calleeName: payload.calleeName.trim().slice(0, 80) || 'Scholar',
+      mode: payload.mode === 'audio' ? 'audio' : 'video',
+      status: 'ringing',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    console.warn('Firestore call invite warning:', err);
+  }
+}
+
+export async function updateSocialCallStatus(
+  callId: string,
+  status: 'accepted' | 'declined' | 'ended' | 'missed'
+): Promise<void> {
+  if (!callId) return;
+  try {
+    await updateDoc(doc(db, 'socialCalls', callId), {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-critical if doc already terminal or deleted
+  }
+}
+
+export function subscribeIncomingSocialCalls(
+  myUid: string,
+  onCalls: (calls: SocialCallDoc[]) => void
+): () => void {
+  const q = query(
+    collection(db, 'socialCalls'),
+    where('calleeUid', '==', myUid),
+    limit(15)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items: SocialCallDoc[] = [];
+      snap.forEach((d) => {
+        const raw = d.data();
+        items.push({
+          id: String(raw.id || d.id),
+          roomId: String(raw.roomId || d.id),
+          callerUid: String(raw.callerUid || ''),
+          callerName: String(raw.callerName || 'ZIHNORA Scholar'),
+          callerAvatar: String(raw.callerAvatar || ''),
+          calleeUid: String(raw.calleeUid || myUid),
+          calleeName: String(raw.calleeName || 'Scholar'),
+          mode: raw.mode === 'audio' ? 'audio' : 'video',
+          status:
+            raw.status === 'accepted' ||
+            raw.status === 'declined' ||
+            raw.status === 'ended' ||
+            raw.status === 'missed'
+              ? raw.status
+              : 'ringing',
+          createdAt: toMillis(raw.createdAt),
+          updatedAt: toMillis(raw.updatedAt || raw.createdAt),
+        });
+      });
+      items.sort((a, b) => b.createdAt - a.createdAt);
+      onCalls(items);
+    },
+    (err) => console.warn('Incoming call subscription warning:', err)
+  );
+}
+
+export function subscribeSocialCallDoc(
+  callId: string,
+  onUpdate: (call: SocialCallDoc | null) => void
+): () => void {
+  return onSnapshot(
+    doc(db, 'socialCalls', callId),
+    (snap) => {
+      if (!snap.exists()) {
+        onUpdate(null);
+        return;
+      }
+      const raw = snap.data();
+      onUpdate({
+        id: String(raw.id || snap.id),
+        roomId: String(raw.roomId || snap.id),
+        callerUid: String(raw.callerUid || ''),
+        callerName: String(raw.callerName || 'ZIHNORA Scholar'),
+        callerAvatar: String(raw.callerAvatar || ''),
+        calleeUid: String(raw.calleeUid || ''),
+        calleeName: String(raw.calleeName || 'Scholar'),
+        mode: raw.mode === 'audio' ? 'audio' : 'video',
+        status:
+          raw.status === 'accepted' ||
+          raw.status === 'declined' ||
+          raw.status === 'ended' ||
+          raw.status === 'missed'
+            ? raw.status
+            : 'ringing',
+        createdAt: toMillis(raw.createdAt),
+        updatedAt: toMillis(raw.updatedAt || raw.createdAt),
+      });
+    },
+    (err) => console.warn('Call doc subscription warning:', err)
+  );
+}
+
+export async function sendDirectCallRtcSignal(
+  fromUser: User,
+  callId: string,
+  payload: {
+    toUid: string;
+    sessionEpoch: number;
+    kind: 'offer' | 'answer' | 'candidate';
+    payload: string;
+  }
+): Promise<void> {
+  if (!callId || !payload.toUid || payload.toUid === fromUser.uid) return;
+  const signalId = makeSafeDocId('csig');
+  try {
+    await setDoc(doc(db, 'socialCalls', callId, 'signals', signalId), {
+      id: signalId,
+      callId,
+      fromUid: fromUser.uid,
+      toUid: payload.toUid,
+      sessionEpoch: Math.max(1, Math.round(payload.sessionEpoch)),
+      kind: payload.kind,
+      payload: payload.payload.slice(0, 32000),
+      createdAt: Date.now(),
+    });
+  } catch (err) {
+    console.warn('Could not send direct call WebRTC signal:', err);
+  }
+}
+
+export async function deleteDirectCallRtcSignal(callId: string, signalId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'socialCalls', callId, 'signals', signalId));
+  } catch {
+    // Non-critical signal cleanup
+  }
+}
+
+export function subscribeDirectCallRtcSignals(
+  callId: string,
+  myUid: string,
+  onSignals: (signals: SocialLiveSignal[]) => void
+): () => void {
+  const q = query(
+    collection(db, 'socialCalls', callId, 'signals'),
+    where('toUid', '==', myUid),
+    limit(250)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items: SocialLiveSignal[] = [];
+      snap.forEach((d) => {
+        const raw = d.data();
+        const kind =
+          raw.kind === 'offer' || raw.kind === 'answer' || raw.kind === 'candidate'
+            ? raw.kind
+            : null;
+        if (!kind) return;
+        items.push({
+          id: String(raw.id || d.id),
+          liveId: String(raw.callId || callId),
+          fromUid: String(raw.fromUid || ''),
+          toUid: String(raw.toUid || myUid),
+          sessionEpoch: Math.max(1, Number(raw.sessionEpoch) || 1),
+          kind,
+          payload: String(raw.payload || ''),
+          createdAt: Number(raw.createdAt) || 0,
+        });
+      });
+      items.sort((a, b) => a.createdAt - b.createdAt);
+      onSignals(items);
+    },
+    (err) => console.warn('Direct call signal subscription warning:', err)
+  );
+}
+
+

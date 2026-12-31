@@ -88,6 +88,7 @@ import {
   createCommunityQuestion,
   createDefaultCommunityPrivatePrefs,
   createDefaultCommunityProfile,
+  createSocialCallInvite,
   deleteCommunityComment,
   deleteCommunityPost,
   editCommunityComment,
@@ -112,8 +113,10 @@ import {
   subscribeCommunityQuestions,
   subscribeCommunityReactions,
   subscribeCommunityReports,
+  subscribeIncomingSocialCalls,
   subscribeOwnCommunityProfile,
   subscribePublicCommunityProfiles,
+  subscribeSocialCallDoc,
   subscribeSocialChats,
   subscribeSocialFeedPosts,
   subscribeSocialFollows,
@@ -129,6 +132,7 @@ import {
   togglePinCommunityPost,
   updateCommunityPost,
   updateCommunityReportStatus,
+  updateSocialCallStatus,
   updateSocialPresence,
   type SocialGuidelinesDoc,
 } from '../../communityFirebase';
@@ -254,6 +258,12 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     mode: 'audio' | 'video';
   } | null>(null);
   const [activeDirectCall, setActiveDirectCall] = useState<ActiveDirectCallSession | null>(null);
+  const activeDirectCallRoomRef = useRef<string | null>(null);
+  const dismissedCallIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    activeDirectCallRoomRef.current = activeDirectCall?.roomId || null;
+  }, [activeDirectCall?.roomId]);
 
   const [publicProfiles, setPublicProfiles] = useState<CommunityProfile[]>([]);
   const [ownProfileDoc, setOwnProfileDoc] = useState<CommunityProfile | null>(null);
@@ -480,7 +490,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     };
   }, [fbUser, isAdmin]);
 
-  // Zero-quota dual-transport (WebSocket + SSE) listener for incoming 1-on-1 Audio/Video calls
+  // Hybrid cross-server listener (WebSocket + SSE + Firestore socialCalls) for incoming 1-on-1 Audio/Video calls
   useEffect(() => {
     if (!fbUser?.uid) {
       setIncomingCall(null);
@@ -500,6 +510,8 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
       mode?: 'audio' | 'video';
     }) => {
       if (!data.roomId || !data.fromUid || data.fromUid === fbUser.uid) return;
+      if (dismissedCallIdsRef.current.has(data.roomId)) return;
+      if (activeDirectCallRoomRef.current === data.roomId) return;
       setIncomingCall({
         roomId: data.roomId,
         fromUid: data.fromUid,
@@ -519,6 +531,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
           prev && prev.roomId === data.roomId ? { ...prev, accepted: true } : prev
         );
       } else {
+        dismissedCallIdsRef.current.add(data.roomId);
         setActiveDirectCall((prev) =>
           prev && prev.roomId === data.roomId ? null : prev
         );
@@ -532,9 +545,44 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
 
     const handleCallHangupData = (data: { roomId?: string }) => {
       if (!data.roomId) return;
+      dismissedCallIdsRef.current.add(data.roomId);
       setIncomingCall((prev) => (prev && prev.roomId === data.roomId ? null : prev));
       setActiveDirectCall((prev) => (prev && prev.roomId === data.roomId ? null : prev));
     };
+
+    // Firestore cross-server incoming call subscription (works seamlessly between ais-dev & ais-pre or different devices)
+    const unsubIncomingCalls = subscribeIncomingSocialCalls(fbUser.uid, (calls) => {
+      if (disposed) return;
+      const now = Date.now();
+      const freshRinging = calls.find(
+        (c) =>
+          c.status === 'ringing' &&
+          c.callerUid !== fbUser.uid &&
+          !dismissedCallIdsRef.current.has(c.roomId) &&
+          (c.createdAt <= 0 || now - c.createdAt <= 90_000)
+      );
+      if (freshRinging) {
+        handleCallInviteData({
+          roomId: freshRinging.roomId,
+          fromUid: freshRinging.callerUid,
+          fromName: freshRinging.callerName,
+          fromAvatar: freshRinging.callerAvatar,
+          mode: freshRinging.mode,
+        });
+      }
+      setIncomingCall((prev) => {
+        if (!prev) return null;
+        const match = calls.find((c) => c.roomId === prev.roomId);
+        if (
+          match &&
+          (match.status === 'declined' || match.status === 'ended' || match.status === 'missed')
+        ) {
+          dismissedCallIdsRef.current.add(prev.roomId);
+          return null;
+        }
+        return prev;
+      });
+    });
 
     const es = new EventSource(`/api/call/events?uid=${encodeURIComponent(fbUser.uid)}`);
 
@@ -592,13 +640,14 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
           }
         };
       } catch {
-        // SSE remains active fallback
+        // SSE + Firestore remain active fallbacks
       }
     };
     connectCallInboxWs();
 
     return () => {
       disposed = true;
+      unsubIncomingCalls();
       if (wsReconnectTimer !== null) window.clearTimeout(wsReconnectTimer);
       if (ws) {
         try {
@@ -611,6 +660,34 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
       es.close();
     };
   }, [fbUser?.uid, isBn]);
+
+  // Keep active outgoing/incoming call state synchronized across separate app origins via Firestore doc
+  useEffect(() => {
+    const roomId = activeDirectCall?.roomId;
+    if (!roomId || !fbUser?.uid) return;
+    return subscribeSocialCallDoc(roomId, (docCall) => {
+      if (!docCall) return;
+      if (docCall.status === 'accepted') {
+        setActiveDirectCall((prev) =>
+          prev && prev.roomId === roomId ? { ...prev, accepted: true } : prev
+        );
+      } else if (
+        docCall.status === 'declined' ||
+        docCall.status === 'ended' ||
+        docCall.status === 'missed'
+      ) {
+        dismissedCallIdsRef.current.add(roomId);
+        setActiveDirectCall((prev) => (prev && prev.roomId === roomId ? null : prev));
+        if (docCall.status === 'declined') {
+          showToast(
+            isBn
+              ? 'কলটি রিসিভ করা হয়নি বা বাতিল হয়েছে।'
+              : 'Call was declined or unavailable.'
+          );
+        }
+      }
+    });
+  }, [activeDirectCall?.roomId, fbUser?.uid, isBn]);
 
   const handleStartDirectCall = (target: {
     uid: string;
@@ -633,6 +710,12 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
       direction: 'outgoing',
       accepted: false,
     });
+    void createSocialCallInvite(fbUser, myProfile, {
+      callId: roomId,
+      calleeUid: target.uid,
+      calleeName: target.name,
+      mode: target.mode,
+    });
     void fetch('/api/call/invite', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -644,18 +727,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
         toUid: target.uid,
         mode: target.mode,
       }),
-    })
-      .then((r) => r.json())
-      .then((res: { reachable?: boolean; queued?: boolean }) => {
-        if (res && res.reachable === false) {
-          showToast(
-            isBn
-              ? `${target.name} এই মুহূর্তে অ্যাক্টিভ ট্যাবে নেই — অনলাইনে আসামাত্র রিং হবে।`
-              : `${target.name} is not active right now — call will ring if they reconnect.`
-          );
-        }
-      })
-      .catch(() => {});
+    }).catch(() => {});
   };
 
   const handleAcceptIncomingCall = () => {
@@ -671,6 +743,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
       direction: 'incoming',
       accepted: true,
     });
+    void updateSocialCallStatus(call.roomId, 'accepted');
     void fetch('/api/call/respond', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -686,7 +759,9 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   const handleDeclineIncomingCall = () => {
     if (!fbUser || !incomingCall) return;
     const call = incomingCall;
+    dismissedCallIdsRef.current.add(call.roomId);
     setIncomingCall(null);
+    void updateSocialCallStatus(call.roomId, 'declined');
     void fetch('/api/call/respond', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -701,6 +776,8 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
 
   const handleHangupDirectCall = () => {
     if (fbUser && activeDirectCall) {
+      dismissedCallIdsRef.current.add(activeDirectCall.roomId);
+      void updateSocialCallStatus(activeDirectCall.roomId, 'ended');
       void fetch('/api/call/hangup', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1990,16 +2067,16 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
         className="px-1 pt-1 pb-3 space-y-3 border-b"
         style={{ borderColor: 'var(--fm-line)' }}
       >
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center justify-between gap-2 min-w-0">
           <button
             type="button"
             onClick={() => handleSelectNavTab('feed')}
-            className="flex items-center gap-2.5 text-left cursor-pointer min-w-0 hover:opacity-90 transition-opacity"
+            className="flex items-center gap-2 text-left cursor-pointer min-w-0 shrink hover:opacity-90 transition-opacity"
           >
-            <ZihnoraSocialLogo size="md" isBn={isBn} />
+            <ZihnoraSocialLogo size="sm" isBn={isBn} />
           </button>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
             {liveActiveCount > 0 && (
               <button
                 type="button"
@@ -2008,10 +2085,10 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                   if (firstLive) setInitialLiveRoomId(firstLive.id);
                   handleSelectNavTab('live');
                 }}
-                className="px-2.5 py-1.5 rounded-full bg-red-600 hover:bg-red-500 text-white text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow-sm"
+                className="px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-full bg-red-600 hover:bg-red-500 text-white text-[10px] sm:text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer shadow-sm whitespace-nowrap"
                 title={isBn ? 'চলমান লাইভ দেখুন' : 'Watch active Live Stream'}
               >
-                <Radio className="w-3.5 h-3.5 animate-pulse" />
+                <Radio className="w-3 h-3 sm:w-3.5 sm:h-3.5 animate-pulse" />
                 <span>LIVE ({liveActiveCount})</span>
               </button>
             )}
@@ -2019,7 +2096,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
             <button
               type="button"
               onClick={() => handleSelectNavTab('explore')}
-              className="w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--fm-surface)]"
+              className="w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--fm-surface)]"
               style={{ color: 'var(--fm-muted)' }}
               aria-label="Search"
               title={isBn ? 'খুঁজুন' : 'Search'}
@@ -2030,7 +2107,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
             <button
               type="button"
               onClick={() => handleSelectNavTab('messenger')}
-              className="relative w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--fm-surface)]"
+              className="relative w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--fm-surface)]"
               style={{ color: 'var(--fm-muted)' }}
               aria-label="Messenger"
               title={isBn ? 'মেসেঞ্জার' : 'Messenger'}
@@ -2049,7 +2126,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
             <button
               type="button"
               onClick={() => handleSelectNavTab('notifications')}
-              className="relative w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--fm-surface)]"
+              className="relative w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--fm-surface)]"
               style={{ color: 'var(--fm-muted)' }}
               aria-label="Notifications"
               title={isBn ? 'নোটিফিকেশন' : 'Notifications'}
@@ -2073,7 +2150,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
               <button
                 type="button"
                 onClick={onRequestSignIn}
-                className="fm-btn-primary px-3.5 py-2 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ml-1"
+                className="fm-btn-primary px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ml-0.5"
               >
                 <LogIn className="w-3.5 h-3.5" />
                 <span>{isBn ? 'সাইন-ইন' : 'Sign In'}</span>
@@ -2082,7 +2159,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
               <button
                 type="button"
                 onClick={() => handleSelectNavTab('profile')}
-                className="ml-1 w-9 h-9 rounded-full overflow-hidden flex items-center justify-center text-xs font-bold cursor-pointer shrink-0 ring-1 ring-[var(--fm-line)]"
+                className="ml-0.5 w-8 h-8 sm:w-9 sm:h-9 rounded-full overflow-hidden flex items-center justify-center text-xs font-bold cursor-pointer shrink-0 ring-1 ring-[var(--fm-line)]"
                 style={{ background: 'var(--fm-accent-soft)', color: 'var(--fm-accent)' }}
                 aria-label="Profile"
                 title={myProfile.username}

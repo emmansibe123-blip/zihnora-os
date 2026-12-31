@@ -1175,6 +1175,41 @@
       },
       "required": ["id", "liveId", "fromUid", "toUid", "sessionEpoch", "kind", "payload", "createdAt"]
     },
+    "SocialCallSession": {
+      "title": "ZIHNORA Direct Messenger Call",
+      "description": "1-on-1 Messenger audio or video call invite and connection state for cross-server call signaling.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "callerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "callerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "callerAvatar": { "type": "string", "maxLength": 1200 },
+        "calleeUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "calleeName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "mode": { "type": "string", "enum": ["audio", "video"] },
+        "status": { "type": "string", "enum": ["ringing", "accepted", "declined", "ended", "missed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "roomId", "callerUid", "callerName", "callerAvatar", "calleeUid", "calleeName", "mode", "status", "createdAt", "updatedAt"]
+    },
+    "SocialCallSignal": {
+      "title": "ZIHNORA Direct Call WebRTC Signal",
+      "description": "Ephemeral WebRTC offer, answer, or ICE candidate document inside a 1-on-1 Messenger call.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "callId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "toUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sessionEpoch": { "type": "integer", "minimum": 1 },
+        "kind": { "type": "string", "enum": ["offer", "answer", "candidate"] },
+        "payload": { "type": "string", "minLength": 2, "maxLength": 32000 },
+        "createdAt": { "type": "integer", "minimum": 1 }
+      },
+      "required": ["id", "callId", "fromUid", "toUid", "sessionEpoch", "kind", "payload", "createdAt"]
+    },
     "NasheedTrack": {
       "title": "ZIHNORA Community Nasheed Track",
       "description": "Shared Bangla, Arabic, Tilawat, or community audio track.",
@@ -1346,6 +1381,14 @@
     "/socialLives/{liveId}/signals/{signalId}": {
       "schema": { "$ref": "#/entities/SocialLiveSignal" },
       "description": "WebRTC offer, answer, and ICE signaling messages scoped to sender/recipient."
+    },
+    "/socialCalls/{callId}": {
+      "schema": { "$ref": "#/entities/SocialCallSession" },
+      "description": "1-on-1 Messenger audio and video call invite and status documents."
+    },
+    "/socialCalls/{callId}/signals/{signalId}": {
+      "schema": { "$ref": "#/entities/SocialCallSignal" },
+      "description": "Ephemeral 1-on-1 WebRTC signaling documents scoped to caller and callee."
     },
     "/socialNasheeds/{trackId}": {
       "schema": { "$ref": "#/entities/NasheedTrack" },

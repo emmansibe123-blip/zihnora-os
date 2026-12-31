@@ -2335,9 +2335,9 @@ export default function App() {
 
         {/* Mobile Header (compact for thumb-zone bottom bar budget) */}
         <header
-          className="no-print fm-blur-panel md:hidden sticky top-0 z-30 flex items-center justify-between gap-2 px-3 py-2 border-b"
+          className="no-print md:hidden sticky top-0 z-40 flex items-center justify-between gap-2 px-3 py-2 border-b shadow-sm"
           style={{
-            background: 'var(--fm-sidebar)',
+            background: 'var(--fm-surface)',
             borderColor: 'var(--fm-line)',
           }}
         >
