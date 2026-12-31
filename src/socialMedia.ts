@@ -38,14 +38,14 @@ export const ACCEPTED_AUDIO_MIMES = new Set([
   'audio/wav',
 ]);
 
-// Up to 200 MB via Firebase Storage resumable transfer; up to 16.5 MB via chunked Firestore cloud fallback
+// Up to 200 MB via Firebase Storage resumable transfer; up to 17 MB (~16.2 MiB, <=44 chunks) via chunked Firestore cloud fallback
 export const MAX_VIDEO_BYTES = 200 * 1024 * 1024;
 export const MAX_VIDEO_MB_LABEL = '200 MB';
-export const MAX_VIDEO_FIRESTORE_BYTES = 16_500_000;
-export const MAX_VIDEO_FIRESTORE_MB_LABEL = '16.5 MB';
+export const MAX_VIDEO_FIRESTORE_BYTES = 17_000_000;
+export const MAX_VIDEO_FIRESTORE_MB_LABEL = '16.2 MB';
 export const MAX_AUDIO_BYTES = 50 * 1024 * 1024;
 export const MAX_PDF_BYTES = 200 * 1024 * 1024;
-export const MAX_PDF_FIRESTORE_BYTES = 16_500_000; // <= 45 Firestore chunks
+export const MAX_PDF_FIRESTORE_BYTES = 17_000_000; // <= 44 Firestore chunks (45 rule cap)
 const MAX_CHUNK_BASE64_LEN = 520_000; // Well under Firestore 1 MiB doc cap & 750k rule cap
 const MAX_ALLOWED_FIRESTORE_CHUNKS = 45;
 
@@ -906,6 +906,7 @@ export async function uploadSocialMedia(
   });
 
   let thumbUrl: string | undefined = options?.checkpoint?.thumbUrl;
+  let thumbStorageFailed = false;
   if (!thumbUrl) {
     const thumbBlob = await generateVideoThumbnailBlob(file);
     throwIfAborted(options?.signal);
@@ -917,9 +918,12 @@ export async function uploadSocialMedia(
         'image/jpeg',
         `${preset}_thumbs`,
         thumbId,
-        { signal: options?.signal, timeoutMs: 12_000 }
+        { signal: options?.signal, timeoutMs: 8_000 }
       );
       if (thumbStorageRes.cancelled) throw new UploadAbortedError();
+      if (!thumbStorageRes.url) {
+        thumbStorageFailed = true;
+      }
       thumbUrl =
         thumbStorageRes.url ||
         (await uploadToChunkedFirestoreMedia(user, thumbBlob, 'image', 'image/jpeg', thumbId, {
@@ -936,7 +940,8 @@ export async function uploadSocialMedia(
     url: null,
   };
 
-  if (!options?.checkpoint) {
+  const skipDuplicateStorageProbe = thumbStorageFailed && file.size <= MAX_VIDEO_FIRESTORE_BYTES;
+  if (!options?.checkpoint && !skipDuplicateStorageProbe) {
     storageVideoRes = await tryUploadToFirebaseStorage(
       user,
       file,
@@ -948,7 +953,7 @@ export async function uploadSocialMedia(
         onProgressDetail: options?.onProgressDetail,
         signal: options?.signal,
         onTaskCreated: options?.onTaskCreated,
-        timeoutMs: file.size <= MAX_VIDEO_FIRESTORE_BYTES ? 14_000 : 300_000,
+        timeoutMs: file.size <= MAX_VIDEO_FIRESTORE_BYTES ? 10_000 : 300_000,
       }
     );
     if (storageVideoRes.cancelled) throw new UploadAbortedError();

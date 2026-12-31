@@ -989,7 +989,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'hostUid', 'hostName', 'hostAvatar', 'title', 'description',
           'topic', 'mode', 'status', 'reactionsCount', 'peakViewers',
-          'moderationStatus', 'startedAt', 'endedAt', 'updatedAt'
+          'moderationStatus', 'recordingUrl', 'recordingThumbUrl', 'endedPostId',
+          'startedAt', 'endedAt', 'updatedAt'
         ])
         && data.id is string && data.id == liveId && isValidId(data.id)
         && data.hostUid is string && isValidId(data.hostUid)
@@ -1003,6 +1004,9 @@ service cloud.firestore {
         && data.reactionsCount is int && data.reactionsCount >= 0
         && data.peakViewers is int && data.peakViewers >= 0
         && isValidModerationStatus(data.moderationStatus)
+        && (!('recordingUrl' in data) || isValidMediaUrlOrId(data.recordingUrl))
+        && (!('recordingThumbUrl' in data) || isValidMediaUrlOrId(data.recordingThumbUrl))
+        && (!('endedPostId' in data) || (data.endedPostId is string && (data.endedPostId == '' || isValidId(data.endedPostId))))
         && data.startedAt is timestamp
         && (data.endedAt == 0 || data.endedAt is timestamp)
         && data.updatedAt is timestamp;
@@ -1033,6 +1037,43 @@ service cloud.firestore {
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
         && data.avatarUrl is string && data.avatarUrl.size() <= 1200
         && data.lastHeartbeatAt is int && data.lastHeartbeatAt > 0;
+    }
+
+    function isValidSocialLiveParticipant(data, participantUid) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'avatarUrl', 'mode',
+          'micEnabled', 'camEnabled', 'sessionEpoch', 'joinedAt', 'lastHeartbeatAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'avatarUrl', 'mode',
+          'micEnabled', 'camEnabled', 'sessionEpoch', 'joinedAt', 'lastHeartbeatAt'
+        ])
+        && data.uid is string && data.uid == participantUid && data.uid == request.auth.uid && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.avatarUrl is string && data.avatarUrl.size() <= 1200
+        && data.mode in ['camera', 'audio', 'screen']
+        && data.micEnabled is bool
+        && data.camEnabled is bool
+        && data.sessionEpoch is int && data.sessionEpoch > 0
+        && data.joinedAt is int && data.joinedAt > 0
+        && data.lastHeartbeatAt is int && data.lastHeartbeatAt > 0;
+    }
+
+    function isValidSocialLiveSignal(data, liveId, signalId) {
+      return data.keys().hasAll([
+          'id', 'liveId', 'fromUid', 'toUid', 'sessionEpoch', 'kind', 'payload', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'liveId', 'fromUid', 'toUid', 'sessionEpoch', 'kind', 'payload', 'createdAt'
+        ])
+        && data.id is string && data.id == signalId && isValidId(data.id)
+        && data.liveId is string && data.liveId == liveId && isValidId(data.liveId)
+        && data.fromUid is string && data.fromUid == request.auth.uid && isValidId(data.fromUid)
+        && data.toUid is string && isValidId(data.toUid) && data.toUid != data.fromUid
+        && data.sessionEpoch is int && data.sessionEpoch > 0
+        && data.kind in ['offer', 'answer', 'candidate']
+        && data.payload is string && data.payload.size() >= 2 && data.payload.size() <= 32000
+        && data.createdAt is int && data.createdAt > 0;
     }
 
     function isValidSocialNasheed(data, trackId) {
@@ -1995,7 +2036,8 @@ service cloud.firestore {
             existing().hostUid == request.auth.uid &&
             incoming().moderationStatus == existing().moderationStatus &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'endedAt', 'title', 'description', 'peakViewers', 'updatedAt'
+              'status', 'endedAt', 'title', 'description', 'peakViewers',
+              'recordingUrl', 'recordingThumbUrl', 'endedPostId', 'updatedAt'
             ])
           ) ||
           (
@@ -2040,6 +2082,45 @@ service cloud.firestore {
 
         allow delete: if isVerifiedUser() && isValidId(liveId) && isValidId(viewerUid) && (
           isOwner(viewerUid) || isAdmin()
+        );
+      }
+
+      match /participants/{participantUid} {
+        allow get: if isValidId(liveId) && isValidId(participantUid)
+          && exists(/databases/$(database)/documents/socialLives/$(liveId));
+        allow list: if isValidId(liveId)
+          && exists(/databases/$(database)/documents/socialLives/$(liveId));
+
+        allow create, update: if isVerifiedUser()
+          && isValidId(liveId) && isValidId(participantUid)
+          && isOwner(participantUid)
+          && exists(/databases/$(database)/documents/socialLives/$(liveId))
+          && isValidSocialLiveParticipant(incoming(), participantUid);
+
+        allow delete: if isVerifiedUser() && isValidId(liveId) && isValidId(participantUid) && (
+          isOwner(participantUid)
+          || isAdmin()
+          || get(/databases/$(database)/documents/socialLives/$(liveId)).data.hostUid == request.auth.uid
+        );
+      }
+
+      match /signals/{signalId} {
+        allow get: if isSignedIn() && isValidId(liveId) && isValidId(signalId)
+          && exists(/databases/$(database)/documents/socialLives/$(liveId))
+          && (existing().toUid == request.auth.uid || existing().fromUid == request.auth.uid || isAdmin());
+        allow list: if isSignedIn() && isValidId(liveId)
+          && exists(/databases/$(database)/documents/socialLives/$(liveId))
+          && (existing().toUid == request.auth.uid || existing().fromUid == request.auth.uid || isAdmin());
+
+        allow create: if isVerifiedUser()
+          && isValidId(liveId) && isValidId(signalId)
+          && exists(/databases/$(database)/documents/socialLives/$(liveId))
+          && isValidSocialLiveSignal(incoming(), liveId, signalId);
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser() && isValidId(liveId) && isValidId(signalId) && (
+          existing().toUid == request.auth.uid || existing().fromUid == request.auth.uid || isAdmin()
         );
       }
     }

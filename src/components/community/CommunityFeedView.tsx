@@ -18,6 +18,7 @@ import {
   Pause,
   Pin,
   Play,
+  Radio,
   Search,
   Send,
   Share2,
@@ -41,6 +42,7 @@ import type {
   NasheedTrack,
   SocialAudioAttachment,
   SocialGroup,
+  SocialLiveSession,
   SocialMediaAttachment,
   SocialPollOption,
   SocialPollVote,
@@ -87,10 +89,12 @@ interface CommunityFeedViewProps {
   mutedUserIds: string[];
   publicProfiles: CommunityProfile[];
   nasheedTracks?: NasheedTrack[];
+  lives?: SocialLiveSession[];
   initialHashtagFilter?: string;
   hideStories?: boolean;
   fixedGroupId?: string;
   fixedSubject?: string;
+  onOpenLiveRoom?: (liveId: string) => void;
   onRequestSignIn: () => void;
   onStatusToast: (msg: string) => void;
   onCreatePost: (payload: {
@@ -299,10 +303,12 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
   blockedUserIds,
   mutedUserIds,
   nasheedTracks = [],
+  lives = [],
   initialHashtagFilter = '',
   hideStories = false,
   fixedGroupId = 'none',
   fixedSubject,
+  onOpenLiveRoom,
   onRequestSignIn,
   onStatusToast,
   onCreatePost,
@@ -729,8 +735,66 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
     );
   };
 
+  const liveNowSessions = useMemo(
+    () => lives.filter((l) => l.status === 'live'),
+    [lives]
+  );
+
   return (
     <div className="space-y-4">
+      {/* Live Now Strip visible to Admin and all users right on Feed */}
+      {liveNowSessions.length > 0 && onOpenLiveRoom && fixedGroupId === 'none' && (
+        <div
+          className="fm-card p-3.5 space-y-2.5 border border-red-500/40"
+          style={{ background: 'linear-gradient(135deg, rgba(239,68,68,0.12), var(--fm-surface))' }}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-extrabold uppercase tracking-wider inline-flex items-center gap-1.5 text-red-400">
+              <Radio className="w-4 h-4 animate-pulse" />
+              <span>{isBn ? 'এখন লাইভ চলছে' : 'Live Now'} ({liveNowSessions.length})</span>
+            </span>
+            <span className="text-[11px]" style={{ color: 'var(--fm-muted)' }}>
+              {isBn ? 'ট্যাপ করে দেখুন ও লাইভে যোগ দিন' : 'Tap to watch or join on stage'}
+            </span>
+          </div>
+
+          <div className="flex gap-2.5 overflow-x-auto pb-1">
+            {liveNowSessions.map((live) => (
+              <button
+                key={live.id}
+                type="button"
+                onClick={() => onOpenLiveRoom(live.id)}
+                className="min-w-[230px] max-w-[280px] shrink-0 p-3 rounded-2xl border border-red-500/35 hover:border-red-500 bg-black/25 text-left space-y-2 cursor-pointer transition-colors"
+              >
+                <div className="flex items-center gap-2">
+                  <div className="w-9 h-9 rounded-full overflow-hidden border border-red-400 bg-slate-800 flex items-center justify-center text-xs font-bold shrink-0 text-white">
+                    {live.hostAvatar ? (
+                      <SocialMediaImage src={live.hostAvatar} alt={live.hostName} className="w-full h-full object-cover" />
+                    ) : (
+                      live.hostName.charAt(0).toUpperCase()
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-extrabold truncate" style={{ color: 'var(--fm-text)' }}>
+                      {live.title}
+                    </div>
+                    <div className="text-[11px] truncate" style={{ color: 'var(--fm-muted)' }}>
+                      {live.hostName} · {live.topic}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between text-[11px] font-bold text-red-400">
+                  <span className="px-2 py-0.5 rounded-full bg-red-600 text-white text-[9px] uppercase">
+                    LIVE
+                  </span>
+                  <span>{isBn ? 'লাইভে যোগ দিন →' : 'Watch & Join →'}</span>
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* 24h Stories Row */}
       {!hideStories && (
         <SocialStoriesBar

@@ -45,6 +45,8 @@ import type {
   SocialLiveMessage,
   SocialLiveMode,
   SocialLiveSession,
+  SocialLiveSignal,
+  SocialLiveStageParticipant,
   SocialLiveViewer,
   SocialMediaAttachment,
   SocialPollOption,
@@ -2290,7 +2292,11 @@ export async function saveSocialGuidelines(en: string[], bn: string[]): Promise<
 export function subscribeSocialLives(
   onUpdate: (lives: SocialLiveSession[]) => void
 ): () => void {
-  const q = query(collection(db, 'socialLives'), limit(60));
+  const q = query(
+    collection(db, 'socialLives'),
+    where('moderationStatus', '==', 'active'),
+    limit(60)
+  );
   return onSnapshot(
     q,
     (snap) => {
@@ -2312,6 +2318,12 @@ export function subscribeSocialLives(
           reactionsCount: Math.max(0, Number(raw.reactionsCount) || 0),
           peakViewers: Math.max(0, Number(raw.peakViewers) || 0),
           moderationStatus: (raw.moderationStatus as CommunityModerationStatus) || 'active',
+          recordingUrl: typeof raw.recordingUrl === 'string' && raw.recordingUrl ? raw.recordingUrl : undefined,
+          recordingThumbUrl:
+            typeof raw.recordingThumbUrl === 'string' && raw.recordingThumbUrl
+              ? raw.recordingThumbUrl
+              : undefined,
+          endedPostId: typeof raw.endedPostId === 'string' && raw.endedPostId ? raw.endedPostId : undefined,
           startedAt: toMillis(raw.startedAt),
           endedAt: raw.endedAt ? toMillis(raw.endedAt) : 0,
           updatedAt: toMillis(raw.updatedAt || raw.startedAt),
@@ -2358,16 +2370,40 @@ export async function createSocialLive(
   }
 }
 
-export async function endSocialLive(liveId: string): Promise<void> {
+export async function endSocialLive(
+  liveId: string,
+  extras?: { recordingUrl?: string; recordingThumbUrl?: string; endedPostId?: string }
+): Promise<void> {
   const path = `socialLives/${liveId}`;
   try {
     await updateDoc(doc(db, 'socialLives', liveId), {
       status: 'ended',
       endedAt: serverTimestamp(),
+      ...(extras?.recordingUrl ? { recordingUrl: extras.recordingUrl.slice(0, 1200) } : {}),
+      ...(extras?.recordingThumbUrl ? { recordingThumbUrl: extras.recordingThumbUrl.slice(0, 1200) } : {}),
+      ...(extras?.endedPostId ? { endedPostId: extras.endedPostId.slice(0, 128) } : {}),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateSocialLiveRecording(
+  liveId: string,
+  extras: { recordingUrl?: string; recordingThumbUrl?: string; endedPostId?: string }
+): Promise<void> {
+  const path = `socialLives/${liveId}`;
+  try {
+    const patch: Record<string, unknown> = {
+      updatedAt: serverTimestamp(),
+    };
+    if (extras.recordingUrl) patch.recordingUrl = extras.recordingUrl.slice(0, 1200);
+    if (extras.recordingThumbUrl) patch.recordingThumbUrl = extras.recordingThumbUrl.slice(0, 1200);
+    if (extras.endedPostId) patch.endedPostId = extras.endedPostId.slice(0, 128);
+    await updateDoc(doc(db, 'socialLives', liveId), patch);
+  } catch (err) {
+    console.warn('Could not update live recording metadata:', err);
   }
 }
 
@@ -2484,6 +2520,146 @@ export function subscribeLiveViewers(
       onUpdate(items);
     },
     (err) => console.warn('Live viewers subscription warning:', err)
+  );
+}
+
+export async function joinLiveStage(
+  user: User,
+  profile: CommunityProfile,
+  liveId: string,
+  payload: {
+    mode: SocialLiveMode;
+    micEnabled: boolean;
+    camEnabled: boolean;
+    sessionEpoch: number;
+    joinedAt?: number;
+  }
+): Promise<void> {
+  const now = Date.now();
+  await setDoc(doc(db, 'socialLives', liveId, 'participants', user.uid), {
+    uid: user.uid,
+    displayName: profile.username.trim().slice(0, 80) || 'Scholar',
+    avatarUrl: (profile.avatarUrl || '').trim().slice(0, 1200),
+    mode: payload.mode,
+    micEnabled: Boolean(payload.micEnabled),
+    camEnabled: Boolean(payload.camEnabled),
+    sessionEpoch: Math.max(1, Math.round(payload.sessionEpoch)),
+    joinedAt: Math.max(1, Math.round(payload.joinedAt || now)),
+    lastHeartbeatAt: now,
+  });
+}
+
+export async function leaveLiveStage(liveId: string, participantUid: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'socialLives', liveId, 'participants', participantUid));
+  } catch {
+    // Non-critical cleanup if already removed
+  }
+}
+
+export function subscribeLiveStageParticipants(
+  liveId: string,
+  onUpdate: (participants: SocialLiveStageParticipant[]) => void
+): () => void {
+  return onSnapshot(
+    query(collection(db, 'socialLives', liveId, 'participants'), limit(32)),
+    (snap) => {
+      const items: SocialLiveStageParticipant[] = [];
+      snap.forEach((d) => {
+        const raw = d.data();
+        const mode: SocialLiveMode =
+          raw.mode === 'audio' || raw.mode === 'screen' ? raw.mode : 'camera';
+        items.push({
+          uid: String(raw.uid || d.id),
+          displayName: String(raw.displayName || 'Scholar'),
+          avatarUrl: String(raw.avatarUrl || ''),
+          mode,
+          micEnabled: Boolean(raw.micEnabled),
+          camEnabled: Boolean(raw.camEnabled),
+          sessionEpoch: Math.max(1, Number(raw.sessionEpoch) || 1),
+          joinedAt: Number(raw.joinedAt) || 0,
+          lastHeartbeatAt: Number(raw.lastHeartbeatAt) || 0,
+        });
+      });
+      items.sort((a, b) => a.joinedAt - b.joinedAt);
+      onUpdate(items);
+    },
+    (err) => console.warn('Live stage participants warning:', err)
+  );
+}
+
+export async function sendLiveRtcSignal(
+  fromUser: User,
+  liveId: string,
+  payload: {
+    toUid: string;
+    sessionEpoch: number;
+    kind: 'offer' | 'answer' | 'candidate';
+    payload: string;
+  }
+): Promise<void> {
+  if (!payload.toUid || payload.toUid === fromUser.uid) return;
+  const signalId = makeSafeDocId('sig');
+  try {
+    await setDoc(doc(db, 'socialLives', liveId, 'signals', signalId), {
+      id: signalId,
+      liveId,
+      fromUid: fromUser.uid,
+      toUid: payload.toUid,
+      sessionEpoch: Math.max(1, Math.round(payload.sessionEpoch)),
+      kind: payload.kind,
+      payload: payload.payload.slice(0, 32000),
+      createdAt: Date.now(),
+    });
+  } catch (err) {
+    console.warn('Could not send WebRTC signal:', err);
+  }
+}
+
+export async function deleteLiveRtcSignal(liveId: string, signalId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'socialLives', liveId, 'signals', signalId));
+  } catch {
+    // Non-critical signal cleanup
+  }
+}
+
+export function subscribeLiveRtcSignals(
+  liveId: string,
+  myUid: string,
+  onSignals: (signals: SocialLiveSignal[]) => void
+): () => void {
+  const q = query(
+    collection(db, 'socialLives', liveId, 'signals'),
+    where('toUid', '==', myUid),
+    limit(250)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items: SocialLiveSignal[] = [];
+      snap.forEach((d) => {
+        const raw = d.data();
+        const kind =
+          raw.kind === 'offer' || raw.kind === 'answer' || raw.kind === 'candidate'
+            ? raw.kind
+            : null;
+        if (!kind) return;
+        items.push({
+          id: String(raw.id || d.id),
+          liveId: String(raw.liveId || liveId),
+          fromUid: String(raw.fromUid || ''),
+          toUid: String(raw.toUid || myUid),
+          sessionEpoch: Math.max(1, Number(raw.sessionEpoch) || 1),
+          kind,
+          payload: String(raw.payload || ''),
+          createdAt: Number(raw.createdAt) || 0,
+        });
+      });
+      items.sort((a, b) => a.createdAt - b.createdAt);
+      onSignals(items);
+    },
+    (err) => console.warn('WebRTC signal subscription warning:', err)
   );
 }
 

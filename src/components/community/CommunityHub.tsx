@@ -227,6 +227,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   const [inspectedProfileUid, setInspectedProfileUid] = useState<string | null>(null);
   const [inspectedFallbackName, setInspectedFallbackName] = useState<string>('');
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
+  const [initialLiveRoomId, setInitialLiveRoomId] = useState<string | null>(null);
   const [feedHashtagFilter, setFeedHashtagFilter] = useState<string>('');
 
   const [publicProfiles, setPublicProfiles] = useState<CommunityProfile[]>([]);
@@ -910,7 +911,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     );
   };
 
-  const handleCreatePost = async (payload: {
+  const handleCreatePostWithId = async (payload: {
     category: CommunityPostCategory;
     subject: string;
     groupId: string;
@@ -928,11 +929,11 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     mentions?: string[];
     sharedPostId?: string;
     achievementSummary?: string;
-  }) => {
-    if (!fbUser) return;
+  }): Promise<string> => {
+    if (!fbUser) return '';
     if (myProfile.suspended) {
       showToast(isBn ? 'আপনার অ্যাকাউন্ট সাময়িকভাবে সীমিত রয়েছে।' : 'Your account is currently suspended.');
-      return;
+      return '';
     }
     const prevBadges = new Set<CommunityBadgeId>(myProfile.earnedBadges);
     const postId = await createCommunityPost(fbUser, myProfile, payload);
@@ -1009,6 +1010,11 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
         );
       }
     }
+    return postId;
+  };
+
+  const handleCreatePost = async (payload: Parameters<typeof handleCreatePostWithId>[0]): Promise<void> => {
+    await handleCreatePostWithId(payload);
   };
 
   const handleUpdatePost = async (
@@ -1737,6 +1743,22 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
           </button>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {liveActiveCount > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const firstLive = lives.find((l) => l.status === 'live');
+                  if (firstLive) setInitialLiveRoomId(firstLive.id);
+                  handleSelectNavTab('live');
+                }}
+                className="px-2.5 py-1.5 rounded-full bg-red-600 hover:bg-red-500 text-white text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow-sm"
+                title={isBn ? 'চলমান লাইভ দেখুন' : 'Watch active Live Stream'}
+              >
+                <Radio className="w-3.5 h-3.5 animate-pulse" />
+                <span>LIVE ({liveActiveCount})</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => handleSelectNavTab('explore')}
@@ -2045,7 +2067,12 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                   mutedUserIds={privatePrefs.mutedUserIds || []}
                   publicProfiles={enrichedPublicProfiles}
                   nasheedTracks={allNasheedTracks}
+                  lives={lives}
                   initialHashtagFilter={feedHashtagFilter}
+                  onOpenLiveRoom={(liveId) => {
+                    setInitialLiveRoomId(liveId);
+                    handleSelectNavTab('live');
+                  }}
                   onRequestSignIn={onRequestSignIn}
                   onStatusToast={showToast}
                   onCreatePost={handleCreatePost}
@@ -2098,6 +2125,10 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                   isAdmin={isAdmin}
                   myProfile={myProfile}
                   lives={lives}
+                  initialLiveId={initialLiveRoomId}
+                  onConsumeInitialLiveId={() => setInitialLiveRoomId(null)}
+                  onCreatePost={handleCreatePostWithId}
+                  onOpenFeedTab={() => handleSelectNavTab('feed')}
                   onRequestSignIn={onRequestSignIn}
                   onStatusToast={showToast}
                 />

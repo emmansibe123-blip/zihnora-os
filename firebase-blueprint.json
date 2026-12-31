@@ -1099,6 +1099,9 @@
         "reactionsCount": { "type": "integer", "minimum": 0 },
         "peakViewers": { "type": "integer", "minimum": 0 },
         "moderationStatus": { "type": "string", "enum": ["active", "hidden", "removed"] },
+        "recordingUrl": { "type": "string", "maxLength": 1200 },
+        "recordingThumbUrl": { "type": "string", "maxLength": 1200 },
+        "endedPostId": { "type": "string", "maxLength": 128 },
         "startedAt": { "type": "string", "format": "date-time" },
         "endedAt": { "type": "integer" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -1132,6 +1135,39 @@
         "lastHeartbeatAt": { "type": "integer", "minimum": 1 }
       },
       "required": ["uid", "displayName", "avatarUrl", "lastHeartbeatAt"]
+    },
+    "SocialLiveStageParticipant": {
+      "title": "ZIHNORA Social Live Stage Participant",
+      "description": "Active co-broadcaster on stage inside a live room.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "avatarUrl": { "type": "string", "maxLength": 1200 },
+        "mode": { "type": "string", "enum": ["camera", "audio", "screen"] },
+        "micEnabled": { "type": "boolean" },
+        "camEnabled": { "type": "boolean" },
+        "sessionEpoch": { "type": "integer", "minimum": 1 },
+        "joinedAt": { "type": "integer", "minimum": 1 },
+        "lastHeartbeatAt": { "type": "integer", "minimum": 1 }
+      },
+      "required": ["uid", "displayName", "avatarUrl", "mode", "micEnabled", "camEnabled", "sessionEpoch", "joinedAt", "lastHeartbeatAt"]
+    },
+    "SocialLiveSignal": {
+      "title": "ZIHNORA Social Live WebRTC Signal",
+      "description": "Ephemeral WebRTC SDP offer/answer/ICE candidate signaling document between room peers.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "liveId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "toUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sessionEpoch": { "type": "integer", "minimum": 1 },
+        "kind": { "type": "string", "enum": ["offer", "answer", "candidate"] },
+        "payload": { "type": "string", "minLength": 2, "maxLength": 32000 },
+        "createdAt": { "type": "integer", "minimum": 1 }
+      },
+      "required": ["id", "liveId", "fromUid", "toUid", "sessionEpoch", "kind", "payload", "createdAt"]
     },
     "NasheedTrack": {
       "title": "ZIHNORA Community Nasheed Track",
@@ -1296,6 +1332,14 @@
     "/socialLives/{liveId}/viewers/{viewerUid}": {
       "schema": { "$ref": "#/entities/SocialLiveViewer" },
       "description": "Active live room viewer heartbeats."
+    },
+    "/socialLives/{liveId}/participants/{participantUid}": {
+      "schema": { "$ref": "#/entities/SocialLiveStageParticipant" },
+      "description": "Active co-broadcasters joined on stage in a live room."
+    },
+    "/socialLives/{liveId}/signals/{signalId}": {
+      "schema": { "$ref": "#/entities/SocialLiveSignal" },
+      "description": "WebRTC offer, answer, and ICE signaling messages scoped to sender/recipient."
     },
     "/socialNasheeds/{trackId}": {
       "schema": { "$ref": "#/entities/NasheedTrack" },

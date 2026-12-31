@@ -1085,6 +1085,9 @@ export interface SocialLiveSession {
   reactionsCount: number;
   peakViewers: number;
   moderationStatus: CommunityModerationStatus;
+  recordingUrl?: string;
+  recordingThumbUrl?: string;
+  endedPostId?: string;
   startedAt: number;
   endedAt: number;
   updatedAt: number;
@@ -1106,6 +1109,29 @@ export interface SocialLiveViewer {
   displayName: string;
   avatarUrl: string;
   lastHeartbeatAt: number;
+}
+
+export interface SocialLiveStageParticipant {
+  uid: string;
+  displayName: string;
+  avatarUrl: string;
+  mode: SocialLiveMode;
+  micEnabled: boolean;
+  camEnabled: boolean;
+  sessionEpoch: number;
+  joinedAt: number;
+  lastHeartbeatAt: number;
+}
+
+export interface SocialLiveSignal {
+  id: string;
+  liveId: string;
+  fromUid: string;
+  toUid: string;
+  sessionEpoch: number;
+  kind: 'offer' | 'answer' | 'candidate';
+  payload: string;
+  createdAt: number;
 }
 
 export type NasheedCategory = 'bangla' | 'arabic' | 'tilawat' | 'community';
