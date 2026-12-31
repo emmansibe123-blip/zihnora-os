@@ -1291,12 +1291,48 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
                   )}
 
                   {post.content && (() => {
+                    const isLiveReplayCard =
+                      post.title.includes('লাইভ রিপ্লে') ||
+                      post.title.toLowerCase().includes('live replay') ||
+                      post.content.includes('লাইভ রিপ্লে:') ||
+                      post.content.toLowerCase().includes('live replay:');
+                    const normalizedContent = isLiveReplayCard
+                      ? post.content.replace(/\b(\d{2,4})m\s+(\d{1,2})s\b/g, (_m, rawMin, rawSec) => {
+                          const totalM = Number(rawMin);
+                          if (!Number.isFinite(totalM) || totalM < 60) return `${rawMin}m ${rawSec}s`;
+                          const h = Math.floor(totalM / 60);
+                          const m = totalM % 60;
+                          return isBn
+                            ? `${h} ঘণ্টা${m > 0 ? ` ${m} মি.` : ''}`
+                            : `${h}h${m > 0 ? ` ${m}m` : ''}`;
+                        })
+                      : post.content;
                     const isQuoteFeature =
+                      !isLiveReplayCard &&
                       (!post.mediaItems || post.mediaItems.length === 0) &&
                       !safeExternalUrl &&
                       (!post.pollOptions || post.pollOptions.length < 2) &&
                       !post.sharedPostId &&
-                      post.content.length <= 220;
+                      normalizedContent.length <= 220;
+                    if (isLiveReplayCard) {
+                      return (
+                        <div
+                          className="p-3.5 sm:p-4 rounded-2xl border space-y-1.5"
+                          style={{
+                            background:
+                              'linear-gradient(135deg, rgba(244, 63, 94, 0.1), var(--fm-surface-2))',
+                            borderColor: 'rgba(244, 63, 94, 0.28)',
+                          }}
+                        >
+                          <p
+                            className="text-[13.5px] sm:text-sm font-medium leading-[1.7] whitespace-pre-wrap break-words"
+                            style={{ color: 'var(--fm-text)' }}
+                          >
+                            {renderFormattedContent(normalizedContent)}
+                          </p>
+                        </div>
+                      );
+                    }
                     return isQuoteFeature ? (
                       <div
                         className="p-4 sm:p-5 rounded-2xl border"
@@ -1307,10 +1343,10 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
                         }}
                       >
                         <p
-                          className="font-social-serif text-base sm:text-[17px] leading-[1.7] whitespace-pre-wrap break-words"
+                          className="text-[15px] sm:text-base font-medium leading-[1.75] whitespace-pre-wrap break-words"
                           style={{ color: 'var(--fm-text)' }}
                         >
-                          {renderFormattedContent(post.content)}
+                          {renderFormattedContent(normalizedContent)}
                         </p>
                       </div>
                     ) : (
@@ -1318,7 +1354,7 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
                         className="text-[14.5px] leading-[1.7] whitespace-pre-wrap break-words"
                         style={{ color: 'var(--fm-text)' }}
                       >
-                        {renderFormattedContent(post.content)}
+                        {renderFormattedContent(normalizedContent)}
                       </p>
                     );
                   })()}

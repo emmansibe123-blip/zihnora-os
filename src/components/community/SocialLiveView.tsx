@@ -577,6 +577,8 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
   const [endingStatus, setEndingStatus] = useState<string | null>(null);
   const [uploadProgress, setUploadProgress] = useState<UploadProgressDetail | null>(null);
   const [justPostedToFeed, setJustPostedToFeed] = useState(false);
+  const [recordingState, setRecordingState] = useState<'idle' | 'recording' | 'unavailable'>('idle');
+  const [recordingError, setRecordingError] = useState<string | null>(null);
 
   const activeLive = useMemo(
     () => lives.find((l) => l.id === activeLiveId) || null,
@@ -667,7 +669,12 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
   // Room Firestore chat subscription + Express SSE/REST signaling & WebRTC manager setup
   useEffect(() => {
     if (!activeLive) {
-      void stopLocalMedia();
+      // Do NOT stop brand-new host tracks while waiting for Firestore snapshot right after Go Live
+      if (!activeLiveId) {
+        void stopLocalMedia();
+        setRecordingState('idle');
+        setRecordingError(null);
+      }
       setMessages([]);
       setViewers([]);
       setStageParticipants([]);
@@ -798,7 +805,7 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
       rtcManagerRef.current?.dispose();
       rtcManagerRef.current = null;
     };
-  }, [activeLive?.id, activeLive?.status, fbUser?.uid]);
+  }, [activeLive?.id, activeLive?.status, activeLiveId, fbUser?.uid]);
 
   // Attach any remote speaker audio tracks into host's composite MediaRecorder
   useEffect(() => {
@@ -1001,23 +1008,43 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
       }
 
       if (startRecordingIfHost && targetLive.hostUid === fbUser.uid) {
-        recorderRef.current?.abort();
-        const rec = new LiveSessionRecorder();
-        const ok = rec.start({
-          hostStream: stream,
-          title: targetLive.title,
-          hostName: targetLive.hostName,
-          topic: targetLive.topic,
-          mode: actualMode,
-        });
-        if (ok) {
-          recorderRef.current = rec;
-          recordedLiveIdRef.current = targetLive.id;
-          // Attach any already-connected guest audio tracks
-          Object.values(remoteStreams).forEach((rs) => rec.attachAudioStream(rs));
+        const alreadyRecordingThisLive =
+          recordedLiveIdRef.current === targetLive.id &&
+          recorderRef.current !== null &&
+          recorderRef.current.isRecording();
+
+        if (!alreadyRecordingThisLive) {
+          recorderRef.current?.abort();
+          const rec = new LiveSessionRecorder();
+          const ok = rec.start({
+            hostStream: stream,
+            title: targetLive.title,
+            hostName: targetLive.hostName,
+            topic: targetLive.topic,
+            mode: actualMode,
+          });
+          if (ok) {
+            recorderRef.current = rec;
+            recordedLiveIdRef.current = targetLive.id;
+            setRecordingState('recording');
+            setRecordingError(null);
+            // Attach any already-connected guest audio tracks
+            Object.values(remoteStreams).forEach((rs) => rec.attachAudioStream(rs));
+          } else {
+            recorderRef.current = null;
+            recordedLiveIdRef.current = null;
+            const errMsg = rec.getLastError() || 'Browser could not start live video recording.';
+            setRecordingState('unavailable');
+            setRecordingError(errMsg);
+            console.warn('Live recording failed to start:', errMsg);
+          }
         }
       }
     } catch (err) {
+      if (startRecordingIfHost && targetLive.hostUid === fbUser.uid && !recorderRef.current?.isRecording()) {
+        setRecordingState('unavailable');
+        setRecordingError(describeMediaError(err, isBn));
+      }
       setMediaNotice(describeMediaError(err, isBn));
     } finally {
       setJoiningStage(false);
@@ -1030,17 +1057,26 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
       if (!fbUser || endingHandledRef.current === live.id) return;
       endingHandledRef.current = live.id;
 
-      const hadRecorderForThisLive = recordedLiveIdRef.current === live.id && recorderRef.current !== null;
+      const hadRecorderForThisLive =
+        recordedLiveIdRef.current === live.id && recorderRef.current !== null;
       if (!hadRecorderForThisLive && !wasTriggeredByCurrentUser) return;
 
       setEndingStatus(isBn ? 'লাইভ রেকর্ডিং প্রস্তুত হচ্ছে...' : 'Preparing live recording...');
       setUploadProgress(null);
 
       let recordedFile: File | null = null;
+      let recordFailureReason: string | null = null;
       if (hadRecorderForThisLive && recorderRef.current) {
-        recordedFile = await recorderRef.current.stopAndBuildFile(live.id);
+        const rec = recorderRef.current;
+        recordedFile = await rec.stopAndBuildFile(live.id);
+        if (!recordedFile) {
+          recordFailureReason = rec.getLastError();
+        }
         recorderRef.current = null;
         recordedLiveIdRef.current = null;
+        setRecordingState('idle');
+      } else if (fbUser.uid === live.hostUid) {
+        recordFailureReason = recordingError;
       }
 
       await stopLocalMedia(live.id, false);
@@ -1073,23 +1109,33 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
             ? `\n(ভিডিও ${formatBytesCompact(recordedFile.size)} হওয়ায় সম্পূর্ণ ফাইল ব্রাউজারে ডাউনলোড হয়েছে)`
             : `\n(Full ${formatBytesCompact(recordedFile.size)} recording downloaded locally)`;
         }
+      } else if (fbUser.uid === live.hostUid) {
+        oversizeNote = isBn
+          ? `\n(নোট: এই লাইভের ভিডিও রেকর্ডিং ব্রাউজারে তৈরি করা যায়নি${recordFailureReason ? ` — ${recordFailureReason}` : ' — খুব সংক্ষিপ্ত লাইভ বা ক্যামেরা/মাইক বন্ধ ছিল'})`
+          : `\n(Note: No video recording was captured for this session${recordFailureReason ? ` — ${recordFailureReason}` : ''})`;
       }
 
-      const durationSec = live.startedAt > 0 ? Math.max(1, Math.round((Date.now() - live.startedAt) / 1000)) : 0;
-      const mins = Math.floor(durationSec / 60);
+      const endStamp =
+        live.endedAt && live.endedAt > live.startedAt ? live.endedAt : Date.now();
+      const durationSec =
+        live.startedAt > 0 ? Math.max(1, Math.round((endStamp - live.startedAt) / 1000)) : 0;
+      const hrs = Math.floor(durationSec / 3600);
+      const mins = Math.floor((durationSec % 3600) / 60);
       const secs = durationSec % 60;
       const durationLabel =
-        durationSec > 0 ? `${mins > 0 ? `${mins}m ` : ''}${secs}s` : '';
+        durationSec > 0
+          ? isBn
+            ? `${hrs > 0 ? `${hrs} ঘণ্টা ` : ''}${mins > 0 ? `${mins} মি. ` : ''}${hrs === 0 ? `${secs} সে.` : ''}`.trim()
+            : `${hrs > 0 ? `${hrs}h ` : ''}${mins > 0 ? `${mins}m ` : ''}${hrs === 0 ? `${secs}s` : ''}`.trim()
+          : '';
 
-      // Only host publishes the main replay post (or Admin if ending without host)
       const isHost = fbUser.uid === live.hostUid;
+      let savedPostId: string | undefined;
+
       if ((isHost || (isAdmin && wasTriggeredByCurrentUser)) && !live.endedPostId) {
         setEndingStatus(isBn ? 'কমিউনিটি ফিডে পোস্ট প্রকাশ হচ্ছে...' : 'Publishing replay to Feed...');
         try {
           const recapLines = [
-            isBn
-              ? `🔴 লাইভ রিপ্লে: ${live.title}`
-              : `🔴 Live Replay: ${live.title}`,
             live.description ? live.description : '',
             isBn
               ? `বিষয়: ${live.topic}${durationLabel ? ` • সময়কাল: ${durationLabel}` : ''} • ${live.reactionsCount} রিঅ্যাকশন`
@@ -1112,46 +1158,62 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
             hashtags: ['zihnoralive', 'livereplay'],
           });
 
-          const savedPostId = typeof postId === 'string' && postId ? postId : undefined;
-          try {
-            await updateSocialLiveRecording(live.id, {
-              ...(uploadedMedia?.url ? { recordingUrl: uploadedMedia.url } : {}),
-              ...(uploadedMedia?.thumbUrl ? { recordingThumbUrl: uploadedMedia.thumbUrl } : {}),
-              ...(savedPostId ? { endedPostId: savedPostId } : {}),
-            });
-          } catch (recErr) {
-            console.warn('Could not update live recording metadata:', recErr);
-          }
-          await postLiveEndRelay(live.id, savedPostId);
-
-          if (savedPostId) {
-            setJustPostedToFeed(true);
-            onStatusToast(
-              uploadedMedia
-                ? isBn
-                  ? 'লাইভ শেষ হয়েছে ও রেকর্ডিং ভিডিও ফিডে পোস্ট করা হয়েছে!'
-                  : 'Live ended and video replay posted to Community Feed!'
-                : isBn
-                  ? 'লাইভ শেষ হয়েছে ও সারসংক্ষেপ ফিডে পোস্ট করা হয়েছে!'
-                  : 'Live ended and session recap posted to Community Feed!'
-            );
-          } else {
-            onStatusToast(
-              isBn
-                ? 'লাইভ শেষ হয়েছে। তবে ফিডে পোস্ট করতে সাইন-ইন বা ইন্টারনেট/কোটা পরীক্ষা করুন।'
-                : 'Live ended, but replay could not be posted to Feed. Check sign-in or quota.'
-            );
-          }
+          savedPostId = typeof postId === 'string' && postId ? postId : undefined;
         } catch (err) {
-          await postLiveEndRelay(live.id);
           onStatusToast(err instanceof Error ? err.message : 'Could not post live replay to Feed.');
         }
+      }
+
+      const recordingExtras = {
+        ...(uploadedMedia?.url ? { recordingUrl: uploadedMedia.url } : {}),
+        ...(uploadedMedia?.thumbUrl ? { recordingThumbUrl: uploadedMedia.thumbUrl } : {}),
+        ...(savedPostId ? { endedPostId: savedPostId } : {}),
+      };
+
+      // Update Firestore live doc AFTER stopping recorder & creating Feed post (single write when ended by host/admin!)
+      if (wasTriggeredByCurrentUser) {
+        try {
+          await endSocialLive(live.id, recordingExtras);
+        } catch (err) {
+          console.warn('endSocialLive Firestore update failed:', err);
+        }
+      } else if (Object.keys(recordingExtras).length > 0) {
+        try {
+          await updateSocialLiveRecording(live.id, recordingExtras);
+        } catch (recErr) {
+          console.warn('Could not update live recording metadata:', recErr);
+        }
+      }
+
+      try {
+        await postLiveEndRelay(live.id, savedPostId);
+      } catch {
+        // ignore relay end error
+      }
+
+      if (savedPostId) {
+        setJustPostedToFeed(true);
+        onStatusToast(
+          uploadedMedia
+            ? isBn
+              ? 'লাইভ শেষ হয়েছে ও রেকর্ডিং ভিডিও ফিডে পোস্ট করা হয়েছে!'
+              : 'Live ended and video replay posted to Community Feed!'
+            : isBn
+              ? 'লাইভ শেষ হয়েছে। ভিডিও না থাকায় সারসংক্ষেপ ফিডে পোস্ট করা হয়েছে।'
+              : 'Live ended. Session recap posted to Feed (no video captured).'
+        );
+      } else if (wasTriggeredByCurrentUser && (isHost || isAdmin) && !live.endedPostId) {
+        onStatusToast(
+          isBn
+            ? 'লাইভ শেষ হয়েছে। তবে ফিডে পোস্ট করতে সাইন-ইন বা ইন্টারনেট/কোটা পরীক্ষা করুন।'
+            : 'Live ended, but replay could not be posted to Feed. Check sign-in or quota.'
+        );
       }
 
       setEndingStatus(null);
       setUploadProgress(null);
     },
-    [fbUser, isAdmin, isBn, onCreatePost, onStatusToast, stopLocalMedia]
+    [fbUser, isAdmin, isBn, onCreatePost, onStatusToast, recordingError, stopLocalMedia]
   );
 
   // If Admin ends the live remotely while Host is still streaming, auto-finalize Host's recording -> Feed
@@ -1191,6 +1253,8 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
       setLiveTitle('');
       setLiveDesc('');
       setJustPostedToFeed(false);
+      setRecordingState('idle');
+      setRecordingError(null);
       endingHandledRef.current = null;
       setActiveLiveId(liveId);
       onStatusToast(
@@ -1225,21 +1289,22 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
 
   const handleEndLive = async (live: SocialLiveSession) => {
     try {
-      await endSocialLive(live.id);
-    } catch (err) {
-      console.warn('endSocialLive Firestore update failed (continuing local finalization):', err);
-    }
-    try {
-      await postLiveEndRelay(live.id);
-    } catch {
-      // ignore relay end error
-    }
-    try {
+      // Finalize recording & build/upload file BEFORE ending Firestore status so tracks & SSE never tear down prematurely
       await finalizeRecordingAndPostToFeed(live, true);
     } catch (err) {
       setEndingStatus(null);
       setUploadProgress(null);
       onStatusToast(err instanceof Error ? err.message : 'Could not finalize live replay.');
+      try {
+        await endSocialLive(live.id);
+      } catch {
+        // ignore fallback end error
+      }
+      try {
+        await postLiveEndRelay(live.id);
+      } catch {
+        // ignore fallback relay error
+      }
     }
   };
 
@@ -1471,6 +1536,23 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
           </div>
         )}
 
+        {isLiveNow && isHost && recordingState === 'unavailable' && (
+          <div
+            className="p-2.5 px-3.5 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2"
+            style={{
+              background: 'rgba(245, 158, 11, 0.12)',
+              borderColor: 'rgba(245, 158, 11, 0.45)',
+              color: 'var(--fm-text)',
+            }}
+          >
+            <span>
+              {isBn
+                ? `ভিডিও রেকর্ডিং শুরু করা যায়নি${recordingError ? `: ${recordingError}` : ''}। ক্যামেরা/মাইক চালু করুন নাহলে লাইভ শেষে শুধু টেক্সট সারসংক্ষেপ পোস্ট হবে।`
+                : `Live recording could not start${recordingError ? `: ${recordingError}` : ''}. Enable camera/mic or only a text recap will post to Feed.`}
+            </span>
+          </div>
+        )}
+
         {(justPostedToFeed || activeLive.endedPostId) && !isLiveNow && onOpenFeedTab && (
           <div
             className="p-3 rounded-2xl border flex items-center justify-between gap-3 flex-wrap"
@@ -1510,6 +1592,15 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
                     <Eye className="w-3.5 h-3.5" />
                     {activeViewers.length}
                   </span>
+                  {isLiveNow && isHost && recordingState === 'recording' && (
+                    <span
+                      className="px-2 py-1 rounded-full bg-red-950/85 border border-red-400/50 text-[10px] font-extrabold tracking-wider text-red-200 inline-flex items-center gap-1"
+                      title={isBn ? 'ভিডিও রেকর্ড হচ্ছে — লাইভ শেষে ফিডে আপলোড হবে' : 'Recording active — will post to Feed when live ends'}
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full bg-red-400 animate-pulse" />
+                      REC
+                    </span>
+                  )}
                   {stageList.length > 0 && (
                     <span className="px-2.5 py-1 rounded-full bg-indigo-600/80 border border-white/15 text-[11px] font-semibold inline-flex items-center gap-1 tabular-nums">
                       <Users className="w-3.5 h-3.5" />

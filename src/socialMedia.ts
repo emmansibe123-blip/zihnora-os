@@ -917,27 +917,39 @@ export async function uploadSocialMedia(
   let thumbUrl: string | undefined = options?.checkpoint?.thumbUrl;
   let thumbStorageFailed = false;
   if (!thumbUrl) {
-    const thumbBlob = await generateVideoThumbnailBlob(file);
-    throwIfAborted(options?.signal);
-    if (thumbBlob) {
-      const thumbId = `${mediaId}_th`;
-      const thumbStorageRes = await tryUploadToFirebaseStorage(
-        user,
-        thumbBlob,
-        'image/jpeg',
-        `${preset}_thumbs`,
-        thumbId,
-        { signal: options?.signal, timeoutMs: 8_000 }
-      );
-      if (thumbStorageRes.cancelled) throw new UploadAbortedError();
-      if (!thumbStorageRes.url) {
-        thumbStorageFailed = true;
+    try {
+      const thumbBlob = await generateVideoThumbnailBlob(file);
+      throwIfAborted(options?.signal);
+      if (thumbBlob) {
+        const thumbId = `${mediaId}_th`;
+        const thumbStorageRes = await tryUploadToFirebaseStorage(
+          user,
+          thumbBlob,
+          'image/jpeg',
+          `${preset}_thumbs`,
+          thumbId,
+          { signal: options?.signal, timeoutMs: 4_000 }
+        );
+        if (thumbStorageRes.cancelled) throw new UploadAbortedError();
+        if (!thumbStorageRes.url) {
+          thumbStorageFailed = true;
+        }
+        try {
+          thumbUrl =
+            thumbStorageRes.url ||
+            (await uploadToChunkedFirestoreMedia(user, thumbBlob, 'image', 'image/jpeg', thumbId, {
+              signal: options?.signal,
+            }));
+        } catch (thumbErr) {
+          if (thumbErr instanceof UploadAbortedError) throw thumbErr;
+          console.warn('Video thumbnail Firestore upload failed (continuing with video):', thumbErr);
+          thumbUrl = undefined;
+        }
       }
-      thumbUrl =
-        thumbStorageRes.url ||
-        (await uploadToChunkedFirestoreMedia(user, thumbBlob, 'image', 'image/jpeg', thumbId, {
-          signal: options?.signal,
-        }));
+    } catch (thumbErr) {
+      if (thumbErr instanceof UploadAbortedError) throw thumbErr;
+      console.warn('Video thumbnail generation skipped (continuing with video):', thumbErr);
+      thumbUrl = undefined;
     }
   }
 
@@ -962,7 +974,7 @@ export async function uploadSocialMedia(
         onProgressDetail: options?.onProgressDetail,
         signal: options?.signal,
         onTaskCreated: options?.onTaskCreated,
-        timeoutMs: file.size <= MAX_VIDEO_FIRESTORE_BYTES ? 10_000 : 300_000,
+        timeoutMs: file.size <= MAX_VIDEO_FIRESTORE_BYTES ? 5_000 : 300_000,
       }
     );
     if (storageVideoRes.cancelled) throw new UploadAbortedError();

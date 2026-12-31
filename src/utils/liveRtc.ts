@@ -788,10 +788,44 @@ export class LiveSessionRecorder {
   private audioCtx: AudioContext | null = null;
   private audioDest: MediaStreamAudioDestinationNode | null = null;
   private attachedAudioTrackIds = new Set<string>();
+  private clonedTracks: MediaStreamTrack[] = [];
   private canvasTimer: number | null = null;
   private canvasStream: MediaStream | null = null;
   private mixedStream: MediaStream | null = null;
   private stopped = false;
+  private active = false;
+  private lastError: string | null = null;
+
+  public isRecording(): boolean {
+    return this.active && !this.stopped && this.recorder !== null && this.recorder.state !== 'inactive';
+  }
+
+  public getLastError(): string | null {
+    return this.lastError;
+  }
+
+  private buildRecorder(stream: MediaStream, preferredMime: string): MediaRecorder {
+    const attempts: Array<MediaRecorderOptions | undefined> = [];
+    if (preferredMime) {
+      attempts.push({
+        mimeType: preferredMime,
+        videoBitsPerSecond: 450_000,
+        audioBitsPerSecond: 64_000,
+      });
+      attempts.push({ mimeType: preferredMime });
+    }
+    attempts.push(undefined);
+
+    let lastErr: unknown = null;
+    for (const opts of attempts) {
+      try {
+        return opts ? new MediaRecorder(stream, opts) : new MediaRecorder(stream);
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    throw lastErr || new Error('MediaRecorder initialization failed');
+  }
 
   public start(opts: {
     hostStream: MediaStream | null;
@@ -800,17 +834,33 @@ export class LiveSessionRecorder {
     topic: string;
     mode: 'camera' | 'audio' | 'screen';
   }): boolean {
-    if (typeof MediaRecorder === 'undefined') return false;
+    if (typeof MediaRecorder === 'undefined') {
+      this.lastError = 'MediaRecorder is not supported in this browser.';
+      return false;
+    }
     this.cleanupResources();
     this.chunks = [];
     this.stopped = false;
+    this.active = false;
+    this.lastError = null;
 
     const mixed = new MediaStream();
     this.mixedStream = mixed;
 
-    const videoTracks = opts.hostStream?.getVideoTracks() || [];
-    if (videoTracks.length > 0 && opts.mode !== 'audio') {
-      mixed.addTrack(videoTracks[0]);
+    const liveVideoTrack =
+      opts.mode !== 'audio'
+        ? opts.hostStream?.getVideoTracks().find((t) => t.readyState === 'live')
+        : undefined;
+
+    if (liveVideoTrack) {
+      try {
+        // Clone so preview camera flips/stops cannot kill the recording track prematurely
+        const cloned = liveVideoTrack.clone();
+        this.clonedTracks.push(cloned);
+        mixed.addTrack(cloned);
+      } catch {
+        mixed.addTrack(liveVideoTrack);
+      }
     } else if (typeof document !== 'undefined') {
       const canvas = document.createElement('canvas');
       canvas.width = 640;
@@ -850,9 +900,9 @@ export class LiveSessionRecorder {
         ctx.fillText(`${opts.hostName} • ${opts.topic}`, 320, 272);
       };
       drawFrame();
-      this.canvasTimer = window.setInterval(drawFrame, 300);
+      this.canvasTimer = window.setInterval(drawFrame, 250);
       if (typeof canvas.captureStream === 'function') {
-        const cs = canvas.captureStream(4);
+        const cs = canvas.captureStream(8);
         this.canvasStream = cs;
         const ct = cs.getVideoTracks()[0];
         if (ct) mixed.addTrack(ct);
@@ -866,7 +916,6 @@ export class LiveSessionRecorder {
       if (AudioCtx) {
         const actx = new AudioCtx();
         this.audioCtx = actx;
-        // CRITICAL: Always resume suspended AudioContext so recorded audio isn't silent!
         if (actx.state === 'suspended') {
           void actx.resume().catch(() => {});
         }
@@ -877,15 +926,22 @@ export class LiveSessionRecorder {
         }
         dest.stream.getAudioTracks().forEach((t) => mixed.addTrack(t));
       } else if (opts.hostStream) {
-        opts.hostStream.getAudioTracks().forEach((t) => mixed.addTrack(t));
+        opts.hostStream
+          .getAudioTracks()
+          .filter((t) => t.readyState === 'live')
+          .forEach((t) => mixed.addTrack(t));
       }
     } catch {
       if (opts.hostStream) {
-        opts.hostStream.getAudioTracks().forEach((t) => mixed.addTrack(t));
+        opts.hostStream
+          .getAudioTracks()
+          .filter((t) => t.readyState === 'live')
+          .forEach((t) => mixed.addTrack(t));
       }
     }
 
     if (mixed.getTracks().length === 0) {
+      this.lastError = 'No live camera or microphone tracks available to record.';
       this.cleanupResources();
       return false;
     }
@@ -893,33 +949,62 @@ export class LiveSessionRecorder {
     const candidates = [
       'video/webm;codecs=vp8,opus',
       'video/webm;codecs=vp9,opus',
+      'video/webm;codecs=vp8',
       'video/webm',
       'video/mp4',
     ];
     let chosen = '';
     for (const m of candidates) {
-      if (MediaRecorder.isTypeSupported(m)) {
-        chosen = m;
-        break;
+      try {
+        if (typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported(m)) {
+          chosen = m;
+          break;
+        }
+      } catch {
+        // Ignore browser quirks
       }
     }
     this.mimeType = chosen || 'video/webm';
 
-    try {
-      const rec = new MediaRecorder(mixed, {
-        ...(chosen ? { mimeType: chosen } : {}),
-        videoBitsPerSecond: 450_000,
-        audioBitsPerSecond: 64_000,
-      });
+    const tryAttachAndStart = (streamToRecord: MediaStream, mimeHint: string): boolean => {
+      const rec = this.buildRecorder(streamToRecord, mimeHint);
       this.recorder = rec;
+      this.mimeType = rec.mimeType || mimeHint || 'video/webm';
+      this.chunks = [];
       rec.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) {
           this.chunks.push(ev.data);
         }
       };
-      rec.start(1000);
+      rec.onerror = (ev) => {
+        console.warn('Live MediaRecorder runtime error:', ev);
+      };
+      try {
+        rec.start(500);
+      } catch {
+        rec.start();
+      }
+      this.active = true;
       return true;
+    };
+
+    try {
+      return tryAttachAndStart(mixed, chosen);
     } catch (err) {
+      // Fallback: if audio destination caused MediaRecorder failure, retry video-only
+      const videoOnlyTracks = mixed.getVideoTracks().filter((t) => t.readyState === 'live');
+      if (videoOnlyTracks.length > 0) {
+        try {
+          const videoOnlyStream = new MediaStream(videoOnlyTracks);
+          return tryAttachAndStart(videoOnlyStream, '');
+        } catch (err2) {
+          this.lastError = err2 instanceof Error ? err2.message : 'Could not start video recorder.';
+          console.warn('Could not start Live MediaRecorder (video-only fallback failed):', err2);
+          this.cleanupResources();
+          return false;
+        }
+      }
+      this.lastError = err instanceof Error ? err.message : 'Could not start live recorder.';
       console.warn('Could not start Live MediaRecorder:', err);
       this.cleanupResources();
       return false;
@@ -952,22 +1037,30 @@ export class LiveSessionRecorder {
   public async stopAndBuildFile(liveId: string): Promise<File | null> {
     if (this.stopped) return null;
     this.stopped = true;
+    this.active = false;
     const rec = this.recorder;
     if (!rec) {
       this.cleanupResources();
       return null;
     }
 
+    const finalMime = rec.mimeType || this.mimeType || 'video/webm';
+
     await new Promise<void>((resolve) => {
       if (rec.state === 'inactive') {
         resolve();
         return;
       }
-      const fallbackTimer = window.setTimeout(resolve, 1800);
-      rec.onstop = () => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
         window.clearTimeout(fallbackTimer);
-        resolve();
+        // Allow any trailing dataavailable event queued right after onstop to flush
+        window.setTimeout(resolve, 90);
       };
+      const fallbackTimer = window.setTimeout(done, 2200);
+      rec.addEventListener('stop', done, { once: true });
       try {
         if (typeof rec.requestData === 'function' && rec.state === 'recording') {
           rec.requestData();
@@ -978,24 +1071,28 @@ export class LiveSessionRecorder {
       try {
         rec.stop();
       } catch {
-        window.clearTimeout(fallbackTimer);
-        resolve();
+        done();
       }
     });
 
-    const isMp4 = this.mimeType.includes('mp4');
+    const isMp4 = finalMime.toLowerCase().includes('mp4');
     const normalizedMime = isMp4 ? 'video/mp4' : 'video/webm';
     const ext = isMp4 ? 'mp4' : 'webm';
     const blob = new Blob(this.chunks, { type: normalizedMime });
     this.chunks = [];
     this.cleanupResources();
 
-    if (blob.size < 2048) return null;
+    if (blob.size < 256) {
+      this.lastError = 'Recording was too short or empty (no video bytes captured).';
+      console.warn('LiveSessionRecorder produced tiny/empty blob:', blob.size);
+      return null;
+    }
     return new File([blob], `zihnora-live-${liveId}.${ext}`, { type: normalizedMime });
   }
 
   public abort() {
     this.stopped = true;
+    this.active = false;
     try {
       if (this.recorder && this.recorder.state !== 'inactive') {
         this.recorder.stop();
@@ -1015,6 +1112,16 @@ export class LiveSessionRecorder {
     if (this.canvasStream) {
       this.canvasStream.getTracks().forEach((t) => t.stop());
       this.canvasStream = null;
+    }
+    if (this.clonedTracks.length > 0) {
+      this.clonedTracks.forEach((t) => {
+        try {
+          t.stop();
+        } catch {
+          // ignore
+        }
+      });
+      this.clonedTracks = [];
     }
     if (this.audioCtx) {
       void this.audioCtx.close().catch(() => {});

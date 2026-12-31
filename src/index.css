@@ -35,7 +35,7 @@
 
 html {
   scroll-behavior: smooth;
-  overflow-x: hidden;
+  overflow-x: clip;
   -webkit-text-size-adjust: 100%;
 }
 
@@ -46,7 +46,7 @@ body {
     radial-gradient(ellipse at 88% 85%, var(--fm-bg-glow-3, transparent) 0%, transparent 42%),
     var(--fm-bg);
   min-height: 100dvh;
-  overflow-x: hidden;
+  overflow-x: clip;
   color: var(--fm-text);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
