@@ -979,6 +979,35 @@ export async function updateCommunityPost(
   }
 }
 
+export async function attachMediaToCommunityPost(
+  postId: string,
+  media: SocialMediaAttachment,
+  cleanContent?: string
+): Promise<void> {
+  const path = `communityPosts/${postId}`;
+  try {
+    const cleanItem = {
+      id: String(media.id || makeSafeDocId('m')).slice(0, 64),
+      kind: media.kind === 'video' ? 'video' : 'image',
+      url: String(media.url || '').slice(0, 1200),
+      ...(media.thumbUrl ? { thumbUrl: String(media.thumbUrl).slice(0, 1200) } : {}),
+      ...(media.mimeType ? { mimeType: String(media.mimeType).slice(0, 64) } : {}),
+      ...(media.name ? { name: String(media.name).slice(0, 80) } : {}),
+    };
+    const patch: Record<string, unknown> = {
+      postType: media.kind === 'video' ? 'video' : 'photo',
+      mediaItems: [cleanItem],
+      updatedAt: serverTimestamp(),
+    };
+    if (typeof cleanContent === 'string' && cleanContent.trim().length > 0) {
+      patch.content = cleanContent.trim().slice(0, 5000);
+    }
+    await updateDoc(doc(db, 'communityPosts', postId), patch);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function deleteCommunityPost(postId: string): Promise<void> {
   const path = `communityPosts/${postId}`;
   try {

@@ -149,6 +149,7 @@ import { SocialMessengerView } from './SocialMessengerView';
 import { SocialExploreView } from './SocialExploreView';
 import { SocialReelsView } from './SocialReelsView';
 import { SocialLiveView } from './SocialLiveView';
+import { LiveUploadQueueBanner } from './LiveUploadQueueBanner';
 import { SocialNasheedView } from './SocialNasheedView';
 import { SocialCallModal, type ActiveDirectCallSession } from './SocialCallModal';
 import { ZihnoraSocialLogo } from './ZihnoraSocialLogo';
@@ -2256,6 +2257,13 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
             />
           ) : (
             <>
+              <LiveUploadQueueBanner
+                language={language}
+                fbUser={fbUser}
+                myProfile={myProfile}
+                onStatusToast={showToast}
+                onOpenFeedTab={() => handleSelectNavTab('feed')}
+              />
               {activeTab === 'feed' && (
                 <CommunityFeedView
                   language={language}

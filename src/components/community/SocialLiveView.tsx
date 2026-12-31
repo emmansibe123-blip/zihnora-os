@@ -68,6 +68,7 @@ import {
   postLivePresenceRelay,
   type LivePeerConnState,
 } from '../../utils/liveRtc';
+import { enqueuePendingLiveUpload } from '../../utils/liveUploadQueue';
 
 interface SocialLiveViewProps {
   language: Language;
@@ -1083,6 +1084,8 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
 
       let uploadedMedia: SocialMediaAttachment | null = null;
       let oversizeNote = '';
+      let pendingFileToQueue: { file: File; errorMsg: string } | null = null;
+      let queuedOk = false;
 
       if (recordedFile) {
         if (recordedFile.size <= MAX_VIDEO_BYTES) {
@@ -1097,11 +1100,11 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
               onProgressDetail: (d) => setUploadProgress(d),
             });
           } catch (err) {
-            downloadRecordedFile(recordedFile);
             const msg = err instanceof Error ? err.message : 'Upload failed';
+            pendingFileToQueue = { file: recordedFile, errorMsg: msg };
             oversizeNote = isBn
-              ? `\n(ভিডিও সরাসরি ক্লাউডে সেভ করা যায়নি, তাই আপনার ডিভাইসে ডাউনলোড করা হয়েছে: ${msg})`
-              : `\n(Cloud replay upload skipped — downloaded locally: ${msg})`;
+              ? `\n(ভিডিওটি অটো রি-আপলোড কিউতে সংরক্ষিত হয়েছে — কোটা/নেটওয়ার্ক ঠিক হলেই নিজে থেকে ফিডে যুক্ত হবে)`
+              : `\n(Video saved to auto re-upload queue — will publish automatically once quota/network recovers)`;
           }
         } else {
           downloadRecordedFile(recordedFile);
@@ -1129,21 +1132,24 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
             : `${hrs > 0 ? `${hrs}h ` : ''}${mins > 0 ? `${mins}m ` : ''}${hrs === 0 ? `${secs}s` : ''}`.trim()
           : '';
 
+      const baseRecapContent = [
+        live.description ? live.description : '',
+        isBn
+          ? `বিষয়: ${live.topic}${durationLabel ? ` • সময়কাল: ${durationLabel}` : ''} • ${live.reactionsCount} রিঅ্যাকশন`
+          : `Topic: ${live.topic}${durationLabel ? ` • Duration: ${durationLabel}` : ''} • ${live.reactionsCount} reactions`,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const postTitle = `${isBn ? '[লাইভ রিপ্লে]' : '[Live Replay]'} ${live.title}`;
+      const postFeeling = isBn ? 'লাইভ সেশন সম্পন্ন' : 'Finished Live Stream';
       const isHost = fbUser.uid === live.hostUid;
       let savedPostId: string | undefined;
 
       if ((isHost || (isAdmin && wasTriggeredByCurrentUser)) && !live.endedPostId) {
         setEndingStatus(isBn ? 'কমিউনিটি ফিডে পোস্ট প্রকাশ হচ্ছে...' : 'Publishing replay to Feed...');
         try {
-          const recapLines = [
-            live.description ? live.description : '',
-            isBn
-              ? `বিষয়: ${live.topic}${durationLabel ? ` • সময়কাল: ${durationLabel}` : ''} • ${live.reactionsCount} রিঅ্যাকশন`
-              : `Topic: ${live.topic}${durationLabel ? ` • Duration: ${durationLabel}` : ''} • ${live.reactionsCount} reactions`,
-            oversizeNote,
-          ]
-            .filter(Boolean)
-            .join('\n');
+          const recapLines = [baseRecapContent, oversizeNote].filter(Boolean).join('\n');
 
           const postId = await onCreatePost({
             category: 'Academic Discussion',
@@ -1151,8 +1157,8 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
             groupId: 'none',
             postType: uploadedMedia ? 'video' : 'text',
             audience: 'public',
-            feeling: isBn ? 'লাইভ সেশন সম্পন্ন' : 'Finished Live Stream',
-            title: `${isBn ? '[লাইভ রিপ্লে]' : '[Live Replay]'} ${live.title}`,
+            feeling: postFeeling,
+            title: postTitle,
             content: recapLines,
             mediaItems: uploadedMedia ? [uploadedMedia] : [],
             hashtags: ['zihnoralive', 'livereplay'],
@@ -1161,6 +1167,24 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
           savedPostId = typeof postId === 'string' && postId ? postId : undefined;
         } catch (err) {
           onStatusToast(err instanceof Error ? err.message : 'Could not post live replay to Feed.');
+        }
+      }
+
+      if (pendingFileToQueue) {
+        queuedOk = await enqueuePendingLiveUpload({
+          liveId: live.id,
+          ownerUid: fbUser.uid,
+          file: pendingFileToQueue.file,
+          title: postTitle,
+          baseContent: baseRecapContent,
+          subject: live.topic || 'General',
+          feeling: postFeeling,
+          existingPostId: savedPostId,
+          lastError: pendingFileToQueue.errorMsg,
+        });
+        if (!queuedOk) {
+          // IndexedDB unavailable/full — immediately download locally so video is never lost
+          downloadRecordedFile(pendingFileToQueue.file);
         }
       }
 
@@ -1191,7 +1215,17 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
         // ignore relay end error
       }
 
-      if (savedPostId) {
+      if (pendingFileToQueue) {
+        onStatusToast(
+          queuedOk
+            ? isBn
+              ? 'ভিডিওটি অটো রি-আপলোড কিউতে সেভ হয়েছে! কোটা/ইন্টারনেট ঠিক হলেই নিজে থেকে ফিডে চলে যাবে।'
+              : 'Video saved to auto re-upload queue! It will publish automatically once quota/network recovers.'
+            : isBn
+              ? 'আপলোড করা যায়নি, তাই ভিডিওটি আপনার ডিভাইসে ডাউনলোড করা হয়েছে।'
+              : 'Upload failed — video downloaded to your device.'
+        );
+      } else if (savedPostId) {
         setJustPostedToFeed(true);
         onStatusToast(
           uploadedMedia
