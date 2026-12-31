@@ -193,6 +193,8 @@ interface CommunityHubProps {
   academicLevel: AcademicLevel;
   favouriteSubjects: string[];
   scholarRows: ScholarLeaderboardEntry[];
+  initialLiveRoomIdFromUrl?: string | null;
+  initialLiveInviteCodeFromUrl?: string;
   onRequestSignIn: () => void;
 }
 
@@ -222,6 +224,8 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   academicLevel,
   favouriteSubjects,
   scholarRows,
+  initialLiveRoomIdFromUrl = null,
+  initialLiveInviteCodeFromUrl = '',
   onRequestSignIn,
 }) => {
   const isBn = language === 'bn';
@@ -229,11 +233,18 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   const isSignedIn = Boolean(fbUser?.uid);
   const currentUid = fbUser?.uid || null;
 
-  const [activeTab, setActiveTab] = useState<CommunitySectionTab>('feed');
+  const [activeTab, setActiveTab] = useState<CommunitySectionTab>(() =>
+    initialLiveRoomIdFromUrl ? 'live' : 'feed'
+  );
   const [inspectedProfileUid, setInspectedProfileUid] = useState<string | null>(null);
   const [inspectedFallbackName, setInspectedFallbackName] = useState<string>('');
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
-  const [initialLiveRoomId, setInitialLiveRoomId] = useState<string | null>(null);
+  const [initialLiveRoomId, setInitialLiveRoomId] = useState<string | null>(
+    initialLiveRoomIdFromUrl || null
+  );
+  const [initialLiveInviteCode, setInitialLiveInviteCode] = useState<string>(
+    initialLiveInviteCodeFromUrl || ''
+  );
   const [feedHashtagFilter, setFeedHashtagFilter] = useState<string>('');
   const [incomingCall, setIncomingCall] = useState<{
     roomId: string;
@@ -469,32 +480,67 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     };
   }, [fbUser, isAdmin]);
 
-  // Zero-quota SSE listener for incoming 1-on-1 Audio/Video calls
+  // Zero-quota dual-transport (WebSocket + SSE) listener for incoming 1-on-1 Audio/Video calls
   useEffect(() => {
     if (!fbUser?.uid) {
       setIncomingCall(null);
       setActiveDirectCall(null);
       return;
     }
+
+    let disposed = false;
+    let ws: WebSocket | null = null;
+    let wsReconnectTimer: number | null = null;
+
+    const handleCallInviteData = (data: {
+      roomId?: string;
+      fromUid?: string;
+      fromName?: string;
+      fromAvatar?: string;
+      mode?: 'audio' | 'video';
+    }) => {
+      if (!data.roomId || !data.fromUid || data.fromUid === fbUser.uid) return;
+      setIncomingCall({
+        roomId: data.roomId,
+        fromUid: data.fromUid,
+        fromName: data.fromName || 'ZIHNORA Scholar',
+        fromAvatar: data.fromAvatar || '',
+        mode: data.mode === 'audio' ? 'audio' : 'video',
+      });
+    };
+
+    const handleCallResponseData = (data: {
+      roomId?: string;
+      status?: 'accepted' | 'declined' | 'busy';
+    }) => {
+      if (!data.roomId) return;
+      if (data.status === 'accepted') {
+        setActiveDirectCall((prev) =>
+          prev && prev.roomId === data.roomId ? { ...prev, accepted: true } : prev
+        );
+      } else {
+        setActiveDirectCall((prev) =>
+          prev && prev.roomId === data.roomId ? null : prev
+        );
+        showToast(
+          isBn
+            ? 'কলটি রিসিভ করা হয়নি বা বাতিল হয়েছে।'
+            : 'Call was declined or unavailable.'
+        );
+      }
+    };
+
+    const handleCallHangupData = (data: { roomId?: string }) => {
+      if (!data.roomId) return;
+      setIncomingCall((prev) => (prev && prev.roomId === data.roomId ? null : prev));
+      setActiveDirectCall((prev) => (prev && prev.roomId === data.roomId ? null : prev));
+    };
+
     const es = new EventSource(`/api/call/events?uid=${encodeURIComponent(fbUser.uid)}`);
 
     es.addEventListener('call_invite', (ev) => {
       try {
-        const data = JSON.parse((ev as MessageEvent).data) as {
-          roomId: string;
-          fromUid: string;
-          fromName: string;
-          fromAvatar: string;
-          mode: 'audio' | 'video';
-        };
-        if (!data.roomId || !data.fromUid || data.fromUid === fbUser.uid) return;
-        setIncomingCall({
-          roomId: data.roomId,
-          fromUid: data.fromUid,
-          fromName: data.fromName || 'ZIHNORA Scholar',
-          fromAvatar: data.fromAvatar || '',
-          mode: data.mode === 'audio' ? 'audio' : 'video',
-        });
+        handleCallInviteData(JSON.parse((ev as MessageEvent).data));
       } catch {
         // ignore malformed invite
       }
@@ -502,24 +548,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
 
     es.addEventListener('call_response', (ev) => {
       try {
-        const data = JSON.parse((ev as MessageEvent).data) as {
-          roomId: string;
-          status: 'accepted' | 'declined' | 'busy';
-        };
-        if (data.status === 'accepted') {
-          setActiveDirectCall((prev) =>
-            prev && prev.roomId === data.roomId ? { ...prev, accepted: true } : prev
-          );
-        } else {
-          setActiveDirectCall((prev) =>
-            prev && prev.roomId === data.roomId ? null : prev
-          );
-          showToast(
-            isBn
-              ? 'কলটি রিসিভ করা হয়নি বা বাতিল হয়েছে।'
-              : 'Call was declined or unavailable.'
-          );
-        }
+        handleCallResponseData(JSON.parse((ev as MessageEvent).data));
       } catch {
         // ignore malformed response
       }
@@ -527,15 +556,58 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
 
     es.addEventListener('call_hangup', (ev) => {
       try {
-        const data = JSON.parse((ev as MessageEvent).data) as { roomId: string };
-        setIncomingCall((prev) => (prev && prev.roomId === data.roomId ? null : prev));
-        setActiveDirectCall((prev) => (prev && prev.roomId === data.roomId ? null : prev));
+        handleCallHangupData(JSON.parse((ev as MessageEvent).data));
       } catch {
         // ignore malformed hangup
       }
     });
 
+    const connectCallInboxWs = () => {
+      if (disposed || typeof window === 'undefined') return;
+      try {
+        const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const sock = new WebSocket(
+          `${proto}//${window.location.host}/ws/rtc-signal?userInbox=${encodeURIComponent(fbUser.uid)}`
+        );
+        ws = sock;
+        sock.onmessage = (ev) => {
+          if (disposed || typeof ev.data !== 'string') return;
+          try {
+            const msg = JSON.parse(ev.data) as { type?: string; data?: Record<string, unknown> };
+            if (!msg.data) return;
+            if (msg.type === 'call_invite') handleCallInviteData(msg.data);
+            else if (msg.type === 'call_response') handleCallResponseData(msg.data);
+            else if (msg.type === 'call_hangup') handleCallHangupData(msg.data);
+          } catch {
+            // ignore malformed ws frame
+          }
+        };
+        sock.onclose = () => {
+          if (ws === sock) ws = null;
+          if (!disposed && wsReconnectTimer === null) {
+            wsReconnectTimer = window.setTimeout(() => {
+              wsReconnectTimer = null;
+              connectCallInboxWs();
+            }, 3000);
+          }
+        };
+      } catch {
+        // SSE remains active fallback
+      }
+    };
+    connectCallInboxWs();
+
     return () => {
+      disposed = true;
+      if (wsReconnectTimer !== null) window.clearTimeout(wsReconnectTimer);
+      if (ws) {
+        try {
+          ws.onclose = null;
+          ws.close();
+        } catch {
+          // ignore
+        }
+      }
       es.close();
     };
   }, [fbUser?.uid, isBn]);
@@ -550,7 +622,8 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
       onRequestSignIn();
       return;
     }
-    const roomId = `call_${[fbUser.uid, target.uid].sort().join('_')}`.slice(0, 118);
+    const pairPrefix = [fbUser.uid, target.uid].sort().join('_').slice(0, 88);
+    const roomId = `call_${pairPrefix}_${Date.now().toString(36)}`.slice(0, 118);
     setActiveDirectCall({
       roomId,
       peerUid: target.uid,
@@ -2347,7 +2420,11 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                   myProfile={myProfile}
                   lives={lives}
                   initialLiveId={initialLiveRoomId}
-                  onConsumeInitialLiveId={() => setInitialLiveRoomId(null)}
+                  initialInviteCode={initialLiveInviteCode}
+                  onConsumeInitialLiveId={() => {
+                    setInitialLiveRoomId(null);
+                    setInitialLiveInviteCode('');
+                  }}
                   onCreatePost={handleCreatePostWithId}
                   onOpenFeedTab={() => handleSelectNavTab('feed')}
                   onRequestSignIn={onRequestSignIn}

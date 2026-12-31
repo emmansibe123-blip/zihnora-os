@@ -213,7 +213,19 @@ export default function App() {
     );
   });
 
-  const [activeNav, setActiveNav] = useState<NavSection>('dashboard');
+  const [deepLinkLive] = useState<{ liveId: string | null; inviteCode: string }>(() => {
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      const liveId = (sp.get('live') || '').trim() || null;
+      const inviteCode = (sp.get('code') || '').trim();
+      return { liveId, inviteCode };
+    } catch {
+      return { liveId: null, inviteCode: '' };
+    }
+  });
+  const [activeNav, setActiveNav] = useState<NavSection>(() =>
+    deepLinkLive.liveId ? 'community' : 'dashboard'
+  );
   const [studyTargetPackId, setStudyTargetPackId] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
@@ -3356,6 +3368,8 @@ export default function App() {
               academicLevel={state.settings.academicLevel}
               favouriteSubjects={state.customSubjects}
               scholarRows={scholarRows}
+              initialLiveRoomIdFromUrl={deepLinkLive.liveId}
+              initialLiveInviteCodeFromUrl={deepLinkLive.inviteCode}
               onRequestSignIn={() => setAuthVisible(true)}
             />
           )}

@@ -46,7 +46,16 @@ export async function refreshLiveRtcConfig(): Promise<RTCConfiguration> {
 export interface LiveRtcSignalPayload {
   toUid: string;
   sessionEpoch: number;
-  kind: 'offer' | 'answer' | 'candidate' | 'kick' | 'mute_control';
+  kind:
+    | 'offer'
+    | 'answer'
+    | 'candidate'
+    | 'kick'
+    | 'mute_control'
+    | 'cam_control'
+    | 'end_guest_session'
+    | 'join_request'
+    | 'join_decision';
   payload: string;
 }
 
@@ -215,6 +224,17 @@ export class LiveRtcMeshManager {
   private processedSignalIds = new Set<string>();
   private sentHelloEpochs = new Map<string, { key: string; sentAt: number }>();
   private inPeerCreatedAt = new Map<string, number>();
+  private signalWs: WebSocket | null = null;
+  private signalWsReconnectTimer: number | null = null;
+  private signalWsPingTimer: number | null = null;
+  private onRoomState?: (snap: Record<string, unknown>) => void;
+  private onControlSignal?: (sig: {
+    id?: string;
+    fromUid?: string;
+    toUid?: string;
+    kind: string;
+    payload?: string;
+  }) => void;
   private disposed = false;
 
   constructor(opts: {
@@ -226,6 +246,14 @@ export class LiveRtcMeshManager {
     onKicked?: () => void;
     onMuteControl?: (muted: boolean, scope: 'all' | 'one') => void;
     onRelayNeeded?: (peerUid: string) => void;
+    onRoomState?: (snap: Record<string, unknown>) => void;
+    onControlSignal?: (sig: {
+      id?: string;
+      fromUid?: string;
+      toUid?: string;
+      kind: string;
+      payload?: string;
+    }) => void;
   }) {
     this.liveId = opts.liveId;
     this.fbUser = opts.fbUser;
@@ -235,12 +263,108 @@ export class LiveRtcMeshManager {
     this.onKicked = opts.onKicked;
     this.onMuteControl = opts.onMuteControl;
     this.onRelayNeeded = opts.onRelayNeeded;
+    this.onRoomState = opts.onRoomState;
+    this.onControlSignal = opts.onControlSignal;
     void refreshLiveRtcConfig();
+    this.connectSignalSocket();
+  }
+
+  private connectSignalSocket() {
+    if (this.disposed || typeof window === 'undefined') return;
+    if (
+      this.signalWs &&
+      (this.signalWs.readyState === WebSocket.OPEN ||
+        this.signalWs.readyState === WebSocket.CONNECTING)
+    ) {
+      return;
+    }
+    try {
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const url = `${proto}//${window.location.host}/ws/rtc-signal?room=${encodeURIComponent(
+        this.liveId
+      )}&uid=${encodeURIComponent(this.fbUser.uid)}`;
+      const ws = new WebSocket(url);
+      this.signalWs = ws;
+
+      ws.onopen = () => {
+        if (this.disposed || this.signalWs !== ws) return;
+        if (this.signalWsPingTimer !== null) window.clearInterval(this.signalWsPingTimer);
+        this.signalWsPingTimer = window.setInterval(() => {
+          if (ws.readyState === WebSocket.OPEN) {
+            try {
+              ws.send(JSON.stringify({ type: 'ping' }));
+            } catch {
+              // ignore ping send error
+            }
+          }
+        }, 20_000);
+      };
+
+      ws.onmessage = (ev) => {
+        if (this.disposed || typeof ev.data !== 'string') return;
+        try {
+          const msg = JSON.parse(ev.data) as { type?: string; data?: Record<string, unknown> };
+          if (msg.type === 'signal' && msg.data) {
+            void this.handleIncomingSignal(
+              msg.data as unknown as Parameters<LiveRtcMeshManager['handleIncomingSignal']>[0]
+            );
+          } else if (msg.type === 'room_state' && msg.data) {
+            this.onRoomState?.(msg.data);
+          }
+        } catch {
+          // ignore malformed WS signaling message
+        }
+      };
+
+      ws.onclose = () => {
+        if (this.signalWs === ws) this.signalWs = null;
+        if (this.signalWsPingTimer !== null) {
+          window.clearInterval(this.signalWsPingTimer);
+          this.signalWsPingTimer = null;
+        }
+        if (!this.disposed && this.signalWsReconnectTimer === null) {
+          this.signalWsReconnectTimer = window.setTimeout(() => {
+            this.signalWsReconnectTimer = null;
+            this.connectSignalSocket();
+          }, 2000);
+        }
+      };
+
+      ws.onerror = () => {
+        // onclose triggers reconnect; HTTP SSE/POST acts as backup
+      };
+    } catch {
+      // Fallback gracefully to SSE + HTTP POST signaling
+    }
+  }
+
+  private dispatchSignal(data: LiveRtcSignalPayload): void {
+    if (this.disposed) return;
+    const sigId = `sig_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const ws = this.signalWs;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      try {
+        ws.send(
+          JSON.stringify({
+            type: 'signal',
+            id: sigId,
+            toUid: data.toUid,
+            sessionEpoch: data.sessionEpoch,
+            kind: data.kind,
+            payload: data.payload,
+          })
+        );
+        return;
+      } catch {
+        // Fall through to HTTP POST relay
+      }
+    }
+    void postLiveSignalRelay(this.liveId, this.fbUser.uid, data);
   }
 
   public requestMediaRelay(targetUid: string) {
     if (this.disposed || !targetUid || targetUid === this.fbUser.uid) return;
-    void postLiveSignalRelay(this.liveId, this.fbUser.uid, {
+    this.dispatchSignal({
       toUid: targetUid,
       sessionEpoch: this.viewerBootEpoch,
       kind: 'candidate',
@@ -385,7 +509,7 @@ export class LiveRtcMeshManager {
         if (!existingIn) {
           this.setPeerState(bUid, 'connecting');
         }
-        void postLiveSignalRelay(this.liveId, myUid, {
+        this.dispatchSignal({
           toUid: bUid,
           sessionEpoch: this.viewerBootEpoch,
           kind: 'candidate',
@@ -400,6 +524,7 @@ export class LiveRtcMeshManager {
     activeStageBroadcasters: Array<{ uid: string; sessionEpoch: number }>
   ) {
     if (this.disposed) return;
+    this.connectSignalSocket();
     this.viewerBootEpoch = Date.now();
     this.sentHelloEpochs.clear();
     for (const bUid of [...this.inPeers.keys()]) {
@@ -409,7 +534,7 @@ export class LiveRtcMeshManager {
     for (const p of activeStageBroadcasters) {
       if (p.uid !== this.fbUser.uid) {
         this.setPeerState(p.uid, 'connecting');
-        void postLiveSignalRelay(this.liveId, this.fbUser.uid, {
+        this.dispatchSignal({
           toUid: p.uid,
           sessionEpoch: this.viewerBootEpoch,
           kind: 'candidate',
@@ -423,14 +548,36 @@ export class LiveRtcMeshManager {
   public async handleIncomingSignal(
     sig:
       | SocialLiveSignal
-      | (Omit<SocialLiveSignal, 'kind'> & { kind: 'offer' | 'answer' | 'candidate' | 'kick' | 'mute_control' })
+      | (Omit<SocialLiveSignal, 'kind'> & {
+          kind:
+            | 'offer'
+            | 'answer'
+            | 'candidate'
+            | 'kick'
+            | 'mute_control'
+            | 'cam_control'
+            | 'end_guest_session'
+            | 'join_request'
+            | 'join_decision';
+        })
   ) {
     if (this.disposed) return;
-    if (this.processedSignalIds.has(sig.id)) return;
-    this.processedSignalIds.add(sig.id);
+    const dedupKey = sig.id || `${sig.kind}:${sig.fromUid}:${sig.sessionEpoch}:${sig.payload}`;
+    if (this.processedSignalIds.has(dedupKey)) return;
+    this.processedSignalIds.add(dedupKey);
     if (this.processedSignalIds.size > 2500) {
       this.processedSignalIds.clear();
-      this.processedSignalIds.add(sig.id);
+      this.processedSignalIds.add(dedupKey);
+    }
+
+    if (
+      sig.kind === 'cam_control' ||
+      sig.kind === 'end_guest_session' ||
+      sig.kind === 'join_request' ||
+      sig.kind === 'join_decision'
+    ) {
+      this.onControlSignal?.(sig);
+      return;
     }
 
     if (sig.kind === 'kick') {
@@ -479,14 +626,19 @@ export class LiveRtcMeshManager {
             existing.pc.connectionState === 'closed' ||
             existing.pc.iceConnectionState === 'failed' ||
             existing.pc.iceConnectionState === 'closed';
+          const stuckWaitingAnswer =
+            existing.pc.signalingState === 'have-local-offer' &&
+            Date.now() - existing.createdAt > 2500;
           const isStillConnecting =
-            !isFailedOrClosed && Date.now() - existing.createdAt < CONNECTING_GRACE_MS;
+            !isFailedOrClosed &&
+            !stuckWaitingAnswer &&
+            Date.now() - existing.createdAt < CONNECTING_GRACE_MS;
 
           if (isConnected) {
             existing.targetBootEpoch = sig.sessionEpoch;
             return;
           }
-          // Keep an active connecting RTCPeerConnection alive long enough for ICE/DTLS to finish!
+          // Keep an active connecting RTCPeerConnection alive briefly while ICE/DTLS finishes
           if (isStillConnecting) {
             existing.targetBootEpoch = sig.sessionEpoch;
             return;
@@ -590,7 +742,7 @@ export class LiveRtcMeshManager {
 
     pc.onicecandidate = (ev) => {
       if (this.disposed || !ev.candidate || this.outPeers.get(peerUid) !== entry) return;
-      void postLiveSignalRelay(this.liveId, this.fbUser.uid, {
+      this.dispatchSignal({
         toUid: peerUid,
         sessionEpoch: localEpoch,
         kind: 'candidate',
@@ -614,17 +766,45 @@ export class LiveRtcMeshManager {
           this.closeOutPeer(peerUid, entry);
         }
       } else if (state === 'disconnected' || iceState === 'disconnected') {
-        entry.disconnectTimer = window.setTimeout(() => {
+        // Attempt graceful ICE restart first during temporary network blip before recreating PC
+        entry.disconnectTimer = window.setTimeout(async () => {
           if (
-            this.outPeers.get(peerUid) === entry &&
-            (pc.connectionState === 'disconnected' || pc.iceConnectionState === 'disconnected')
+            this.outPeers.get(peerUid) !== entry ||
+            (pc.connectionState !== 'disconnected' && pc.iceConnectionState !== 'disconnected')
           ) {
-            this.closeOutPeer(peerUid, entry);
-            if (this.localStream) {
-              void this.startOutboundOffer(peerUid, targetBootEpoch);
-            }
+            return;
           }
-        }, 4500);
+          try {
+            if (typeof pc.restartIce === 'function') {
+              pc.restartIce();
+            }
+            const restartOffer = await pc.createOffer({ iceRestart: true });
+            if (this.outPeers.get(peerUid) === entry && pc.signalingState !== 'closed') {
+              await pc.setLocalDescription(restartOffer);
+              this.dispatchSignal({
+                toUid: peerUid,
+                sessionEpoch: localEpoch,
+                kind: 'offer',
+                payload: JSON.stringify({ type: 'offer', sdp: restartOffer.sdp }),
+              });
+            }
+          } catch {
+            // Fall through to hard reconnect timer
+          }
+          window.setTimeout(() => {
+            if (
+              this.outPeers.get(peerUid) === entry &&
+              (pc.connectionState === 'disconnected' ||
+                pc.iceConnectionState === 'disconnected' ||
+                pc.connectionState === 'failed')
+            ) {
+              this.closeOutPeer(peerUid, entry);
+              if (this.localStream) {
+                void this.startOutboundOffer(peerUid, targetBootEpoch);
+              }
+            }
+          }, 4000);
+        }, 1800);
       }
     };
 
@@ -635,7 +815,7 @@ export class LiveRtcMeshManager {
       const offer = await pc.createOffer();
       if (this.disposed || this.outPeers.get(peerUid) !== entry) return;
       await pc.setLocalDescription(offer);
-      await postLiveSignalRelay(this.liveId, this.fbUser.uid, {
+      this.dispatchSignal({
         toUid: peerUid,
         sessionEpoch: localEpoch,
         kind: 'offer',
@@ -706,7 +886,7 @@ export class LiveRtcMeshManager {
 
     pc.onicecandidate = (ev) => {
       if (this.disposed || !ev.candidate || this.inPeers.get(broadcasterUid) !== entry) return;
-      void postLiveSignalRelay(this.liveId, this.fbUser.uid, {
+      this.dispatchSignal({
         toUid: broadcasterUid,
         sessionEpoch,
         kind: 'candidate',
@@ -741,14 +921,14 @@ export class LiveRtcMeshManager {
             (pc.connectionState === 'disconnected' || pc.iceConnectionState === 'disconnected')
           ) {
             this.sentHelloEpochs.delete(broadcasterUid);
-            void postLiveSignalRelay(this.liveId, this.fbUser.uid, {
+            this.dispatchSignal({
               toUid: broadcasterUid,
               sessionEpoch: this.viewerBootEpoch,
               kind: 'candidate',
               payload: JSON.stringify({ hello: true, stageEpoch: sessionEpoch, force: true }),
             });
           }
-        }, 4500);
+        }, 5000);
       } else {
         this.setPeerState(broadcasterUid, 'connecting');
       }
@@ -767,7 +947,7 @@ export class LiveRtcMeshManager {
       const answer = await pc.createAnswer();
       if (this.disposed || this.inPeers.get(broadcasterUid) !== entry) return;
       await pc.setLocalDescription(answer);
-      await postLiveSignalRelay(this.liveId, this.fbUser.uid, {
+      this.dispatchSignal({
         toUid: broadcasterUid,
         sessionEpoch,
         kind: 'answer',
@@ -862,6 +1042,23 @@ export class LiveRtcMeshManager {
 
   public dispose() {
     this.disposed = true;
+    if (this.signalWsReconnectTimer !== null) {
+      window.clearTimeout(this.signalWsReconnectTimer);
+      this.signalWsReconnectTimer = null;
+    }
+    if (this.signalWsPingTimer !== null) {
+      window.clearInterval(this.signalWsPingTimer);
+      this.signalWsPingTimer = null;
+    }
+    if (this.signalWs) {
+      try {
+        this.signalWs.onclose = null;
+        this.signalWs.close();
+      } catch {
+        // ignore ws close errors
+      }
+      this.signalWs = null;
+    }
     this.closeAllOutPeers();
     for (const bUid of [...this.inPeers.keys()]) {
       this.closeInPeer(bUid);

@@ -9,6 +9,7 @@ import path from 'path';
 import { Readable } from 'stream';
 import { fileURLToPath } from 'url';
 import { WebSocketServer, WebSocket } from 'ws';
+import { AccessToken, RoomServiceClient, TrackType } from 'livekit-server-sdk';
 import {
   type AssistRequestBody,
   type ChatRequestBody,
@@ -23,6 +24,17 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
+
+let FIREBASE_PROJECT_ID = 'bionic-daylight-ndrm3';
+try {
+  const cfgPath = path.resolve(__dirname, 'firebase-applet-config.json');
+  if (fs.existsSync(cfgPath)) {
+    const rawCfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as { projectId?: string };
+    if (rawCfg.projectId) FIREBASE_PROJECT_ID = rawCfg.projectId;
+  }
+} catch {
+  // fallback to default project id
+}
 
 function safeComparePasscode(provided: string, expected: string): boolean {
   const h1 = crypto.createHash('sha256').update(provided).digest();
@@ -70,7 +82,7 @@ async function startServer() {
       res.setHeader('Access-Control-Allow-Origin', '*');
     }
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
     if (req.method === 'OPTIONS') {
       res.status(204).end();
       return;
@@ -395,8 +407,10 @@ async function startServer() {
   });
 
   // ============================================================
-  // REAL-TIME LIVE STREAM SIGNALING & PRESENCE RELAY (Zero Firestore Quota)
+  // REAL-TIME LIVE STREAM, SFU TOKENS, WAITING ROOM & SIGNAL RELAY
   // ============================================================
+  type LiveRoomType = 'coaching' | 'group' | 'solo_qa';
+
   interface LivePeerRecord {
     uid: string;
     displayName: string;
@@ -412,6 +426,15 @@ async function startServer() {
     graceTimer: ReturnType<typeof setTimeout> | null;
   }
 
+  interface LiveWaitingRequest {
+    uid: string;
+    displayName: string;
+    avatarUrl: string;
+    kind: 'join' | 'speaker_request';
+    note: string;
+    requestedAt: number;
+  }
+
   interface BufferedLiveSignal {
     event: Record<string, unknown>;
     expiresAt: number;
@@ -420,6 +443,18 @@ async function startServer() {
   interface LiveRoomRelay {
     peers: Map<string, LivePeerRecord>;
     pendingSignals: Map<string, BufferedLiveSignal[]>;
+    waitingRoom: Map<string, LiveWaitingRequest>;
+    approvedUids: Set<string>;
+    rejectedUids: Set<string>;
+    forcedMutedUids: Set<string>;
+    forcedCamOffUids: Set<string>;
+    roomType: LiveRoomType;
+    visibility: 'public' | 'private';
+    approvalRequired: boolean;
+    inviteCodeHash: string | null;
+    coachInfo: string;
+    maxParticipants: number;
+    spotlightUid: string | null;
     ended: boolean;
     endedAt: number;
     endedPostId?: string;
@@ -435,6 +470,143 @@ async function startServer() {
   const LIVE_VIEWER_DISCONNECT_GRACE_MS = 8_000;
   const LIVE_ID_REGEX = /^[a-zA-Z0-9_-]{3,120}$/;
   const liveRooms = new Map<string, LiveRoomRelay>();
+  const liveRateBuckets = new Map<string, { count: number; resetAt: number }>();
+  const FALLBACK_TICKET_SECRET =
+    (process.env.LIVE_ROOM_SECRET || '').trim() || crypto.randomBytes(32).toString('hex');
+
+  function hashInviteCode(code: string): string {
+    return crypto.createHash('sha256').update(code.trim()).digest('hex');
+  }
+
+  function verifyInviteCodeHash(provided: string, expectedHash: string | null): boolean {
+    if (!expectedHash) return true;
+    const providedHash = hashInviteCode(provided);
+    return crypto.timingSafeEqual(Buffer.from(providedHash, 'hex'), Buffer.from(expectedHash, 'hex'));
+  }
+
+  function checkLiveRateLimit(key: string, maxPerMin: number): boolean {
+    const now = Date.now();
+    if (liveRateBuckets.size > 1500) {
+      for (const [k, v] of liveRateBuckets) {
+        if (v.resetAt <= now) liveRateBuckets.delete(k);
+      }
+    }
+    const existing = liveRateBuckets.get(key);
+    if (!existing || existing.resetAt <= now) {
+      liveRateBuckets.set(key, { count: 1, resetAt: now + 60_000 });
+      return true;
+    }
+    if (existing.count >= maxPerMin) return false;
+    existing.count += 1;
+    return true;
+  }
+
+  let cachedFirebaseCerts: { certs: Record<string, string>; expiresAt: number } | null = null;
+
+  async function getFirebasePublicCerts(): Promise<Record<string, string>> {
+    const now = Date.now();
+    if (cachedFirebaseCerts && cachedFirebaseCerts.expiresAt > now) {
+      return cachedFirebaseCerts.certs;
+    }
+    const resp = await fetch(
+      'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com'
+    );
+    if (!resp.ok) {
+      throw new Error('Failed to load Firebase public certificates');
+    }
+    const certs = (await resp.json()) as Record<string, string>;
+    const cc = resp.headers.get('cache-control') || '';
+    const match = cc.match(/max-age=(\d+)/i);
+    const maxAgeMs = match ? Math.max(60, Number(match[1])) * 1000 : 3600_000;
+    cachedFirebaseCerts = { certs, expiresAt: now + maxAgeMs };
+    return certs;
+  }
+
+  async function verifyFirebaseBearerToken(
+    req: Request
+  ): Promise<{ uid: string; email?: string; name?: string } | null> {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) {
+      return null;
+    }
+    const token = authHeader.slice(7).trim();
+    if (!token) return null;
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+
+    try {
+      const [hdrB64, payloadB64, sigB64] = parts;
+      const header = JSON.parse(Buffer.from(hdrB64, 'base64url').toString('utf8')) as {
+        alg?: string;
+        kid?: string;
+      };
+      const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as {
+        aud?: string;
+        iss?: string;
+        exp?: number;
+        iat?: number;
+        sub?: string;
+        user_id?: string;
+        email?: string;
+        name?: string;
+      };
+      if (header.alg !== 'RS256' || !header.kid) return null;
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (
+        payload.aud !== FIREBASE_PROJECT_ID ||
+        payload.iss !== `https://securetoken.google.com/${FIREBASE_PROJECT_ID}` ||
+        !payload.exp ||
+        payload.exp <= nowSec ||
+        !payload.iat ||
+        payload.iat > nowSec + 300
+      ) {
+        return null;
+      }
+      const uid = (payload.sub || payload.user_id || '').trim();
+      if (!LIVE_ID_REGEX.test(uid)) return null;
+
+      let certs = await getFirebasePublicCerts();
+      let cert = certs[header.kid];
+      if (!cert) {
+        cachedFirebaseCerts = null;
+        certs = await getFirebasePublicCerts();
+        cert = certs[header.kid];
+      }
+      if (!cert) return null;
+
+      const verifier = crypto.createVerify('RSA-SHA256');
+      verifier.update(`${hdrB64}.${payloadB64}`);
+      verifier.end();
+      const valid = verifier.verify(cert, Buffer.from(sigB64, 'base64url'));
+      if (!valid) return null;
+
+      return { uid, email: payload.email, name: payload.name };
+    } catch {
+      return null;
+    }
+  }
+
+  function getLiveKitConfig() {
+    const enabledFlag = (process.env.ENABLE_LIVEKIT_SFU || '').trim().toLowerCase() === 'true';
+    const url = (process.env.LIVEKIT_URL || '').trim();
+    const apiKey = (process.env.LIVEKIT_API_KEY || '').trim();
+    const apiSecret = (process.env.LIVEKIT_API_SECRET || '').trim();
+    const hasCredentials = Boolean(url && apiKey && apiSecret);
+    return {
+      configured: Boolean(enabledFlag && hasCredentials),
+      hasCredentials,
+      url,
+      apiKey,
+      apiSecret,
+    };
+  }
+
+  function getLiveKitRoomService(): RoomServiceClient | null {
+    const cfg = getLiveKitConfig();
+    if (!cfg.configured) return null;
+    const httpUrl = cfg.url.replace(/^wss:\/\//i, 'https://').replace(/^ws:\/\//i, 'http://');
+    return new RoomServiceClient(httpUrl, cfg.apiKey, cfg.apiSecret);
+  }
 
   function sanitizeAvatarUrl(raw: unknown): string {
     if (typeof raw !== 'string') return '';
@@ -472,6 +644,18 @@ async function startServer() {
       room = {
         peers: new Map(),
         pendingSignals: new Map(),
+        waitingRoom: new Map(),
+        approvedUids: new Set(),
+        rejectedUids: new Set(),
+        forcedMutedUids: new Set(),
+        forcedCamOffUids: new Set(),
+        roomType: 'group',
+        visibility: 'public',
+        approvalRequired: false,
+        inviteCodeHash: null,
+        coachInfo: '',
+        maxParticipants: 20,
+        spotlightUid: null,
         ended: false,
         endedAt: 0,
         guestsMutedByHost: false,
@@ -551,9 +735,29 @@ async function startServer() {
       }
     }
     participants.sort((a, b) => a.joinedAt - b.joinedAt);
+    const waitingRequests = Array.from(room.waitingRoom.values()).sort(
+      (a, b) => a.requestedAt - b.requestedAt
+    );
+
     return {
       viewers,
       participants,
+      waitingRequests,
+      approvedUids: Array.from(room.approvedUids),
+      forcedMutedUids: Array.from(room.forcedMutedUids),
+      forcedCamOffUids: Array.from(room.forcedCamOffUids),
+      spotlightUid: room.spotlightUid,
+      roomConfig: {
+        roomType: room.roomType,
+        visibility: room.visibility,
+        approvalRequired: room.approvalRequired,
+        hasPasscode: Boolean(room.inviteCodeHash),
+        coachInfo: room.coachInfo,
+        maxParticipants: room.maxParticipants,
+        hostUid: room.hostUid || null,
+        spotlightUid: room.spotlightUid,
+      },
+      liveKitConfigured: getLiveKitConfig().configured,
       ended: room.ended,
       endedPostId: room.endedPostId || null,
       guestsMutedByHost: room.guestsMutedByHost,
@@ -569,14 +773,571 @@ async function startServer() {
     }
   }
 
+  const signalRoomSockets = new Map<string, Map<string, WebSocket & { isAlive?: boolean }>>();
+  const callInboxSockets = new Map<string, WebSocket & { isAlive?: boolean }>();
+
+  function sendWsJson(ws: WebSocket | undefined, payload: unknown): boolean {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+    try {
+      ws.send(JSON.stringify(payload));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function deliverLiveSignalEvent(
+    room: LiveRoomRelay,
+    liveId: string,
+    fromUid: string,
+    toUid: string,
+    sigEvent: Record<string, unknown>
+  ): number {
+    let delivered = 0;
+    const roomSockets = signalRoomSockets.get(liveId);
+    if (toUid) {
+      const targetSse = room.peers.get(toUid);
+      const sentWs = sendWsJson(roomSockets?.get(toUid), { type: 'signal', data: sigEvent });
+      if (targetSse?.res) {
+        writeSseEvent(targetSse.res, 'signal', sigEvent);
+        delivered += 1;
+      } else if (sentWs) {
+        delivered += 1;
+      }
+      if (delivered === 0) {
+        bufferPendingSignal(room, toUid, sigEvent);
+      }
+    } else {
+      for (const peer of room.peers.values()) {
+        if (peer.uid === fromUid) continue;
+        let sent = false;
+        if (peer.res) {
+          writeSseEvent(peer.res, 'signal', sigEvent);
+          sent = true;
+        }
+        if (sendWsJson(roomSockets?.get(peer.uid), { type: 'signal', data: sigEvent })) {
+          sent = true;
+        }
+        if (sent) delivered += 1;
+      }
+      if (roomSockets) {
+        for (const [sockUid, ws] of roomSockets) {
+          if (sockUid !== fromUid && !room.peers.has(sockUid)) {
+            if (sendWsJson(ws, { type: 'signal', data: sigEvent })) delivered += 1;
+          }
+        }
+      }
+    }
+    return delivered;
+  }
+
   function broadcastRoomState(liveId: string, room: LiveRoomRelay) {
     const snap = buildRoomSnapshot(room);
+    const fullSnap = { liveId, ...snap };
     for (const peer of room.peers.values()) {
       if (peer.res) {
-        writeSseEvent(peer.res, 'room_state', { liveId, ...snap });
+        writeSseEvent(peer.res, 'room_state', fullSnap);
+      }
+    }
+    const roomSockets = signalRoomSockets.get(liveId);
+    if (roomSockets) {
+      for (const ws of roomSockets.values()) {
+        sendWsJson(ws, { type: 'room_state', data: fullSnap });
       }
     }
   }
+
+  app.get('/api/live/engine-status', (_req: Request, res: Response) => {
+    const cfg = getLiveKitConfig();
+    res.json({
+      primaryEngine: cfg.configured ? 'livekit' : 'webrtc_relay',
+      liveKitConfigured: cfg.configured,
+      liveKitCredentialsPresent: cfg.hasCredentials,
+      liveKitUrl: cfg.configured ? cfg.url : null,
+      relayAvailable: true,
+      wsSignalingAvailable: true,
+    });
+  });
+
+  app.post('/api/live/room/configure', async (req: Request, res: Response) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'AUTH_REQUIRED' });
+      return;
+    }
+    if (!checkLiveRateLimit(`cfg:${authUser.uid}`, 40)) {
+      res.status(429).json({ error: 'RATE_LIMITED' });
+      return;
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const liveId = typeof body.liveId === 'string' ? body.liveId.trim() : '';
+    if (!LIVE_ID_REGEX.test(liveId)) {
+      res.status(400).json({ error: 'INVALID_LIVE_ID' });
+      return;
+    }
+
+    const room = getOrCreateLiveRoom(liveId);
+    if (room.hostUid && room.hostUid !== authUser.uid) {
+      res.status(403).json({ error: 'HOST_ONLY' });
+      return;
+    }
+
+    room.hostUid = authUser.uid;
+    room.approvedUids.add(authUser.uid);
+
+    if (body.roomType === 'coaching' || body.roomType === 'group' || body.roomType === 'solo_qa') {
+      room.roomType = body.roomType;
+    }
+    if (body.visibility === 'public' || body.visibility === 'private') {
+      room.visibility = body.visibility;
+    }
+    if (typeof body.approvalRequired === 'boolean') {
+      room.approvalRequired = body.approvalRequired;
+    }
+    if (typeof body.coachInfo === 'string') {
+      room.coachInfo = body.coachInfo.trim().slice(0, 240);
+    }
+    if (typeof body.maxParticipants === 'number' && Number.isFinite(body.maxParticipants)) {
+      const clamped = Math.min(50, Math.max(2, Math.round(body.maxParticipants)));
+      room.maxParticipants = room.roomType === 'coaching' ? 2 : clamped;
+    } else if (room.roomType === 'coaching') {
+      room.maxParticipants = 2;
+    }
+    if (typeof body.inviteCode === 'string') {
+      const trimmedCode = body.inviteCode.trim().slice(0, 64);
+      room.inviteCodeHash = trimmedCode ? hashInviteCode(trimmedCode) : null;
+    }
+
+    room.updatedAt = Date.now();
+    broadcastRoomState(liveId, room);
+    res.json({ ok: true, ...buildRoomSnapshot(room) });
+  });
+
+  app.post('/api/live/join-request', async (req: Request, res: Response) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'AUTH_REQUIRED' });
+      return;
+    }
+    if (!checkLiveRateLimit(`join:${authUser.uid}`, 30)) {
+      res.status(429).json({ error: 'RATE_LIMITED' });
+      return;
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const liveId = typeof body.liveId === 'string' ? body.liveId.trim() : '';
+    if (!LIVE_ID_REGEX.test(liveId)) {
+      res.status(400).json({ error: 'INVALID_LIVE_ID' });
+      return;
+    }
+
+    const room = getOrCreateLiveRoom(liveId);
+    if (room.ended) {
+      res.status(410).json({ error: 'ROOM_ENDED' });
+      return;
+    }
+
+    const kind: 'join' | 'speaker_request' =
+      body.kind === 'speaker_request' ? 'speaker_request' : 'join';
+    const inviteCode = typeof body.inviteCode === 'string' ? body.inviteCode.trim() : '';
+    const displayName =
+      (typeof body.displayName === 'string' && body.displayName.trim()
+        ? body.displayName.trim()
+        : authUser.name || 'Scholar'
+      ).slice(0, 80);
+    const avatarUrl = sanitizeAvatarUrl(body.avatarUrl);
+    const note = typeof body.note === 'string' ? body.note.trim().slice(0, 200) : '';
+
+    const isHost = Boolean(room.hostUid && room.hostUid === authUser.uid);
+    if (!isHost && room.visibility === 'private' && room.inviteCodeHash) {
+      if (!room.approvedUids.has(authUser.uid) && !verifyInviteCodeHash(inviteCode, room.inviteCodeHash)) {
+        res.status(403).json({ error: 'INVALID_INVITE_CODE' });
+        return;
+      }
+    }
+
+    if (isHost || (kind === 'join' && room.approvedUids.has(authUser.uid))) {
+      room.approvedUids.add(authUser.uid);
+      res.json({ ok: true, status: 'approved', ...buildRoomSnapshot(room) });
+      return;
+    }
+
+    if (room.rejectedUids.has(authUser.uid)) {
+      res.status(403).json({ ok: false, status: 'rejected', error: 'REQUEST_DECLINED' });
+      return;
+    }
+
+    const needsHostApproval =
+      kind === 'speaker_request' || room.approvalRequired || (room.roomType === 'coaching' && !inviteCode);
+
+    if (!needsHostApproval) {
+      if (room.approvedUids.size >= room.maxParticipants) {
+        res.status(429).json({ ok: false, status: 'full', error: 'ROOM_CAPACITY_REACHED' });
+        return;
+      }
+      room.approvedUids.add(authUser.uid);
+      room.updatedAt = Date.now();
+      broadcastRoomState(liveId, room);
+      res.json({ ok: true, status: 'approved', ...buildRoomSnapshot(room) });
+      return;
+    }
+
+    room.waitingRoom.set(authUser.uid, {
+      uid: authUser.uid,
+      displayName,
+      avatarUrl,
+      kind,
+      note,
+      requestedAt: Date.now(),
+    });
+    room.updatedAt = Date.now();
+
+    if (room.hostUid) {
+      const hostPeer = room.peers.get(room.hostUid);
+      const sigEvent = {
+        id: `sig_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+        liveId,
+        fromUid: authUser.uid,
+        toUid: room.hostUid,
+        sessionEpoch: Date.now(),
+        kind: 'join_request',
+        payload: JSON.stringify({ uid: authUser.uid, displayName, avatarUrl, kind, note }),
+        createdAt: Date.now(),
+      };
+      if (hostPeer?.res) {
+        writeSseEvent(hostPeer.res, 'signal', sigEvent);
+      } else {
+        bufferPendingSignal(room, room.hostUid, sigEvent);
+      }
+    }
+
+    broadcastRoomState(liveId, room);
+    res.json({ ok: true, status: 'waiting', ...buildRoomSnapshot(room) });
+  });
+
+  app.post('/api/live/moderate', async (req: Request, res: Response) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'AUTH_REQUIRED' });
+      return;
+    }
+    if (!checkLiveRateLimit(`mod:${authUser.uid}`, 60)) {
+      res.status(429).json({ error: 'RATE_LIMITED' });
+      return;
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const liveId = typeof body.liveId === 'string' ? body.liveId.trim() : '';
+    const action = typeof body.action === 'string' ? body.action.trim() : '';
+    const targetUid = typeof body.targetUid === 'string' ? body.targetUid.trim() : '';
+
+    if (!LIVE_ID_REGEX.test(liveId)) {
+      res.status(400).json({ error: 'INVALID_LIVE_ID' });
+      return;
+    }
+    const room = getOrCreateLiveRoom(liveId);
+    if (room.hostUid && room.hostUid !== authUser.uid) {
+      res.status(403).json({ error: 'HOST_ONLY' });
+      return;
+    }
+    room.hostUid = authUser.uid;
+    room.approvedUids.add(authUser.uid);
+
+    const lkService = getLiveKitRoomService();
+    const emitTo = (uid: string, kind: string, payloadObj: Record<string, unknown>) => {
+      const sig = {
+        id: `sig_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+        liveId,
+        fromUid: authUser.uid,
+        toUid: uid,
+        sessionEpoch: Date.now(),
+        kind,
+        payload: JSON.stringify(payloadObj),
+        createdAt: Date.now(),
+      };
+      deliverLiveSignalEvent(room, liveId, authUser.uid, uid, sig);
+    };
+
+    if (action === 'approve' && LIVE_ID_REGEX.test(targetUid)) {
+      room.waitingRoom.delete(targetUid);
+      room.rejectedUids.delete(targetUid);
+      room.approvedUids.add(targetUid);
+      emitTo(targetUid, 'join_decision', { approved: true });
+    } else if (action === 'reject' && LIVE_ID_REGEX.test(targetUid)) {
+      room.waitingRoom.delete(targetUid);
+      room.approvedUids.delete(targetUid);
+      room.rejectedUids.add(targetUid);
+      const p = room.peers.get(targetUid);
+      if (p) p.onStage = false;
+      emitTo(targetUid, 'join_decision', { approved: false });
+    } else if (action === 'mute_one' && LIVE_ID_REGEX.test(targetUid)) {
+      room.forcedMutedUids.add(targetUid);
+      const p = room.peers.get(targetUid);
+      if (p) p.micEnabled = false;
+      emitTo(targetUid, 'mute_control', { muted: true, hostUid: authUser.uid });
+      if (lkService) {
+        lkService
+          .getParticipant(liveId, targetUid)
+          .then((participant) => {
+            const audioTracks = participant.tracks.filter((t) => t.type === TrackType.AUDIO);
+            return Promise.all(
+              audioTracks.map((t) => lkService.mutePublishedTrack(liveId, targetUid, t.sid, true))
+            );
+          })
+          .catch(() => {});
+      }
+    } else if (action === 'unmute_one' && LIVE_ID_REGEX.test(targetUid)) {
+      room.forcedMutedUids.delete(targetUid);
+      emitTo(targetUid, 'mute_control', { muted: false, hostUid: authUser.uid });
+      if (lkService) {
+        lkService
+          .getParticipant(liveId, targetUid)
+          .then((participant) => {
+            const audioTracks = participant.tracks.filter((t) => t.type === TrackType.AUDIO);
+            return Promise.all(
+              audioTracks.map((t) => lkService.mutePublishedTrack(liveId, targetUid, t.sid, false))
+            );
+          })
+          .catch(() => {});
+      }
+    } else if (action === 'mute_all') {
+      room.guestsMutedByHost = true;
+      for (const peer of room.peers.values()) {
+        if (peer.uid === authUser.uid) continue;
+        peer.micEnabled = false;
+        room.forcedMutedUids.add(peer.uid);
+        emitTo(peer.uid, 'mute_control', { muted: true, hostUid: authUser.uid });
+      }
+      if (lkService) {
+        lkService
+          .listParticipants(liveId)
+          .then((list) =>
+            Promise.all(
+              list
+                .filter((p) => p.identity !== authUser.uid)
+                .flatMap((p) =>
+                  p.tracks
+                    .filter((t) => t.type === TrackType.AUDIO)
+                    .map((t) => lkService.mutePublishedTrack(liveId, p.identity, t.sid, true))
+                )
+            )
+          )
+          .catch(() => {});
+      }
+    } else if (action === 'unmute_all') {
+      room.guestsMutedByHost = false;
+      room.forcedMutedUids.clear();
+      for (const peer of room.peers.values()) {
+        if (peer.uid === authUser.uid) continue;
+        emitTo(peer.uid, 'mute_control', { muted: false, hostUid: authUser.uid });
+      }
+      if (lkService) {
+        lkService
+          .listParticipants(liveId)
+          .then((list) =>
+            Promise.all(
+              list
+                .filter((p) => p.identity !== authUser.uid)
+                .flatMap((p) =>
+                  p.tracks
+                    .filter((t) => t.type === TrackType.AUDIO)
+                    .map((t) => lkService.mutePublishedTrack(liveId, p.identity, t.sid, false))
+                )
+            )
+          )
+          .catch(() => {});
+      }
+    } else if (action === 'cam_off' && LIVE_ID_REGEX.test(targetUid)) {
+      room.forcedCamOffUids.add(targetUid);
+      const p = room.peers.get(targetUid);
+      if (p) p.camEnabled = false;
+      emitTo(targetUid, 'cam_control', { camAllowed: false, hostUid: authUser.uid });
+      if (lkService) {
+        lkService
+          .getParticipant(liveId, targetUid)
+          .then((participant) => {
+            const vidTracks = participant.tracks.filter((t) => t.type === TrackType.VIDEO);
+            return Promise.all(
+              vidTracks.map((t) => lkService.mutePublishedTrack(liveId, targetUid, t.sid, true))
+            );
+          })
+          .catch(() => {});
+      }
+    } else if (action === 'cam_allow' && LIVE_ID_REGEX.test(targetUid)) {
+      room.forcedCamOffUids.delete(targetUid);
+      emitTo(targetUid, 'cam_control', { camAllowed: true, hostUid: authUser.uid });
+    } else if (action === 'kick' && LIVE_ID_REGEX.test(targetUid)) {
+      room.approvedUids.delete(targetUid);
+      room.waitingRoom.delete(targetUid);
+      room.rejectedUids.add(targetUid);
+      const p = room.peers.get(targetUid);
+      if (p) {
+        p.onStage = false;
+      }
+      emitTo(targetUid, 'kick', { reason: 'host_removed' });
+      if (lkService) {
+        lkService.removeParticipant(liveId, targetUid).catch(() => {});
+      }
+    } else if (action === 'end_guest_turn' && LIVE_ID_REGEX.test(targetUid)) {
+      room.approvedUids.delete(targetUid);
+      room.waitingRoom.delete(targetUid);
+      const p = room.peers.get(targetUid);
+      if (p) p.onStage = false;
+      emitTo(targetUid, 'end_guest_session', { reason: 'host_ended_guest_turn' });
+      if (lkService) {
+        lkService
+          .updateParticipant(liveId, targetUid, undefined, {
+            canPublish: false,
+            canSubscribe: true,
+            canPublishData: true,
+          })
+          .catch(() => {});
+      }
+    } else if (action === 'spotlight') {
+      room.spotlightUid = LIVE_ID_REGEX.test(targetUid) ? targetUid : null;
+    } else if (action === 'end_room') {
+      room.ended = true;
+      room.endedAt = Date.now();
+      for (const peer of room.peers.values()) {
+        peer.onStage = false;
+        if (peer.res) {
+          writeSseEvent(peer.res, 'live_ended', { liveId, endedPostId: room.endedPostId || null });
+        }
+      }
+      if (lkService) {
+        lkService.deleteRoom(liveId).catch(() => {});
+      }
+    } else {
+      res.status(400).json({ error: 'INVALID_MODERATION_ACTION' });
+      return;
+    }
+
+    room.updatedAt = Date.now();
+    broadcastRoomState(liveId, room);
+    res.json({ ok: true, ...buildRoomSnapshot(room) });
+  });
+
+  app.post('/api/live/token', async (req: Request, res: Response) => {
+    const authUser = await verifyFirebaseBearerToken(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'AUTH_REQUIRED' });
+      return;
+    }
+    if (!checkLiveRateLimit(`tok:${authUser.uid}`, 30)) {
+      res.status(429).json({ error: 'RATE_LIMITED' });
+      return;
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const liveId = typeof body.liveId === 'string' ? body.liveId.trim() : '';
+    if (!LIVE_ID_REGEX.test(liveId)) {
+      res.status(400).json({ error: 'INVALID_LIVE_ID' });
+      return;
+    }
+
+    const room = getOrCreateLiveRoom(liveId);
+    if (room.ended) {
+      res.status(410).json({ error: 'ROOM_ENDED' });
+      return;
+    }
+
+    const requestedRole = body.role === 'viewer' ? 'viewer' : 'publisher';
+    const inviteCode = typeof body.inviteCode === 'string' ? body.inviteCode.trim() : '';
+    const displayName =
+      (typeof body.displayName === 'string' && body.displayName.trim()
+        ? body.displayName.trim()
+        : authUser.name || 'Scholar'
+      ).slice(0, 80);
+
+    const isHost = Boolean(room.hostUid && room.hostUid === authUser.uid);
+    if (room.rejectedUids.has(authUser.uid) && !isHost) {
+      res.status(403).json({ error: 'REMOVED_FROM_ROOM' });
+      return;
+    }
+
+    if (!isHost && room.visibility === 'private') {
+      const codeValid = room.inviteCodeHash ? verifyInviteCodeHash(inviteCode, room.inviteCodeHash) : false;
+      if (!room.approvedUids.has(authUser.uid) && !codeValid) {
+        res.status(403).json({ error: 'PRIVATE_ROOM_INVITE_REQUIRED' });
+        return;
+      }
+      if (codeValid && !room.approvalRequired) {
+        room.approvedUids.add(authUser.uid);
+      }
+    }
+
+    let effectiveRole: 'publisher' | 'viewer' = requestedRole;
+    if (!isHost && requestedRole === 'publisher') {
+      if (room.roomType === 'solo_qa') {
+        if (!room.approvedUids.has(authUser.uid)) {
+          effectiveRole = 'viewer';
+        }
+      } else if (room.approvalRequired && !room.approvedUids.has(authUser.uid)) {
+        res.status(403).json({ error: 'HOST_APPROVAL_REQUIRED' });
+        return;
+      } else {
+        if (room.approvedUids.size >= room.maxParticipants && !room.approvedUids.has(authUser.uid)) {
+          res.status(429).json({ error: 'ROOM_CAPACITY_REACHED' });
+          return;
+        }
+        room.approvedUids.add(authUser.uid);
+      }
+    } else if (isHost) {
+      room.approvedUids.add(authUser.uid);
+    }
+
+    const lk = getLiveKitConfig();
+    if (lk.configured) {
+      const at = new AccessToken(lk.apiKey, lk.apiSecret, {
+        identity: authUser.uid,
+        name: displayName,
+        ttl: '2h',
+      });
+      at.addGrant({
+        roomJoin: true,
+        room: liveId,
+        canPublish: effectiveRole === 'publisher',
+        canSubscribe: true,
+        canPublishData: true,
+        roomAdmin: isHost,
+      });
+      const jwt = await at.toJwt();
+      res.json({
+        ok: true,
+        engine: 'livekit',
+        url: lk.url,
+        token: jwt,
+        role: effectiveRole,
+        uid: authUser.uid,
+        ...buildRoomSnapshot(room),
+      });
+      return;
+    }
+
+    const ticketPayload = Buffer.from(
+      JSON.stringify({
+        liveId,
+        uid: authUser.uid,
+        role: effectiveRole,
+        exp: Date.now() + 2 * 3600_000,
+      })
+    ).toString('base64url');
+    const ticketSig = crypto
+      .createHmac('sha256', FALLBACK_TICKET_SECRET)
+      .update(ticketPayload)
+      .digest('base64url');
+
+    res.json({
+      ok: true,
+      engine: 'webrtc_relay',
+      url: null,
+      token: `fb_${ticketPayload}.${ticketSig}`,
+      role: effectiveRole,
+      uid: authUser.uid,
+      ...buildRoomSnapshot(room),
+    });
+  });
 
   let cachedDynamicIce: { expiresAt: number; servers: Array<{ urls: string | string[]; username?: string; credential?: string }>; turnConfigured: boolean } | null = null;
 
@@ -852,7 +1613,11 @@ async function startServer() {
         kind !== 'answer' &&
         kind !== 'candidate' &&
         kind !== 'kick' &&
-        kind !== 'mute_control') ||
+        kind !== 'mute_control' &&
+        kind !== 'cam_control' &&
+        kind !== 'end_guest_session' &&
+        kind !== 'join_request' &&
+        kind !== 'join_decision') ||
       payload.length > 36_000
     ) {
       res.status(400).json({ error: 'INVALID_SIGNAL' });
@@ -931,24 +1696,35 @@ async function startServer() {
       return;
     }
 
-    if (toUid) {
+    if (kind === 'cam_control' && toUid) {
+      let camAllowed = true;
+      try {
+        const parsed = JSON.parse(payload) as { camAllowed?: boolean };
+        camAllowed = parsed.camAllowed !== false;
+      } catch {
+        camAllowed = false;
+      }
+      if (!camAllowed) {
+        room.forcedCamOffUids.add(toUid);
+        const target = room.peers.get(toUid);
+        if (target) target.camEnabled = false;
+      } else {
+        room.forcedCamOffUids.delete(toUid);
+      }
       const target = room.peers.get(toUid);
       if (target?.res) {
         writeSseEvent(target.res, 'signal', sigEvent);
         delivered = 1;
       } else {
-        // Buffer targeted signal briefly so mobile SSE reconnects never lose offers/answers/candidates
         bufferPendingSignal(room, toUid, sigEvent);
-        delivered = 0;
       }
-    } else {
-      for (const peer of room.peers.values()) {
-        if (peer.uid !== fromUid && peer.res) {
-          writeSseEvent(peer.res, 'signal', sigEvent);
-          delivered += 1;
-        }
-      }
+      room.updatedAt = Date.now();
+      broadcastRoomState(liveId, room);
+      res.json({ ok: true, delivered });
+      return;
     }
+
+    delivered = deliverLiveSignalEvent(room, liveId, fromUid, toUid, sigEvent);
     res.json({ ok: true, delivered, buffered: Boolean(toUid && delivered === 0) });
   });
 
@@ -998,7 +1774,20 @@ async function startServer() {
         writeSseEvent(peer.res, 'live_ended', { liveId, endedPostId: room.endedPostId || null });
       }
     }
+    const sigRoomMap = signalRoomSockets.get(liveId);
+    if (sigRoomMap) {
+      for (const wsClient of sigRoomMap.values()) {
+        sendWsJson(wsClient, {
+          type: 'live_ended',
+          data: { liveId, endedPostId: room.endedPostId || null },
+        });
+      }
+    }
     broadcastRoomState(liveId, room);
+    const lkService = getLiveKitRoomService();
+    if (lkService) {
+      lkService.deleteRoom(liveId).catch(() => {});
+    }
     res.json({ ok: true });
   });
 
@@ -1041,8 +1830,16 @@ async function startServer() {
     ttlMs: number
   ): { delivered: boolean; queued: boolean } {
     const target = callStreams.get(toUid);
+    const targetWs = callInboxSockets.get(toUid);
+    let delivered = false;
     if (target) {
       writeSseEvent(target.res, event, data);
+      delivered = true;
+    }
+    if (sendWsJson(targetWs, { type: event, data })) {
+      delivered = true;
+    }
+    if (delivered) {
       return { delivered: true, queued: false };
     }
     queueCallEvent(toUid, event, roomId, data, ttlMs);
@@ -1229,16 +2026,59 @@ async function startServer() {
 
   // ============================================================
   // BUILT-IN CROSS-NETWORK WEBSOCKET MEDIA RELAY (/ws/media-relay)
-  // Fallback when direct P2P WebRTC is blocked by symmetric NAT / mobile CGNAT
+  // STRICTLY FOR BINARY AUDIO/VIDEO MEDIA RELAY WHEN P2P ICE IS BLOCKED
+  // + DEDICATED WEBSOCKET RTC SIGNALING CHANNEL (/ws/rtc-signal)
+  // FOR LOW-LATENCY JSON WEBRTC & CALL SIGNALING EVENTS
   // ============================================================
   const httpServer = http.createServer(app);
   const wssRelay = new WebSocketServer({ noServer: true, maxPayload: 768_000 });
+  const wssSignal = new WebSocketServer({ noServer: true, maxPayload: 128_000 });
   const relayRooms = new Map<string, Map<string, WebSocket & { isAlive?: boolean }>>();
 
   httpServer.on('upgrade', (req, socket, head) => {
     try {
       const host = req.headers.host || 'localhost';
       const url = new URL(req.url || '/', `http://${host}`);
+
+      if (url.pathname === '/ws/rtc-signal') {
+        const userInbox = (url.searchParams.get('userInbox') || '').trim();
+        if (userInbox) {
+          if (!LIVE_ID_REGEX.test(userInbox)) {
+            socket.write('HTTP/1.1 400 Bad Request\r\n\r\n');
+            socket.destroy();
+            return;
+          }
+          wssSignal.handleUpgrade(req, socket, head, (ws) => {
+            wssSignal.emit('connection', ws, { scope: 'inbox', uid: userInbox, room: '' });
+          });
+          return;
+        }
+
+        const room = (url.searchParams.get('room') || '').trim();
+        const uid = (url.searchParams.get('uid') || '').trim();
+        if (!LIVE_ID_REGEX.test(room) || !LIVE_ID_REGEX.test(uid)) {
+          socket.write('HTTP/1.1 400 Bad Request\r\n\r\n');
+          socket.destroy();
+          return;
+        }
+        const liveRoom = liveRooms.get(room);
+        if (
+          liveRoom &&
+          liveRoom.visibility === 'private' &&
+          liveRoom.inviteCodeHash &&
+          liveRoom.hostUid !== uid &&
+          !liveRoom.approvedUids.has(uid)
+        ) {
+          socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+          socket.destroy();
+          return;
+        }
+        wssSignal.handleUpgrade(req, socket, head, (ws) => {
+          wssSignal.emit('connection', ws, { scope: 'room', uid, room });
+        });
+        return;
+      }
+
       if (url.pathname !== '/ws/media-relay') {
         return; // Allow Vite HMR or unrelated upgrades to pass through
       }
@@ -1249,6 +2089,18 @@ async function startServer() {
         socket.destroy();
         return;
       }
+      const liveRoom = liveRooms.get(room);
+      if (
+        liveRoom &&
+        liveRoom.visibility === 'private' &&
+        liveRoom.inviteCodeHash &&
+        liveRoom.hostUid !== uid &&
+        !liveRoom.approvedUids.has(uid)
+      ) {
+        socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+        socket.destroy();
+        return;
+      }
       wssRelay.handleUpgrade(req, socket, head, (ws) => {
         wssRelay.emit('connection', ws, room, uid);
       });
@@ -1256,6 +2108,159 @@ async function startServer() {
       socket.destroy();
     }
   });
+
+  wssSignal.on(
+    'connection',
+    (ws: WebSocket & { isAlive?: boolean }, info: { scope: 'inbox' | 'room'; uid: string; room: string }) => {
+      ws.isAlive = true;
+      ws.on('pong', () => {
+        ws.isAlive = true;
+      });
+
+      if (info.scope === 'inbox') {
+        const prev = callInboxSockets.get(info.uid);
+        if (prev && prev !== ws) {
+          try {
+            prev.close();
+          } catch {
+            // ignore
+          }
+        }
+        callInboxSockets.set(info.uid, ws);
+
+        // Flush any queued call ring/response/hangup events
+        const queued = pendingCallEvents.get(info.uid);
+        if (queued && queued.length > 0) {
+          pendingCallEvents.delete(info.uid);
+          const now = Date.now();
+          for (const item of queued) {
+            if (item.expiresAt > now) {
+              sendWsJson(ws, { type: item.event, data: item.data });
+            }
+          }
+        }
+
+        ws.on('message', (data, isBinary) => {
+          if (isBinary) return;
+          try {
+            const msg = JSON.parse(data.toString('utf8')) as { type?: string };
+            if (msg.type === 'ping') {
+              sendWsJson(ws, { type: 'pong', ts: Date.now() });
+            }
+          } catch {
+            // ignore malformed inbox ws frame
+          }
+        });
+
+        ws.on('close', () => {
+          if (callInboxSockets.get(info.uid) === ws) {
+            callInboxSockets.delete(info.uid);
+          }
+        });
+        return;
+      }
+
+      const { room: liveId, uid } = info;
+      let sockets = signalRoomSockets.get(liveId);
+      if (!sockets) {
+        sockets = new Map();
+        signalRoomSockets.set(liveId, sockets);
+      }
+      if (!sockets.has(uid) && sockets.size >= MAX_PEERS_PER_ROOM) {
+        ws.close(1008, 'ROOM_FULL');
+        return;
+      }
+      const prev = sockets.get(uid);
+      if (prev && prev !== ws) {
+        try {
+          prev.close();
+        } catch {
+          // ignore
+        }
+      }
+      sockets.set(uid, ws);
+
+      const roomObj = getOrCreateLiveRoom(liveId);
+      sendWsJson(ws, { type: 'room_state', data: { liveId, ...buildRoomSnapshot(roomObj) } });
+
+      // Flush buffered pending signals directly over WebSocket too
+      const buffered = roomObj.pendingSignals.get(uid);
+      if (buffered && buffered.length > 0) {
+        roomObj.pendingSignals.delete(uid);
+        const now = Date.now();
+        for (const item of buffered) {
+          if (item.expiresAt > now) {
+            sendWsJson(ws, { type: 'signal', data: item.event });
+          }
+        }
+      }
+
+      ws.on('message', (data, isBinary) => {
+        if (isBinary) return;
+        if (!checkLiveRateLimit(`wssig:${liveId}:${uid}`, 480)) return;
+        let msg: Record<string, unknown>;
+        try {
+          msg = JSON.parse(data.toString('utf8')) as Record<string, unknown>;
+        } catch {
+          return;
+        }
+        if (msg.type === 'ping') {
+          sendWsJson(ws, { type: 'pong', ts: Date.now() });
+          return;
+        }
+        if (msg.type !== 'signal') return;
+
+        const toUid = typeof msg.toUid === 'string' ? msg.toUid.trim() : '';
+        const kind = msg.kind;
+        const payload = typeof msg.payload === 'string' ? msg.payload : '';
+        const sessionEpoch =
+          typeof msg.sessionEpoch === 'number' && Number.isFinite(msg.sessionEpoch)
+            ? Math.max(1, Math.round(msg.sessionEpoch))
+            : Date.now();
+
+        if (
+          (toUid && !LIVE_ID_REGEX.test(toUid)) ||
+          (kind !== 'offer' &&
+            kind !== 'answer' &&
+            kind !== 'candidate' &&
+            kind !== 'kick' &&
+            kind !== 'mute_control') ||
+          payload.length > 36_000
+        ) {
+          return;
+        }
+
+        const currentRoom = getOrCreateLiveRoom(liveId);
+        const sigId =
+          typeof msg.id === 'string' && msg.id.length >= 4 && msg.id.length <= 80
+            ? msg.id
+            : `sig_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+        const sigEvent = {
+          id: sigId,
+          liveId,
+          fromUid: uid,
+          toUid,
+          sessionEpoch,
+          kind,
+          payload,
+          createdAt: Date.now(),
+        };
+
+        deliverLiveSignalEvent(currentRoom, liveId, uid, toUid, sigEvent);
+      });
+
+      ws.on('close', () => {
+        const roomMap = signalRoomSockets.get(liveId);
+        if (roomMap?.get(uid) === ws) {
+          roomMap.delete(uid);
+          if (roomMap.size === 0) {
+            signalRoomSockets.delete(liveId);
+          }
+        }
+      });
+    }
+  );
 
   wssRelay.on('connection', (ws: WebSocket & { isAlive?: boolean }, room: string, uid: string) => {
     let peers = relayRooms.get(room);
@@ -1331,6 +2336,45 @@ async function startServer() {
       }
       if (peers.size === 0) {
         relayRooms.delete(roomId);
+      }
+    }
+    for (const [roomId, sockets] of signalRoomSockets) {
+      for (const [uid, ws] of sockets) {
+        if (ws.isAlive === false) {
+          sockets.delete(uid);
+          try {
+            ws.terminate();
+          } catch {
+            // ignore
+          }
+          continue;
+        }
+        ws.isAlive = false;
+        try {
+          ws.ping();
+        } catch {
+          sockets.delete(uid);
+        }
+      }
+      if (sockets.size === 0) {
+        signalRoomSockets.delete(roomId);
+      }
+    }
+    for (const [uid, ws] of callInboxSockets) {
+      if (ws.isAlive === false) {
+        callInboxSockets.delete(uid);
+        try {
+          ws.terminate();
+        } catch {
+          // ignore
+        }
+        continue;
+      }
+      ws.isAlive = false;
+      try {
+        ws.ping();
+      } catch {
+        callInboxSockets.delete(uid);
       }
     }
   }, 25_000);

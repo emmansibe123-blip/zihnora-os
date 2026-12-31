@@ -3,17 +3,27 @@ import { createPortal } from 'react-dom';
 import type { User } from 'firebase/auth';
 import {
   Camera,
+  CameraOff,
+  Check,
+  Copy,
   Eye,
+  GraduationCap,
   Heart,
   Info,
+  Link2,
   Loader2,
+  Lock,
+  MessageSquare,
   Mic,
   MicOff,
   Monitor,
   PhoneOff,
+  Pin,
+  PinOff,
   Radio,
   RefreshCw,
   Send,
+  ShieldCheck,
   Square,
   SwitchCamera,
   Trash2,
@@ -24,8 +34,10 @@ import {
   VideoOff,
   Volume2,
   VolumeX,
+  Wifi,
   X,
 } from 'lucide-react';
+import { ConnectionState } from 'livekit-client';
 import type {
   CommunityPostCategory,
   CommunityProfile,
@@ -33,6 +45,7 @@ import type {
   SocialAudioAttachment,
   SocialLiveMessage,
   SocialLiveMode,
+  SocialLiveRoomType,
   SocialLiveSession,
   SocialLiveStageParticipant,
   SocialLiveViewer,
@@ -70,6 +83,22 @@ import {
 } from '../../utils/liveRtc';
 import { RoomMediaRelayClient } from '../../utils/mediaRelayFallback';
 import { enqueuePendingLiveUpload } from '../../utils/liveUploadQueue';
+import {
+  buildLiveInviteUrl,
+  fetchLiveEngineStatus,
+  fetchLiveRoomToken,
+  LiveKitRoomAdapter,
+  postLiveJoinRequest,
+  postLiveModerateAction,
+  postLiveRoomConfigure,
+  type LiveKitRemoteTileState,
+  type LiveQualityLevel,
+  type LiveRoomServerConfig,
+  type LiveTokenResponse,
+  type LiveWaitingRequestItem,
+} from '../../utils/liveKitEngine';
+import { LivePreJoinModal, type PreJoinConfirmationPayload } from './LivePreJoinModal';
+import { HostManagementSidebar } from './HostManagementSidebar';
 
 interface SocialLiveViewProps {
   language: Language;
@@ -79,6 +108,7 @@ interface SocialLiveViewProps {
   myProfile: CommunityProfile;
   lives: SocialLiveSession[];
   initialLiveId?: string | null;
+  initialInviteCode?: string;
   onConsumeInitialLiveId?: () => void;
   onCreatePost: (payload: {
     category: CommunityPostCategory;
@@ -113,9 +143,21 @@ const AUDIO_CONSTRAINTS: MediaTrackConstraints = {
   autoGainControl: true,
 };
 
-function buildVideoConstraints(facing: 'user' | 'environment'): MediaTrackConstraints {
+function buildAudioConstraints(deviceId?: string): MediaTrackConstraints {
   return {
-    facingMode: { ideal: facing },
+    ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
+    echoCancellation: true,
+    noiseSuppression: true,
+    autoGainControl: true,
+  };
+}
+
+function buildVideoConstraints(
+  facing: 'user' | 'environment',
+  deviceId?: string
+): MediaTrackConstraints {
+  return {
+    ...(deviceId ? { deviceId: { exact: deviceId } } : { facingMode: { ideal: facing } }),
     width: { ideal: 640, max: 1280 },
     height: { ideal: 360, max: 720 },
     frameRate: { ideal: 24, max: 30 },
@@ -245,17 +287,22 @@ interface StageVideoTileProps {
   stream: MediaStream | null;
   relayVideoUrl?: string | null;
   connState?: LivePeerConnState;
+  quality?: LiveQualityLevel;
   audioMuted: boolean;
   unmuteTick: number;
   mirrorLocal: boolean;
+  isPinned?: boolean;
   canKick: boolean;
   canMuteGuest?: boolean;
+  canControlCamera?: boolean;
+  canSpotlight?: boolean;
   compact?: boolean;
   isBn: boolean;
   onAudioBlocked: () => void;
   onAudioPlaying?: () => void;
   onKick: (uid: string) => void;
   onToggleGuestMute?: (uid: string, mute: boolean) => void;
+  onToggleGuestCam?: (uid: string, disableCam: boolean) => void;
   onSelectSpotlight?: (uid: string) => void;
 }
 
@@ -266,17 +313,22 @@ const StageVideoTile: React.FC<StageVideoTileProps> = ({
   stream,
   relayVideoUrl = null,
   connState,
+  quality,
   audioMuted,
   unmuteTick,
   mirrorLocal,
+  isPinned = false,
   canKick,
   canMuteGuest = false,
+  canControlCamera = false,
+  canSpotlight = false,
   compact = false,
   isBn,
   onAudioBlocked,
   onAudioPlaying,
   onKick,
   onToggleGuestMute,
+  onToggleGuestCam,
   onSelectSpotlight,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -410,12 +462,14 @@ const StageVideoTile: React.FC<StageVideoTileProps> = ({
       }}
       className={`relative rounded-2xl overflow-hidden bg-slate-900 border flex items-center justify-center transition-shadow ${
         compact
-          ? 'w-[92px] h-[116px] sm:w-full sm:h-[112px] shrink-0 rounded-xl'
-          : 'w-full min-h-[260px] sm:min-h-[360px] flex-1'
+          ? 'w-[96px] h-[116px] sm:w-full sm:h-[118px] shrink-0 rounded-xl'
+          : 'w-full aspect-video min-h-[190px] sm:min-h-[230px]'
       } ${onSelectSpotlight ? 'cursor-pointer' : ''} ${
         isSpeaking
-          ? 'border-emerald-400 shadow-[0_0_0_2px_rgba(52,211,153,0.55)]'
-          : 'border-white/15'
+          ? 'border-emerald-400 shadow-[0_0_0_2px_rgba(52,211,153,0.65)]'
+          : isPinned
+            ? 'border-indigo-400 shadow-[0_0_0_2px_rgba(129,140,248,0.5)]'
+            : 'border-white/15'
       }`}
     >
       {/* Dedicated remote audio playback (sr-only so mobile browsers never suspend display:none audio!) */}
@@ -552,6 +606,63 @@ const StageVideoTile: React.FC<StageVideoTileProps> = ({
         </div>
       )}
 
+      {/* Top-right Quality + Host Moderation Quick Controls */}
+      {!compact && (quality || canSpotlight || canControlCamera || canMuteGuest || canKick) && (
+        <div
+          className="absolute top-2 right-2 z-20 flex items-center gap-1"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {quality && (
+            <span
+              className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold inline-flex items-center gap-1 bg-black/65 ${
+                quality === 'excellent'
+                  ? 'text-emerald-300'
+                  : quality === 'good'
+                    ? 'text-sky-300'
+                    : quality === 'poor'
+                      ? 'text-rose-300'
+                      : 'text-amber-300'
+              }`}
+              title={`Connection: ${quality}`}
+            >
+              <Wifi className="w-2.5 h-2.5" />
+            </span>
+          )}
+          {canSpotlight && onSelectSpotlight && (
+            <button
+              type="button"
+              onClick={() => onSelectSpotlight(participant.uid)}
+              className={`p-1.5 rounded-lg text-white cursor-pointer ${
+                isPinned ? 'bg-indigo-600' : 'bg-black/65 hover:bg-indigo-600'
+              }`}
+              title={isPinned ? (isBn ? 'পিন সরান' : 'Unpin') : isBn ? 'পিন করুন' : 'Spotlight'}
+            >
+              {isPinned ? <PinOff className="w-3 h-3" /> : <Pin className="w-3 h-3" />}
+            </button>
+          )}
+          {canControlCamera && onToggleGuestCam && (
+            <button
+              type="button"
+              onClick={() => onToggleGuestCam(participant.uid, participant.camEnabled)}
+              className={`p-1.5 rounded-lg text-white cursor-pointer ${
+                participant.camEnabled ? 'bg-black/65 hover:bg-amber-600' : 'bg-amber-600 hover:bg-emerald-600'
+              }`}
+              title={
+                participant.camEnabled
+                  ? isBn
+                    ? 'ক্যামেরা বন্ধ করুন'
+                    : 'Disable guest camera'
+                  : isBn
+                    ? 'ক্যামেরার অনুমতি দিন'
+                    : 'Allow guest camera'
+              }
+            >
+              {participant.camEnabled ? <Video className="w-3 h-3" /> : <VideoOff className="w-3 h-3" />}
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Tile footer */}
       <div
         className={`absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/85 via-black/45 to-transparent flex items-center justify-between gap-1 text-white ${
@@ -649,7 +760,7 @@ const StageVideoTile: React.FC<StageVideoTileProps> = ({
               type="button"
               onClick={() => onKick(participant.uid)}
               className="p-1 rounded-full bg-red-600/85 hover:bg-red-600 text-white cursor-pointer"
-              title={isBn ? 'স্টেজ থেকে সরান' : 'Remove from stage'}
+              title={isBn ? 'স্টেজ থেকে সরান' : 'Remove from room'}
             >
               <UserMinus className="w-3 h-3" />
             </button>
@@ -668,6 +779,7 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
   myProfile,
   lives,
   initialLiveId,
+  initialInviteCode = '',
   onConsumeInitialLiveId,
   onCreatePost,
   onOpenFeedTab,
@@ -680,8 +792,27 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
   const [liveDesc, setLiveDesc] = useState('');
   const [liveTopic, setLiveTopic] = useState(LIVE_TOPICS[0]);
   const [liveMode, setLiveMode] = useState<SocialLiveMode>('camera');
+  const [liveRoomType, setLiveRoomType] = useState<SocialLiveRoomType>('group');
+  const [liveVisibility, setLiveVisibility] = useState<'public' | 'private'>('public');
+  const [liveApprovalRequired, setLiveApprovalRequired] = useState(false);
+  const [liveInviteCode, setLiveInviteCode] = useState('');
+  const [liveCoachInfo, setLiveCoachInfo] = useState('');
+  const [liveMaxParticipants, setLiveMaxParticipants] = useState(16);
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
+
+  // Lobby join-by-id & Pre-Join & Waiting Room state
+  const [joinLookupInput, setJoinLookupInput] = useState('');
+  const [joinCodeInput, setJoinCodeInput] = useState('');
+  const [pendingJoinSession, setPendingJoinSession] = useState<SocialLiveSession | null>(null);
+  const [pendingInviteCode, setPendingInviteCode] = useState('');
+  const [roomInviteCodes, setRoomInviteCodes] = useState<Record<string, string>>({});
+  const [waitingRoomState, setWaitingRoomState] = useState<{
+    session: SocialLiveSession;
+    payload: PreJoinConfirmationPayload;
+    status: 'waiting' | 'rejected';
+    error?: string;
+  } | null>(null);
 
   const [activeLiveId, setActiveLiveId] = useState<string | null>(null);
   const [messages, setMessages] = useState<SocialLiveMessage[]>([]);
@@ -693,6 +824,22 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
   const [sendingChat, setSendingChat] = useState(false);
   const [floatingBursts, setFloatingBursts] = useState<{ id: number; emoji: string }[]>([]);
   const [nowTick, setNowTick] = useState(Date.now());
+  const [rightPanelTab, setRightPanelTab] = useState<'chat' | 'manage'>('chat');
+  const [copiedInviteTop, setCopiedInviteTop] = useState(false);
+
+  // LiveKit SFU + Server Moderation State
+  const liveKitAdapterRef = useRef<LiveKitRoomAdapter | null>(null);
+  const [liveKitTiles, setLiveKitTiles] = useState<Map<string, LiveKitRemoteTileState>>(new Map());
+  const [activeMediaEngine, setActiveMediaEngine] = useState<'livekit' | 'webrtc_relay'>('webrtc_relay');
+  const [liveKitServerConfigured, setLiveKitServerConfigured] = useState(false);
+  const [liveKitConnState, setLiveKitConnState] = useState<ConnectionState>(ConnectionState.Disconnected);
+  const [localQuality, setLocalQuality] = useState<LiveQualityLevel>('good');
+  const [roomServerConfig, setRoomServerConfig] = useState<LiveRoomServerConfig | null>(null);
+  const [waitingRequests, setWaitingRequests] = useState<LiveWaitingRequestItem[]>([]);
+  const [forcedMutedUids, setForcedMutedUids] = useState<string[]>([]);
+  const [forcedCamOffUids, setForcedCamOffUids] = useState<string[]>([]);
+  const [hostCamBlockedMe, setHostCamBlockedMe] = useState(false);
+  const [speakerRequestStatus, setSpeakerRequestStatus] = useState<'idle' | 'pending' | 'declined'>('idle');
 
   // Broadcast & WebRTC state
   const streamRef = useRef<MediaStream | null>(null);
@@ -726,11 +873,21 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
   const stageParticipantsRef = useRef<SocialLiveStageParticipant[]>([]);
   const guestsMutedByHostRef = useRef(false);
   const hostMutedMeRef = useRef(false);
+  const hostCamBlockedMeRef = useRef(false);
+  const activeMediaEngineRef = useRef<'livekit' | 'webrtc_relay'>('webrtc_relay');
+  const authorizedLiveIdRef = useRef<string | null>(null);
+  const activeInviteCodeRef = useRef<string>('');
+  const preferredDevicesRef = useRef<{ audioDeviceId?: string; videoDeviceId?: string }>({});
+  const speakerRequestStatusRef = useRef<'idle' | 'pending' | 'declined'>('idle');
+  const activeLiveRef = useRef<SocialLiveSession | null>(null);
 
   useEffect(() => {
     guestsMutedByHostRef.current = guestsMutedByHost;
     hostMutedMeRef.current = hostMutedMe;
-  }, [guestsMutedByHost, hostMutedMe]);
+    hostCamBlockedMeRef.current = hostCamBlockedMe;
+    activeMediaEngineRef.current = activeMediaEngine;
+    speakerRequestStatusRef.current = speakerRequestStatus;
+  }, [guestsMutedByHost, hostMutedMe, hostCamBlockedMe, activeMediaEngine, speakerRequestStatus]);
 
   useEffect(() => {
     onStageRef.current = onStage;
@@ -772,8 +929,18 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
     [lives, activeLiveId]
   );
 
+  useEffect(() => {
+    activeLiveRef.current = activeLive;
+  }, [activeLive]);
+
   const liveNowSessions = useMemo(() => lives.filter((l) => l.status === 'live'), [lives]);
   const pastSessions = useMemo(() => lives.filter((l) => l.status === 'ended').slice(0, 12), [lives]);
+
+  useEffect(() => {
+    void fetchLiveEngineStatus().then((st) => {
+      setLiveKitServerConfigured(Boolean(st.liveKitConfigured));
+    });
+  }, []);
 
   const pushPresenceNow = useCallback(
     (
@@ -805,14 +972,81 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
     [fbUser]
   );
 
-  // Open deep-linked live room from Feed Live Strip or Notification
-  useEffect(() => {
-    if (initialLiveId) {
-      setActiveLiveId(initialLiveId);
+  const disconnectLiveKit = useCallback(() => {
+    if (liveKitAdapterRef.current) {
+      liveKitAdapterRef.current.disconnect();
+      liveKitAdapterRef.current = null;
+    }
+    setLiveKitTiles(new Map());
+    setLiveKitConnState(ConnectionState.Disconnected);
+    activeMediaEngineRef.current = 'webrtc_relay';
+    setActiveMediaEngine('webrtc_relay');
+  }, []);
+
+  const connectLiveKitSession = useCallback(
+    async (opts: {
+      url: string;
+      token: string;
+      localStream: MediaStream | null;
+      canPublish: boolean;
+    }) => {
+      disconnectLiveKit();
+      const adapter = new LiveKitRoomAdapter({
+        onParticipantsChange: (tiles) => {
+          setLiveKitTiles(new Map(tiles));
+        },
+        onStateChange: (st) => {
+          setLiveKitConnState(st);
+        },
+        onLocalQualityChange: (q) => {
+          setLocalQuality(q);
+        },
+      });
+      liveKitAdapterRef.current = adapter;
+      activeMediaEngineRef.current = 'livekit';
+      setActiveMediaEngine('livekit');
+      setRelayActive(false);
+      relayRef.current?.setEnabled(false);
+      rtcManagerRef.current?.setLocalBroadcast(null, 0);
+      await adapter.connect(opts);
+    },
+    [disconnectLiveKit]
+  );
+
+  const requestSessionJoinEntry = useCallback(
+    (session: SocialLiveSession, inviteCodeHint = '') => {
       setJustPostedToFeed(false);
+      if (session.status !== 'live') {
+        authorizedLiveIdRef.current = session.id;
+        setActiveLiveId(session.id);
+        return;
+      }
+      const isHost = Boolean(fbUser && session.hostUid === fbUser.uid);
+      if (isHost && authorizedLiveIdRef.current === session.id) {
+        setActiveLiveId(session.id);
+        return;
+      }
+      if (inviteCodeHint.trim()) {
+        setRoomInviteCodes((prev) => ({ ...prev, [session.id]: inviteCodeHint.trim() }));
+      }
+      setPendingJoinSession(session);
+      setPendingInviteCode(inviteCodeHint || roomInviteCodes[session.id] || '');
+    },
+    [fbUser, roomInviteCodes]
+  );
+
+  // Open deep-linked live room from Feed Live Strip, URL invite (?live=...&code=...), or Notification
+  useEffect(() => {
+    if (!initialLiveId) return;
+    const match = lives.find((l) => l.id === initialLiveId);
+    if (match) {
+      requestSessionJoinEntry(match, initialInviteCode);
+      onConsumeInitialLiveId?.();
+    } else if (lives.length > 0) {
+      // Room might be private/unlisted or still loading; allow lobby notification if unavailable
       onConsumeInitialLiveId?.();
     }
-  }, [initialLiveId, onConsumeInitialLiveId]);
+  }, [initialLiveId, initialInviteCode, lives, onConsumeInitialLiveId, requestSessionJoinEntry]);
 
   const stopLocalMedia = useCallback(
     async (liveIdToLeave?: string, leaveRoomCompletely = false) => {
@@ -827,14 +1061,25 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
       setOnStage(false);
       setStageEpoch(0);
       setStageJoinedAt(0);
+      setHostCamBlockedMe(false);
       if (rtcManagerRef.current) {
         rtcManagerRef.current.setLocalBroadcast(null, 0);
+      }
+      if (liveKitAdapterRef.current) {
+        if (leaveRoomCompletely) {
+          disconnectLiveKit();
+        } else {
+          void liveKitAdapterRef.current.syncLocalStreamTracks(null);
+        }
+      }
+      if (leaveRoomCompletely) {
+        authorizedLiveIdRef.current = null;
       }
       if (liveIdToLeave && fbUser) {
         await postLiveLeaveRelay(liveIdToLeave, fbUser.uid, !leaveRoomCompletely);
       }
     },
-    [fbUser]
+    [disconnectLiveKit, fbUser]
   );
 
   useEffect(() => {
@@ -850,20 +1095,35 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
       }
       recorderRef.current?.abort();
       rtcManagerRef.current?.dispose();
+      liveKitAdapterRef.current?.disconnect();
     };
   }, []);
+
+  // Keep LiveKit local published tracks synced whenever local stream changes
+  useEffect(() => {
+    if (activeMediaEngine === 'livekit' && liveKitAdapterRef.current && onStage) {
+      void liveKitAdapterRef.current.syncLocalStreamTracks(localStreamState);
+    }
+  }, [activeMediaEngine, localStreamState, onStage]);
 
   // Room Firestore chat subscription + Express SSE/REST signaling & WebRTC manager setup
   useEffect(() => {
     if (!activeLive) {
       // Do NOT stop brand-new host tracks while waiting for Firestore snapshot right after Go Live
       if (!activeLiveId) {
-        void stopLocalMedia();
+        void stopLocalMedia(undefined, true);
         setRecordingState('idle');
         setRecordingError(null);
         setGuestsMutedByHost(false);
         setHostMutedMe(false);
+        setHostCamBlockedMe(false);
         setSpotlightUid(null);
+        setWaitingRequests([]);
+        setForcedMutedUids([]);
+        setForcedCamOffUids([]);
+        setRoomServerConfig(null);
+        setSpeakerRequestStatus('idle');
+        setRightPanelTab('chat');
       }
       setMessages([]);
       setViewers([]);
@@ -895,6 +1155,172 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
     };
 
     if (fbUser && activeLive.status === 'live') {
+      const applyRoomState = (data: {
+        viewers?: SocialLiveViewer[];
+        participants?: SocialLiveStageParticipant[];
+        guestsMutedByHost?: boolean;
+        waitingRequests?: LiveWaitingRequestItem[];
+        forcedMutedUids?: string[];
+        forcedCamOffUids?: string[];
+        spotlightUid?: string | null;
+        roomConfig?: LiveRoomServerConfig;
+        liveKitConfigured?: boolean;
+      }) => {
+        if (disposed) return;
+        if (Array.isArray(data.viewers)) setViewers(data.viewers);
+        if (Array.isArray(data.participants)) setStageParticipants(data.participants);
+        if (Array.isArray(data.waitingRequests)) setWaitingRequests(data.waitingRequests);
+        if (Array.isArray(data.forcedMutedUids)) setForcedMutedUids(data.forcedMutedUids);
+        if (Array.isArray(data.forcedCamOffUids)) setForcedCamOffUids(data.forcedCamOffUids);
+        if (data.spotlightUid !== undefined) setSpotlightUid(data.spotlightUid);
+        if (data.roomConfig) setRoomServerConfig(data.roomConfig);
+        if (typeof data.liveKitConfigured === 'boolean') {
+          setLiveKitServerConfigured(data.liveKitConfigured);
+        }
+        if (typeof data.guestsMutedByHost === 'boolean') {
+          setGuestsMutedByHost(data.guestsMutedByHost);
+          if (fbUser.uid !== activeLive.hostUid && !isAdmin) {
+            if (data.guestsMutedByHost) {
+              setHostMutedMe(true);
+              if (streamRef.current) {
+                streamRef.current.getAudioTracks().forEach((t) => {
+                  t.enabled = false;
+                });
+              }
+              micEnabledRef.current = false;
+              setMicEnabled(false);
+            } else if (guestsMutedByHostRef.current) {
+              setHostMutedMe(false);
+            }
+          }
+        }
+      };
+
+      const handleControlSignal = (sig: {
+        kind: string;
+        payload?: string;
+        fromUid?: string;
+      }) => {
+        if (disposed) return;
+        if (sig.kind === 'join_request') {
+          try {
+            const p = JSON.parse(sig.payload || '{}') as { displayName?: string; kind?: string };
+            onStatusToast(
+              p.kind === 'speaker_request'
+                ? isBn
+                  ? `${p.displayName || 'একজন দর্শক'} ক্যামেরায় যুক্ত হতে অনুরোধ করেছেন।`
+                  : `${p.displayName || 'A viewer'} requested to join on stage.`
+                : isBn
+                  ? `${p.displayName || 'একজন ইউজার'} রুমে প্রবেশের অনুরোধ করেছেন।`
+                  : `${p.displayName || 'A user'} wants to enter the room.`
+            );
+          } catch {
+            // ignore parse issue
+          }
+          return;
+        }
+
+        if (sig.kind === 'cam_control') {
+          const iAmHost = fbUser.uid === activeLive.hostUid;
+          if (iAmHost || isAdmin) return;
+          try {
+            const p = JSON.parse(sig.payload || '{}') as { camAllowed?: boolean };
+            if (p.camAllowed === false) {
+              setHostCamBlockedMe(true);
+              if (streamRef.current) {
+                streamRef.current.getVideoTracks().forEach((t) => {
+                  t.enabled = false;
+                });
+              }
+              camEnabledRef.current = false;
+              setCamEnabled(false);
+              if (onStageRef.current) void pushPresenceNow(roomId, { camEnabled: false });
+              onStatusToast(
+                isBn ? 'হোস্ট আপনার ক্যামেরা বন্ধ করেছেন।' : 'Host disabled your camera.'
+              );
+            } else {
+              setHostCamBlockedMe(false);
+              onStatusToast(
+                isBn ? 'হোস্ট আপনার ক্যামেরা চালুর অনুমতি দিয়েছেন।' : 'Host allowed your camera.'
+              );
+            }
+          } catch {
+            // ignore parse issue
+          }
+          return;
+        }
+
+        if (sig.kind === 'end_guest_session') {
+          const iAmHost = fbUser.uid === activeLive.hostUid;
+          if (iAmHost) return;
+          setSpeakerRequestStatus('idle');
+          void stopLocalMedia(roomId, false);
+          if (activeMediaEngineRef.current === 'livekit') {
+            void fetchLiveRoomToken(fbUser, {
+              liveId: roomId,
+              displayName: profileRef.current.username || 'Scholar',
+              inviteCode: activeInviteCodeRef.current,
+              role: 'viewer',
+            }).then(({ status, data }) => {
+              if (status === 200 && data.engine === 'livekit' && data.url && data.token) {
+                void connectLiveKitSession({
+                  url: data.url,
+                  token: data.token,
+                  localStream: null,
+                  canPublish: false,
+                });
+              }
+            });
+          }
+          onStatusToast(
+            isBn
+              ? 'হোস্ট আপনার স্পিকার সেশন শেষ করে সোলো লাইভে ফিরেছেন।'
+              : 'Host ended your guest speaking session.'
+          );
+          return;
+        }
+
+        if (sig.kind === 'join_decision') {
+          try {
+            const p = JSON.parse(sig.payload || '{}') as { approved?: boolean };
+            if (p.approved) {
+              setSpeakerRequestStatus('idle');
+              const currentRoom = activeLiveRef.current;
+              if (currentRoom && !onStageRef.current && fbUser.uid !== currentRoom.hostUid) {
+                onStatusToast(
+                  isBn
+                    ? 'হোস্ট অনুমোদন দিয়েছেন! ক্যামেরা ও মাইক যুক্ত হচ্ছে...'
+                    : 'Host approved! Connecting your camera and mic...'
+                );
+                void fetchLiveRoomToken(fbUser, {
+                  liveId: roomId,
+                  displayName: profileRef.current.username || 'Scholar',
+                  inviteCode: activeInviteCodeRef.current,
+                  role: 'publisher',
+                }).then(({ status, data }) => {
+                  if (status === 200 && data.ok) {
+                    void startStageBroadcast(currentRoom, 'camera', false, {
+                      micEnabled: true,
+                      camEnabled: true,
+                      audioDeviceId: preferredDevicesRef.current.audioDeviceId,
+                      videoDeviceId: preferredDevicesRef.current.videoDeviceId,
+                      tokenResp: data,
+                    });
+                  }
+                });
+              }
+            } else {
+              setSpeakerRequestStatus('declined');
+              onStatusToast(
+                isBn ? 'হোস্ট স্পিকার অনুরোধটি গ্রহণ করেননি।' : 'Host declined your join request.'
+              );
+            }
+          } catch {
+            // ignore parse issue
+          }
+        }
+      };
+
       const relay = new RoomMediaRelayClient({
         roomId,
         myUid: fbUser.uid,
@@ -916,18 +1342,24 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
         viewerBootEpoch: bootEpoch,
         onRemoteStreamsChange: setRemoteStreams,
         onPeerStatesChange: setPeerStates,
+        onRoomState: (snap) => {
+          applyRoomState(snap as Parameters<typeof applyRoomState>[0]);
+        },
+        onControlSignal: handleControlSignal,
         onRelayNeeded: () => {
-          if (!disposed) {
+          if (!disposed && activeMediaEngineRef.current !== 'livekit') {
+            relay.unlockAudio();
             setRelayActive(true);
             relay.setEnabled(true);
           }
         },
         onKicked: () => {
-          void stopLocalMedia(roomId, false);
+          void stopLocalMedia(roomId, true);
+          setActiveLiveId(null);
           onStatusToast(
             isBn
-              ? 'হোস্ট/অ্যাডমিন আপনাকে স্টেজ থেকে সরিয়েছেন।'
-              : 'Removed from live stage by host/admin.'
+              ? 'হোস্ট/অ্যাডমিন আপনাকে রুম থেকে সরিয়ে দিয়েছেন।'
+              : 'Removed from live room by host/admin.'
           );
         },
         onMuteControl: (muted, scope) => {
@@ -972,7 +1404,11 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
         },
       });
       rtcManagerRef.current = mgr;
-      if (streamRef.current && stageEpochRef.current > 0) {
+      if (
+        activeMediaEngineRef.current !== 'livekit' &&
+        streamRef.current &&
+        stageEpochRef.current > 0
+      ) {
         mgr.setLocalBroadcast(streamRef.current, stageEpochRef.current);
       }
 
@@ -993,30 +1429,8 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
       es.addEventListener('room_state', (ev) => {
         if (disposed) return;
         try {
-          const data = JSON.parse((ev as MessageEvent).data) as {
-            viewers?: SocialLiveViewer[];
-            participants?: SocialLiveStageParticipant[];
-            guestsMutedByHost?: boolean;
-          };
-          if (Array.isArray(data.viewers)) setViewers(data.viewers);
-          if (Array.isArray(data.participants)) setStageParticipants(data.participants);
-          if (typeof data.guestsMutedByHost === 'boolean') {
-            setGuestsMutedByHost(data.guestsMutedByHost);
-            if (fbUser.uid !== activeLive.hostUid && !isAdmin) {
-              if (data.guestsMutedByHost) {
-                setHostMutedMe(true);
-                if (streamRef.current) {
-                  streamRef.current.getAudioTracks().forEach((t) => {
-                    t.enabled = false;
-                  });
-                }
-                micEnabledRef.current = false;
-                setMicEnabled(false);
-              } else if (guestsMutedByHostRef.current) {
-                setHostMutedMe(false);
-              }
-            }
-          }
+          const data = JSON.parse((ev as MessageEvent).data) as Parameters<typeof applyRoomState>[0];
+          applyRoomState(data);
         } catch {
           // ignore malformed SSE frame
         }
@@ -1025,8 +1439,18 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
       es.addEventListener('signal', (ev) => {
         if (disposed) return;
         try {
-          const sig = JSON.parse((ev as MessageEvent).data);
-          void mgr.handleIncomingSignal(sig);
+          const sig = JSON.parse((ev as MessageEvent).data) as {
+            kind: string;
+            payload?: string;
+            fromUid?: string;
+          };
+
+          if (activeMediaEngineRef.current !== 'livekit') {
+            // Route through LiveRtcMeshManager so WebSocket & SSE signals deduplicate cleanly
+            void mgr.handleIncomingSignal(sig as Parameters<typeof mgr.handleIncomingSignal>[0]);
+          } else {
+            handleControlSignal(sig);
+          }
         } catch {
           // ignore malformed signal frame
         }
@@ -1035,7 +1459,8 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
       es.addEventListener('live_ended', () => {
         if (disposed) return;
         if (recordedLiveIdRef.current !== roomId) {
-          void stopLocalMedia(roomId, false);
+          void stopLocalMedia(roomId, true);
+          onStatusToast(isBn ? 'লাইভ সেশনটি শেষ হয়েছে।' : 'Live session has ended.');
         }
       });
 
@@ -1047,7 +1472,7 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
 
       // Periodically nudge syncPeers so dropped/early hello signals auto-retry every ~8s
       retrySyncTimer = window.setInterval(() => {
-        if (disposed || !rtcManagerRef.current) return;
+        if (disposed || !rtcManagerRef.current || activeMediaEngineRef.current === 'livekit') return;
         const vList = viewersRef.current;
         const sList = stageParticipantsRef.current;
         const peerUids = new Set<string>();
@@ -1088,7 +1513,10 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
     Object.values(remoteStreams).forEach((st) => {
       rec.attachAudioStream(st);
     });
-  }, [remoteStreams]);
+    liveKitTiles.forEach((tile) => {
+      if (tile.stream) rec.attachAudioStream(tile.stream);
+    });
+  }, [remoteStreams, liveKitTiles]);
 
   const activeViewers = useMemo(
     () => viewers.filter((v) => nowTick - v.lastHeartbeatAt < 90_000),
@@ -1100,8 +1528,9 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
     [stageParticipants, nowTick]
   );
 
-  // Sync WebRTC connections whenever active viewers, active stage speakers, or local broadcast changes
+  // Sync WebRTC connections whenever active viewers, active stage speakers, or local broadcast changes (WebRTC fallback mode)
   useEffect(() => {
+    if (activeMediaEngine === 'livekit') return;
     const mgr = rtcManagerRef.current;
     if (!mgr || !activeLive || activeLive.status !== 'live') return;
     mgr.setLocalBroadcast(onStage ? localStreamState : null, onStage ? stageEpoch : 0);
@@ -1117,10 +1546,20 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
         sessionEpoch: p.sessionEpoch,
       })),
     });
-  }, [activeLive?.id, activeLive?.status, onStage, localStreamState, stageEpoch, activeViewers, activeStageParticipants]);
+  }, [
+    activeMediaEngine,
+    activeLive?.id,
+    activeLive?.status,
+    onStage,
+    localStreamState,
+    stageEpoch,
+    activeViewers,
+    activeStageParticipants,
+  ]);
 
-  // Auto-enable Cloud WebSocket Media Relay if any remote speaker stays unconnected > 8s across symmetric NAT
+  // Auto-enable Cloud WebSocket Media Relay if any remote speaker stays unconnected > 5s across symmetric NAT
   useEffect(() => {
+    if (activeMediaEngine === 'livekit') return;
     if (!activeLive || activeLive.status !== 'live' || !fbUser) return;
     const remoteSpeakers = activeStageParticipants.filter((p) => p.uid !== fbUser.uid);
     const stalledPeers = remoteSpeakers.filter((p) => {
@@ -1134,6 +1573,7 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
 
     const failedNow = stalledPeers.filter((p) => peerStates[p.uid] === 'failed');
     if (failedNow.length > 0) {
+      relayRef.current?.unlockAudio();
       setRelayActive(true);
       relayRef.current?.setEnabled(true);
       failedNow.forEach((p) => rtcManagerRef.current?.requestMediaRelay(p.uid));
@@ -1141,20 +1581,30 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
     }
 
     const timer = window.setTimeout(() => {
+      relayRef.current?.unlockAudio();
       setRelayActive(true);
       relayRef.current?.setEnabled(true);
       stalledPeers.forEach((p) => rtcManagerRef.current?.requestMediaRelay(p.uid));
-    }, 8000);
+    }, 5000);
     return () => window.clearTimeout(timer);
-  }, [activeLive?.id, activeLive?.status, fbUser?.uid, activeStageParticipants, peerStates, remoteStreams]);
+  }, [
+    activeMediaEngine,
+    activeLive?.id,
+    activeLive?.status,
+    fbUser?.uid,
+    activeStageParticipants,
+    peerStates,
+    remoteStreams,
+  ]);
 
-  // Keep Cloud Relay outgoing media & receiver mute in sync
+  // Keep Cloud Relay outgoing media & receiver mute in sync (only when WebRTC fallback relay is active)
   useEffect(() => {
+    if (activeMediaEngine === 'livekit') return;
     relayRef.current?.updateOutgoingMedia(onStage ? localStreamState : null, {
       sendAudio: Boolean(onStage && localStreamState && micEnabled),
       sendVideo: Boolean(onStage && localStreamState && camEnabled && stageMode !== 'audio'),
     });
-  }, [onStage, localStreamState, micEnabled, camEnabled, stageMode, relayActive]);
+  }, [activeMediaEngine, onStage, localStreamState, micEnabled, camEnabled, stageMode, relayActive]);
 
   useEffect(() => {
     relayRef.current?.setMuted(viewerAudioMuted);
@@ -1171,8 +1621,10 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
 
   const acquireUserStream = async (
     requestedMode: SocialLiveMode,
-    facing: 'user' | 'environment'
+    facing: 'user' | 'environment',
+    devicePrefs?: { audioDeviceId?: string; videoDeviceId?: string }
   ): Promise<{ stream: MediaStream; actualMode: SocialLiveMode; notice: string | null }> => {
+    const audioConstraint = buildAudioConstraints(devicePrefs?.audioDeviceId);
     if (requestedMode === 'screen' && navigator.mediaDevices.getDisplayMedia) {
       const display = await navigator.mediaDevices.getDisplayMedia({
         video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 24, max: 30 } },
@@ -1181,7 +1633,7 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
       if (display.getAudioTracks().length === 0) {
         try {
           const mic = await navigator.mediaDevices.getUserMedia({
-            audio: AUDIO_CONSTRAINTS,
+            audio: audioConstraint,
             video: false,
           });
           mic.getAudioTracks().forEach((t) => display.addTrack(t));
@@ -1194,7 +1646,7 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
 
     if (requestedMode === 'audio') {
       const audioStream = await navigator.mediaDevices.getUserMedia({
-        audio: AUDIO_CONSTRAINTS,
+        audio: audioConstraint,
         video: false,
       });
       return { stream: audioStream, actualMode: 'audio', notice: null };
@@ -1203,8 +1655,8 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
     // Camera + Audio with echo cancellation and graceful fallbacks
     try {
       const camStream = await navigator.mediaDevices.getUserMedia({
-        video: buildVideoConstraints(facing),
-        audio: AUDIO_CONSTRAINTS,
+        video: buildVideoConstraints(facing, devicePrefs?.videoDeviceId),
+        audio: audioConstraint,
       });
       return { stream: camStream, actualMode: 'camera', notice: null };
     } catch (err) {
@@ -1241,7 +1693,14 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
   const startStageBroadcast = async (
     targetLive: SocialLiveSession,
     mode: SocialLiveMode,
-    startRecordingIfHost: boolean
+    startRecordingIfHost: boolean,
+    opts?: {
+      micEnabled?: boolean;
+      camEnabled?: boolean;
+      audioDeviceId?: string;
+      videoDeviceId?: string;
+      tokenResp?: LiveTokenResponse | null;
+    }
   ) => {
     if (!fbUser) {
       onRequestSignIn();
@@ -1263,7 +1722,10 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
     }
 
     try {
-      const { stream, actualMode, notice } = await acquireUserStream(mode, facingMode);
+      const { stream, actualMode, notice } = await acquireUserStream(mode, facingMode, {
+        audioDeviceId: opts?.audioDeviceId,
+        videoDeviceId: opts?.videoDeviceId,
+      });
       if (notice) setMediaNotice(notice);
 
       // Stop old tracks if any
@@ -1274,13 +1736,19 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
       const epoch = Date.now();
       const isGuestJoiningMuted =
         fbUser.uid !== targetLive.hostUid && !isAdmin && guestsMutedByHostRef.current;
+      const desiredCam = opts?.camEnabled ?? true;
+      const desiredMic = isGuestJoiningMuted ? false : (opts?.micEnabled ?? true);
+
+      stream.getVideoTracks().forEach((t) => {
+        t.enabled = desiredCam;
+      });
+      stream.getAudioTracks().forEach((t) => {
+        t.enabled = desiredMic;
+      });
+
       const hasCam = stream.getVideoTracks().some((t) => t.enabled && t.readyState !== 'ended');
-      const hasMicRaw = stream.getAudioTracks().some((t) => t.enabled && t.readyState !== 'ended');
-      const hasMic = isGuestJoiningMuted ? false : hasMicRaw;
+      const hasMic = stream.getAudioTracks().some((t) => t.enabled && t.readyState !== 'ended');
       if (isGuestJoiningMuted) {
-        stream.getAudioTracks().forEach((t) => {
-          t.enabled = false;
-        });
         setHostMutedMe(true);
         onStatusToast(
           isBn
@@ -1323,8 +1791,31 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
         joinedAt: epoch,
       });
 
-      rtcManagerRef.current?.setLocalBroadcast(stream, epoch);
-      if (rtcManagerRef.current) {
+      // Ensure secure room token + LiveKit SFU when server configures LIVEKIT_* credentials
+      let resolvedToken = opts?.tokenResp || null;
+      if (!resolvedToken) {
+        const tokRes = await fetchLiveRoomToken(fbUser, {
+          liveId: targetLive.id,
+          displayName: profileRef.current.username || 'Scholar',
+          inviteCode: activeInviteCodeRef.current,
+          role: 'publisher',
+        });
+        if (tokRes.status === 200 && tokRes.data.ok) {
+          resolvedToken = tokRes.data;
+        }
+      }
+
+      if (resolvedToken?.engine === 'livekit' && resolvedToken.url && resolvedToken.token) {
+        await connectLiveKitSession({
+          url: resolvedToken.url,
+          token: resolvedToken.token,
+          localStream: stream,
+          canPublish: true,
+        });
+      } else if (rtcManagerRef.current) {
+        activeMediaEngineRef.current = 'webrtc_relay';
+        setActiveMediaEngine('webrtc_relay');
+        rtcManagerRef.current.setLocalBroadcast(stream, epoch);
         const peerUids = new Set<string>();
         viewersRef.current.forEach((v) => peerUids.add(v.uid));
         stageParticipantsRef.current.forEach((p) => peerUids.add(p.uid));
@@ -1591,6 +2082,229 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
     }
   }, [activeLive?.id, activeLive?.status, finalizeRecordingAndPostToFeed]);
 
+  const generateInviteCode = () =>
+    Math.random().toString(36).substring(2, 8).toUpperCase();
+
+  const enterApprovedRoom = useCallback(
+    async (session: SocialLiveSession, payload: PreJoinConfirmationPayload) => {
+      if (!fbUser) {
+        onRequestSignIn();
+        return;
+      }
+      handleUnlockAudio();
+      activeInviteCodeRef.current = payload.inviteCode;
+      preferredDevicesRef.current = {
+        audioDeviceId: payload.audioDeviceId,
+        videoDeviceId: payload.videoDeviceId,
+      };
+
+      const tokRes = await fetchLiveRoomToken(fbUser, {
+        liveId: session.id,
+        displayName: myProfile.username || fbUser.displayName || 'Scholar',
+        inviteCode: payload.inviteCode,
+        role: payload.joinAsViewerOnly ? 'viewer' : 'publisher',
+      });
+
+      if (tokRes.status !== 200 || !tokRes.data.ok) {
+        const errCode = tokRes.data.error || 'ACCESS_DENIED';
+        onStatusToast(
+          errCode === 'PRIVATE_ROOM_INVITE_REQUIRED'
+            ? isBn
+              ? 'সঠিক প্রাইভেট ইনভাইট কোড প্রয়োজন।'
+              : 'Valid private room invite code required.'
+            : errCode === 'HOST_APPROVAL_REQUIRED'
+              ? isBn
+                ? 'এই রুমে প্রবেশের জন্য হোস্টের অনুমোদন প্রয়োজন।'
+                : 'Host approval is required to enter this room.'
+              : errCode === 'ROOM_CAPACITY_REACHED'
+                ? isBn
+                  ? 'রুমের ধারণক্ষমতা পূর্ণ হয়েছে।'
+                  : 'Room capacity has been reached.'
+                : isBn
+                  ? 'রুমে প্রবেশ করা যায়নি।'
+                  : `Could not enter room (${errCode}).`
+        );
+        return;
+      }
+
+      const data = tokRes.data;
+      if (data.roomConfig) setRoomServerConfig(data.roomConfig);
+      if (Array.isArray(data.waitingRequests)) setWaitingRequests(data.waitingRequests);
+      if (Array.isArray(data.forcedMutedUids)) setForcedMutedUids(data.forcedMutedUids);
+      if (Array.isArray(data.forcedCamOffUids)) setForcedCamOffUids(data.forcedCamOffUids);
+      if (data.spotlightUid !== undefined) setSpotlightUid(data.spotlightUid);
+      if (typeof data.liveKitConfigured === 'boolean') {
+        setLiveKitServerConfigured(data.liveKitConfigured);
+      }
+
+      authorizedLiveIdRef.current = session.id;
+      setSpeakerRequestStatus('idle');
+      setJustPostedToFeed(false);
+      setActiveLiveId(session.id);
+
+      const isHost = fbUser.uid === session.hostUid;
+
+      if (payload.joinAsViewerOnly && !isHost) {
+        if (data.engine === 'livekit' && data.url && data.token) {
+          await connectLiveKitSession({
+            url: data.url,
+            token: data.token,
+            localStream: null,
+            canPublish: false,
+          });
+        } else {
+          activeMediaEngineRef.current = 'webrtc_relay';
+          setActiveMediaEngine('webrtc_relay');
+        }
+        return;
+      }
+
+      const chosenMode: SocialLiveMode =
+        session.mode === 'screen'
+          ? 'screen'
+          : !payload.camEnabled && session.mode === 'audio'
+            ? 'audio'
+            : 'camera';
+
+      await startStageBroadcast(session, chosenMode, isHost, {
+        micEnabled: payload.micEnabled,
+        camEnabled: payload.camEnabled && chosenMode !== 'audio',
+        audioDeviceId: payload.audioDeviceId,
+        videoDeviceId: payload.videoDeviceId,
+        tokenResp: data,
+      });
+    },
+    [
+      connectLiveKitSession,
+      fbUser,
+      handleUnlockAudio,
+      isBn,
+      myProfile.username,
+      onRequestSignIn,
+      onStatusToast,
+    ]
+  );
+
+  // Waiting Room live SSE watcher so host approval admits user instantly
+  useEffect(() => {
+    if (!waitingRoomState || waitingRoomState.status !== 'waiting' || !fbUser) return;
+    const targetSession = waitingRoomState.session;
+    const targetPayload = waitingRoomState.payload;
+    let disposed = false;
+
+    const params = new URLSearchParams({
+      liveId: targetSession.id,
+      uid: fbUser.uid,
+      name: myProfile.username || fbUser.displayName || 'Scholar',
+      avatar: myProfile.avatarUrl || '',
+    });
+    const es = new EventSource(`/api/live/events?${params.toString()}`);
+
+    es.addEventListener('room_state', (ev) => {
+      if (disposed) return;
+      try {
+        const data = JSON.parse((ev as MessageEvent).data) as { approvedUids?: string[] };
+        if (Array.isArray(data.approvedUids) && data.approvedUids.includes(fbUser.uid)) {
+          setWaitingRoomState(null);
+          void enterApprovedRoom(targetSession, targetPayload);
+        }
+      } catch {
+        // ignore parse failure
+      }
+    });
+
+    es.addEventListener('signal', (ev) => {
+      if (disposed) return;
+      try {
+        const sig = JSON.parse((ev as MessageEvent).data) as { kind?: string; payload?: string };
+        if (sig.kind === 'join_decision') {
+          const p = JSON.parse(sig.payload || '{}') as { approved?: boolean };
+          if (p.approved) {
+            setWaitingRoomState(null);
+            void enterApprovedRoom(targetSession, targetPayload);
+          } else {
+            setWaitingRoomState((prev) =>
+              prev ? { ...prev, status: 'rejected' } : null
+            );
+          }
+        }
+      } catch {
+        // ignore parse failure
+      }
+    });
+
+    es.addEventListener('live_ended', () => {
+      if (disposed) return;
+      setWaitingRoomState(null);
+      onStatusToast(isBn ? 'লাইভ সেশনটি শেষ হয়েছে।' : 'Live session has ended.');
+    });
+
+    return () => {
+      disposed = true;
+      es.close();
+    };
+  }, [waitingRoomState, fbUser, myProfile.username, myProfile.avatarUrl, enterApprovedRoom, isBn, onStatusToast]);
+
+  const handlePreJoinConfirm = async (payload: PreJoinConfirmationPayload) => {
+    const targetSession = pendingJoinSession;
+    if (!targetSession) return;
+    if (!fbUser) {
+      onRequestSignIn();
+      return;
+    }
+    setPendingJoinSession(null);
+
+    if (payload.inviteCode) {
+      setRoomInviteCodes((prev) => ({ ...prev, [targetSession.id]: payload.inviteCode }));
+    }
+
+    const joinRes = await postLiveJoinRequest(fbUser, {
+      liveId: targetSession.id,
+      displayName: myProfile.username || fbUser.displayName || 'Scholar',
+      avatarUrl: myProfile.avatarUrl || '',
+      inviteCode: payload.inviteCode,
+      kind: 'join',
+    });
+
+    if (joinRes.status === 403) {
+      const errCode = joinRes.data.error || 'FORBIDDEN';
+      onStatusToast(
+        errCode === 'INVALID_INVITE_CODE'
+          ? isBn
+            ? 'ইনভাইট কোডটি সঠিক নয়!'
+            : 'Invalid invite code for this private room!'
+          : errCode === 'REQUEST_DECLINED'
+            ? isBn
+              ? 'হোস্ট আপনার জয়েন রিকোয়েস্ট বাতিল করেছেন।'
+              : 'Your join request was declined by the host.'
+            : isBn
+              ? 'রুমে প্রবেশের অনুমতি নেই।'
+              : 'Permission denied for this room.'
+      );
+      return;
+    }
+
+    if (joinRes.status === 429) {
+      onStatusToast(
+        isBn
+          ? 'রুমটি পূর্ণ হয়ে গেছে। পরে আবার চেষ্টা করুন।'
+          : 'This room has reached maximum participant capacity.'
+      );
+      return;
+    }
+
+    if (joinRes.data.status === 'waiting') {
+      setWaitingRoomState({
+        session: targetSession,
+        payload,
+        status: 'waiting',
+      });
+      return;
+    }
+
+    await enterApprovedRoom(targetSession, payload);
+  };
+
   const handleStartLive = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!fbUser) {
@@ -1602,6 +2316,17 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
       setStartError(isBn ? 'লাইভ সেশনের শিরোনাম লিখুন।' : 'Please enter a live session title.');
       return;
     }
+    const effectiveVisibility: 'public' | 'private' =
+      liveRoomType === 'coaching' ? liveVisibility : liveVisibility;
+    const effectiveCode =
+      effectiveVisibility === 'private'
+        ? (liveInviteCode.trim() || generateInviteCode()).slice(0, 64)
+        : '';
+    const effectiveMax =
+      liveRoomType === 'coaching'
+        ? 2
+        : Math.min(30, Math.max(2, Math.round(liveMaxParticipants || 16)));
+
     handleUnlockAudio();
     setStarting(true);
     setStartError(null);
@@ -1611,20 +2336,59 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
         description: liveDesc.trim(),
         topic: liveTopic,
         mode: liveMode,
+        roomType: liveRoomType,
+        visibility: effectiveVisibility,
+        approvalRequired: liveApprovalRequired,
+        hasPasscode: Boolean(effectiveCode),
+        coachInfo: liveCoachInfo.trim(),
+        maxParticipants: effectiveMax,
       });
+
+      if (effectiveCode) {
+        setRoomInviteCodes((prev) => ({ ...prev, [liveId]: effectiveCode }));
+      }
+      activeInviteCodeRef.current = effectiveCode;
+
+      await postLiveRoomConfigure(fbUser, {
+        liveId,
+        roomType: liveRoomType,
+        visibility: effectiveVisibility,
+        approvalRequired: liveApprovalRequired,
+        inviteCode: effectiveCode,
+        coachInfo: liveCoachInfo.trim(),
+        maxParticipants: effectiveMax,
+      });
+
+      const tokRes = await fetchLiveRoomToken(fbUser, {
+        liveId,
+        displayName: myProfile.username || fbUser.displayName || 'Scholar',
+        inviteCode: effectiveCode,
+        role: 'publisher',
+      });
+
+      if (tokRes.status === 200 && tokRes.data.roomConfig) {
+        setRoomServerConfig(tokRes.data.roomConfig);
+      }
+
+      authorizedLiveIdRef.current = liveId;
       setGoLiveOpen(false);
       setLiveTitle('');
       setLiveDesc('');
+      setLiveInviteCode('');
+      setLiveCoachInfo('');
       setJustPostedToFeed(false);
       setRecordingState('idle');
       setRecordingError(null);
       endingHandledRef.current = null;
+      setRightPanelTab(liveRoomType === 'group' ? 'manage' : 'chat');
       setActiveLiveId(liveId);
+
       onStatusToast(
         isBn
-          ? 'আপনার লাইভ রুম চালু হয়েছে! সবাই এখন দেখতে ও যোগ দিতে পারবে।'
-          : 'Your Live Room is live! Everyone can watch and join.'
+          ? 'আপনার লাইভ রুম চালু হয়েছে! ইনভাইট লিংক শেয়ার করে অন্যদের আমন্ত্রণ জানান।'
+          : 'Your Live Room is active! Share your invite link to bring participants in.'
       );
+
       const syntheticSession: SocialLiveSession = {
         id: liveId,
         hostUid: fbUser.uid,
@@ -1634,6 +2398,12 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
         description: liveDesc.trim(),
         topic: liveTopic,
         mode: liveMode,
+        roomType: liveRoomType,
+        visibility: effectiveVisibility,
+        approvalRequired: liveApprovalRequired,
+        hasPasscode: Boolean(effectiveCode),
+        coachInfo: liveCoachInfo.trim(),
+        maxParticipants: effectiveMax,
         status: 'live',
         reactionsCount: 0,
         peakViewers: 1,
@@ -1642,7 +2412,9 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
         endedAt: 0,
         updatedAt: Date.now(),
       };
-      void startStageBroadcast(syntheticSession, liveMode, true);
+      void startStageBroadcast(syntheticSession, liveMode, true, {
+        tokenResp: tokRes.status === 200 ? tokRes.data : null,
+      });
     } catch (err) {
       setStartError(err instanceof Error ? err.message : 'Could not start live room.');
     } finally {
@@ -1668,6 +2440,163 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
       } catch {
         // ignore fallback relay error
       }
+    }
+  };
+
+  const handleHostModerate = async (
+    action:
+      | 'approve'
+      | 'reject'
+      | 'mute_one'
+      | 'unmute_one'
+      | 'mute_all'
+      | 'unmute_all'
+      | 'cam_off'
+      | 'cam_allow'
+      | 'kick'
+      | 'end_guest_turn'
+      | 'spotlight'
+      | 'end_room',
+    targetUid?: string
+  ) => {
+    if (!activeLive || !fbUser) return;
+    if (action === 'end_room') {
+      await handleEndLive(activeLive);
+      return;
+    }
+
+    const res = await postLiveModerateAction(fbUser, {
+      liveId: activeLive.id,
+      action,
+      targetUid,
+    });
+
+    if (res.status === 200 && res.data.ok) {
+      if (Array.isArray(res.data.waitingRequests)) setWaitingRequests(res.data.waitingRequests);
+      if (Array.isArray(res.data.forcedMutedUids)) setForcedMutedUids(res.data.forcedMutedUids);
+      if (Array.isArray(res.data.forcedCamOffUids)) setForcedCamOffUids(res.data.forcedCamOffUids);
+      if (res.data.spotlightUid !== undefined) setSpotlightUid(res.data.spotlightUid);
+      if (action === 'mute_all') setGuestsMutedByHost(true);
+      if (action === 'unmute_all') setGuestsMutedByHost(false);
+    }
+
+    // Mirror control over P2P mesh fallback manager if needed
+    if (action === 'mute_all') {
+      rtcManagerRef.current?.sendMuteControl(true, undefined, activeLive.hostUid);
+      onStatusToast(isBn ? 'সকল অতিথিকে মিউট করা হয়েছে।' : 'All guests muted.');
+    } else if (action === 'unmute_all') {
+      rtcManagerRef.current?.sendMuteControl(false, undefined, activeLive.hostUid);
+      onStatusToast(isBn ? 'সকল অতিথিকে আনমিউটের অনুমতি দেওয়া হয়েছে।' : 'Guests allowed to unmute.');
+    } else if (action === 'mute_one' && targetUid) {
+      rtcManagerRef.current?.sendMuteControl(true, targetUid, activeLive.hostUid);
+      onStatusToast(isBn ? 'অতিথিকে মিউট করা হয়েছে।' : 'Participant muted.');
+    } else if (action === 'unmute_one' && targetUid) {
+      rtcManagerRef.current?.sendMuteControl(false, targetUid, activeLive.hostUid);
+      onStatusToast(isBn ? 'আনমিউটের অনুমতি দেওয়া হয়েছে।' : 'Participant allowed to unmute.');
+    } else if (action === 'cam_off' && targetUid) {
+      onStatusToast(isBn ? 'অতিথির ক্যামেরা বন্ধ করা হয়েছে।' : 'Participant camera disabled.');
+    } else if (action === 'cam_allow' && targetUid) {
+      onStatusToast(isBn ? 'ক্যামেরা চালুর অনুমতি দেওয়া হয়েছে।' : 'Participant camera allowed.');
+    } else if (action === 'approve') {
+      onStatusToast(isBn ? 'অংশগ্রহণকারী অনুমোদিত হয়েছে।' : 'Join request approved.');
+    } else if (action === 'reject') {
+      onStatusToast(isBn ? 'অনুরোধ বাতিল করা হয়েছে।' : 'Join request declined.');
+    } else if (action === 'kick' && targetUid) {
+      rtcManagerRef.current?.sendKick(targetUid);
+      void postLiveLeaveRelay(activeLive.id, targetUid, true);
+      onStatusToast(isBn ? 'রুম থেকে সরানো হয়েছে।' : 'Participant removed.');
+    } else if (action === 'end_guest_turn') {
+      onStatusToast(isBn ? 'গেস্ট স্পিকার সেশন শেষ করে সোলো মোডে ফেরানো হয়েছে।' : 'Returned room to solo broadcast.');
+    }
+  };
+
+  const handleRequestToJoinSpeaker = async () => {
+    if (!activeLive) return;
+    if (!fbUser) {
+      onRequestSignIn();
+      return;
+    }
+    setSpeakerRequestStatus('pending');
+    const res = await postLiveJoinRequest(fbUser, {
+      liveId: activeLive.id,
+      displayName: myProfile.username || fbUser.displayName || 'Scholar',
+      avatarUrl: myProfile.avatarUrl || '',
+      inviteCode: activeInviteCodeRef.current,
+      kind: 'speaker_request',
+    });
+
+    if (res.status === 200 && res.data.status === 'approved') {
+      setSpeakerRequestStatus('idle');
+      await startStageBroadcast(activeLive, 'camera', false, {
+        audioDeviceId: preferredDevicesRef.current.audioDeviceId,
+        videoDeviceId: preferredDevicesRef.current.videoDeviceId,
+      });
+    } else if (res.status === 403) {
+      setSpeakerRequestStatus('declined');
+      onStatusToast(isBn ? 'এই অনুরোধটি অনুমোদিত হয়নি।' : 'Request could not be sent.');
+    } else {
+      onStatusToast(
+        isBn
+          ? 'হোস্টের কাছে ক্যামেরায় যুক্ত হওয়ার অনুরোধ পাঠানো হয়েছে!'
+          : 'Join request sent to the Host!'
+      );
+    }
+  };
+
+  const handleJoinByCodeSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const raw = joinLookupInput.trim();
+    if (!raw) return;
+
+    let parsedId = raw;
+    let parsedCode = joinCodeInput.trim();
+    if (raw.includes('http://') || raw.includes('https://') || raw.includes('live=')) {
+      try {
+        const u = new URL(raw.startsWith('http') ? raw : `https://zihnora.app/${raw.replace(/^\?/, '?')}`);
+        const lParam = u.searchParams.get('live');
+        const cParam = u.searchParams.get('code');
+        if (lParam) parsedId = lParam.trim();
+        if (cParam && !parsedCode) parsedCode = cParam.trim();
+      } catch {
+        // Fallback: use trimmed string as room ID
+      }
+    }
+
+    const match = lives.find((l) => l.id === parsedId);
+    if (match) {
+      requestSessionJoinEntry(match, parsedCode);
+      setJoinLookupInput('');
+      setJoinCodeInput('');
+      return;
+    }
+
+    // Allow joining private/unlisted room by ID + code even before Firestore listing catches up
+    if (/^[a-zA-Z0-9_-]{4,128}$/.test(parsedId)) {
+      const syntheticPrivate: SocialLiveSession = {
+        id: parsedId,
+        hostUid: '',
+        hostName: 'Host',
+        hostAvatar: '',
+        title: parsedId,
+        description: '',
+        topic: 'Live Room',
+        mode: 'camera',
+        roomType: 'group',
+        visibility: parsedCode ? 'private' : 'public',
+        hasPasscode: Boolean(parsedCode),
+        status: 'live',
+        reactionsCount: 0,
+        peakViewers: 1,
+        moderationStatus: 'active',
+        startedAt: Date.now(),
+        endedAt: 0,
+        updatedAt: Date.now(),
+      };
+      requestSessionJoinEntry(syntheticPrivate, parsedCode);
+      setJoinLookupInput('');
+      setJoinCodeInput('');
+    } else {
+      onStatusToast(isBn ? 'সঠিক রুম আইডি বা ইনভাইট লিংক দিন।' : 'Enter a valid Room ID or Invite Link.');
     }
   };
 
@@ -1730,38 +2659,27 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
   };
 
   const handleMuteAllGuests = () => {
-    if (!activeLive) return;
-    const nextMuted = !guestsMutedByHost;
-    setGuestsMutedByHost(nextMuted);
-    rtcManagerRef.current?.sendMuteControl(nextMuted, undefined, activeLive.hostUid);
-    onStatusToast(
-      nextMuted
-        ? isBn
-          ? 'সকল অতিথিকে মিউট করা হয়েছে।'
-          : 'All guests muted.'
-        : isBn
-          ? 'অতিথিদের মাইক চালুর অনুমতি দেওয়া হয়েছে।'
-          : 'Guests can now unmute their mics.'
-    );
+    void handleHostModerate(guestsMutedByHost ? 'unmute_all' : 'mute_all');
   };
 
   const handleToggleGuestMute = (targetUid: string, currentlyMicOn: boolean) => {
-    if (!activeLive) return;
-    rtcManagerRef.current?.sendMuteControl(currentlyMicOn, targetUid, activeLive.hostUid);
-    onStatusToast(
-      currentlyMicOn
-        ? isBn
-          ? 'অতিথিকে মিউট করা হয়েছে।'
-          : 'Guest muted.'
-        : isBn
-          ? 'অতিথিকে আনমিউটের অনুমতি দেওয়া হয়েছে।'
-          : 'Guest allowed to unmute.'
-    );
+    void handleHostModerate(currentlyMicOn ? 'mute_one' : 'unmute_one', targetUid);
+  };
+
+  const handleToggleGuestCam = (targetUid: string, currentlyCamOn: boolean) => {
+    void handleHostModerate(currentlyCamOn ? 'cam_off' : 'cam_allow', targetUid);
   };
 
   const toggleCam = () => {
     if (!streamRef.current || !activeLive) return;
+    const isHostOrAdmin = fbUser?.uid === activeLive.hostUid || isAdmin;
     const next = !camEnabled;
+    if (next && hostCamBlockedMeRef.current && !isHostOrAdmin) {
+      onStatusToast(
+        isBn ? 'হোস্ট আপাতত আপনার ক্যামেরা বন্ধ রেখেছেন।' : 'Host currently disabled your camera.'
+      );
+      return;
+    }
     streamRef.current.getVideoTracks().forEach((t) => {
       t.enabled = next;
     });
@@ -1794,9 +2712,12 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
       setLocalStreamState(combined);
       setFacingMode(nextFacing);
 
-      if (rtcManagerRef.current) {
+      if (activeMediaEngineRef.current === 'livekit' && liveKitAdapterRef.current) {
+        await liveKitAdapterRef.current.syncLocalStreamTracks(combined);
+      } else if (rtcManagerRef.current) {
         await rtcManagerRef.current.replaceLocalTrack('video', newVideoTrack);
       }
+      void pushPresenceNow(activeLive.id, { camEnabled: camEnabledRef.current });
     } catch (err) {
       onStatusToast(describeMediaError(err, isBn));
     } finally {
@@ -1806,13 +2727,32 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
 
   const handleKickParticipant = (targetUid: string) => {
     if (!activeLive) return;
-    rtcManagerRef.current?.sendKick(targetUid);
-    void postLiveLeaveRelay(activeLive.id, targetUid, true);
-    onStatusToast(isBn ? 'অতিথিকে স্টেজ থেকে সরানো হয়েছে।' : 'Guest removed from stage.');
+    const rType = roomServerConfig?.roomType || activeLive.roomType || 'group';
+    void handleHostModerate(rType === 'solo_qa' ? 'end_guest_turn' : 'kick', targetUid);
   };
 
   const handleReconnect = () => {
     handleUnlockAudio();
+    if (activeMediaEngineRef.current === 'livekit' && activeLive && fbUser) {
+      void fetchLiveRoomToken(fbUser, {
+        liveId: activeLive.id,
+        displayName: myProfile.username || fbUser.displayName || 'Scholar',
+        inviteCode: activeInviteCodeRef.current,
+        role: onStage ? 'publisher' : 'viewer',
+      }).then(({ status, data }) => {
+        if (status === 200 && data.engine === 'livekit' && data.url && data.token) {
+          void connectLiveKitSession({
+            url: data.url,
+            token: data.token,
+            localStream: onStage ? localStreamState : null,
+            canPublish: onStage,
+          });
+        }
+      });
+      onStatusToast(isBn ? 'লাইভকিট সংযোগ রিলোড হচ্ছে...' : 'Reconnecting SFU live stream...');
+      return;
+    }
+
     if (!rtcManagerRef.current) return;
     const peerUids = new Set<string>();
     activeViewers.forEach((v) => peerUids.add(v.uid));
@@ -1836,10 +2776,18 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
     const isHost = Boolean(fbUser && activeLive.hostUid === fbUser.uid);
     const canManage = isHost || isAdmin;
     const isLiveNow = activeLive.status === 'live';
+    const effectiveRoomType: SocialLiveRoomType =
+      roomServerConfig?.roomType || activeLive.roomType || 'group';
+    const effectiveVisibility = roomServerConfig?.visibility || activeLive.visibility || 'public';
+    const activeRoomCode = roomInviteCodes[activeLive.id] || activeInviteCodeRef.current || '';
 
-    const stageList = [...activeStageParticipants];
-    if (onStage && fbUser && !stageList.some((p) => p.uid === fbUser.uid)) {
-      stageList.unshift({
+    // Merge SSE presence participants + local user + any remote LiveKit participants so every user ALWAYS renders a tile!
+    const stageMap = new Map<string, SocialLiveStageParticipant>();
+    for (const p of activeStageParticipants) {
+      stageMap.set(p.uid, p);
+    }
+    if (onStage && fbUser && !stageMap.has(fbUser.uid)) {
+      stageMap.set(fbUser.uid, {
         uid: fbUser.uid,
         displayName: myProfile.username,
         avatarUrl: myProfile.avatarUrl,
@@ -1851,17 +2799,127 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
         lastHeartbeatAt: Date.now(),
       });
     }
+    if (activeMediaEngine === 'livekit') {
+      liveKitTiles.forEach((tile, uid) => {
+        if (!stageMap.has(uid) && tile.uid !== fbUser?.uid) {
+          stageMap.set(uid, {
+            uid,
+            displayName: tile.displayName,
+            avatarUrl: '',
+            mode: tile.isScreenShare ? 'screen' : 'camera',
+            micEnabled: tile.micEnabled,
+            camEnabled: tile.camEnabled,
+            sessionEpoch: 1,
+            joinedAt: Date.now(),
+            lastHeartbeatAt: Date.now(),
+          });
+        }
+      });
+    }
+
+    const stageList = Array.from(stageMap.values()).sort((a, b) => {
+      if (a.uid === activeLive.hostUid) return -1;
+      if (b.uid === activeLive.hostUid) return 1;
+      return a.joinedAt - b.joinedAt;
+    });
 
     const guestParticipants = stageList.filter((p) => p.uid !== activeLive.hostUid);
     const hostParticipant = stageList.find((p) => p.uid === activeLive.hostUid) || null;
-    const activeSpotlight =
-      (spotlightUid ? stageList.find((p) => p.uid === spotlightUid) : null) ||
-      hostParticipant ||
-      stageList[0] ||
-      null;
-    const sideStripParticipants = activeSpotlight
-      ? stageList.filter((p) => p.uid !== activeSpotlight.uid)
+    const pinnedParticipant = spotlightUid
+      ? stageList.find((p) => p.uid === spotlightUid) || null
+      : null;
+
+    const gridColsClass =
+      stageList.length <= 1
+        ? 'grid-cols-1'
+        : stageList.length <= 4
+          ? 'grid-cols-1 sm:grid-cols-2'
+          : stageList.length <= 9
+            ? 'grid-cols-2 lg:grid-cols-3'
+            : 'grid-cols-2 sm:grid-cols-3 xl:grid-cols-4';
+
+    const renderParticipantTile = (
+      participant: SocialLiveStageParticipant,
+      compact = false,
+      keyPrefix = 'grid'
+    ) => {
+      const isMe = Boolean(fbUser && participant.uid === fbUser.uid);
+      const lkTile = !isMe && activeMediaEngine === 'livekit' ? liveKitTiles.get(participant.uid) : undefined;
+      const stream = isMe
+        ? localStreamState
+        : activeMediaEngine === 'livekit'
+          ? lkTile?.stream || null
+          : remoteStreams[participant.uid] || null;
+      const isHostTile = participant.uid === activeLive.hostUid;
+      const canKick = Boolean(canManage && !isMe && !isHostTile);
+      const canMuteGuest = Boolean(canManage && !isMe && !isHostTile);
+      const canControlCam = Boolean(canManage && !isMe && !isHostTile);
+      const tileQuality: LiveQualityLevel | undefined = isMe
+        ? activeMediaEngine === 'livekit'
+          ? localQuality
+          : undefined
+        : lkTile?.quality;
+      const connState: LivePeerConnState | undefined =
+        !isMe && activeMediaEngine === 'livekit'
+          ? lkTile?.stream
+            ? 'connected'
+            : 'connecting'
+          : peerStates[participant.uid];
+
+      return (
+        <StageVideoTile
+          key={`${keyPrefix}-${participant.uid}-${participant.sessionEpoch}`}
+          participant={participant}
+          isHostTile={isHostTile}
+          isMe={isMe}
+          stream={stream}
+          relayVideoUrl={isMe || activeMediaEngine === 'livekit' ? null : relayVideoUrls[participant.uid] || null}
+          connState={connState}
+          quality={tileQuality}
+          audioMuted={viewerAudioMuted}
+          unmuteTick={unmuteTick}
+          mirrorLocal={isMe && stageMode === 'camera' && facingMode === 'user'}
+          isPinned={spotlightUid === participant.uid}
+          canKick={canKick}
+          canMuteGuest={canMuteGuest}
+          canControlCamera={canControlCam}
+          canSpotlight={canManage}
+          compact={compact}
+          isBn={isBn}
+          onAudioBlocked={() => setAudioAutoplayBlocked(true)}
+          onAudioPlaying={() => setAudioAutoplayBlocked(false)}
+          onKick={handleKickParticipant}
+          onToggleGuestMute={handleToggleGuestMute}
+          onToggleGuestCam={handleToggleGuestCam}
+          onSelectSpotlight={(uid) => {
+            if (canManage) {
+              void handleHostModerate('spotlight', spotlightUid === uid ? '' : uid);
+            } else {
+              setSpotlightUid((prev) => (prev === uid ? null : uid));
+            }
+          }}
+        />
+      );
+    };
+
+    const activeSpotlightSolo =
+      pinnedParticipant || hostParticipant || stageList[0] || null;
+    const soloSideParticipants = activeSpotlightSolo
+      ? stageList.filter((p) => p.uid !== activeSpotlightSolo.uid)
       : [];
+
+    const roomModeBadgeLabel =
+      effectiveRoomType === 'coaching'
+        ? isBn
+          ? '১-অন-১ কোচিং'
+          : '1-on-1 Coaching'
+        : effectiveRoomType === 'solo_qa'
+          ? isBn
+            ? 'সোলো লাইভ + প্রশ্নোত্তর'
+            : 'Solo + Q&A'
+          : isBn
+            ? 'মাল্টি-ইউজার গ্রুপ রুম'
+            : 'Group Live Room';
 
     return (
       <div
@@ -1892,6 +2950,31 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
           </button>
 
           <div className="flex items-center gap-2 flex-wrap">
+            {isLiveNow && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const link = buildLiveInviteUrl(activeLive.id, activeRoomCode);
+                  try {
+                    await navigator.clipboard.writeText(link);
+                    setCopiedInviteTop(true);
+                    setTimeout(() => setCopiedInviteTop(false), 2000);
+                    onStatusToast(isBn ? 'ইনভাইট লিংক কপি হয়েছে!' : 'Room invite link copied!');
+                  } catch {
+                    onStatusToast(link);
+                  }
+                }}
+                className="fm-btn-secondary px-3 py-2 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                {copiedInviteTop ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+                <span>{isBn ? 'ইনভাইট লিংক' : 'Copy Invite'}</span>
+              </button>
+            )}
+
             {isLiveNow && (
               <button
                 type="button"
@@ -1939,7 +3022,15 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
                 className="px-3.5 py-2 rounded-xl bg-red-500 hover:bg-red-600 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
               >
                 <Square className="w-3.5 h-3.5 fill-white" />
-                <span>{isBn ? 'লাইভ শেষ ও ফিডে পোস্ট' : 'End Live & Post to Feed'}</span>
+                <span>
+                  {effectiveRoomType === 'coaching'
+                    ? isBn
+                      ? 'কল শেষ করুন'
+                      : 'End Call & Save'
+                    : isBn
+                      ? 'লাইভ শেষ ও ফিডে পোস্ট'
+                      : 'End Live & Post to Feed'}
+                </span>
               </button>
             )}
 
@@ -1960,6 +3051,75 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
             )}
           </div>
         </div>
+
+        {/* One-to-One Coaching Session Banner */}
+        {effectiveRoomType === 'coaching' && (
+          <div
+            className="p-3.5 rounded-2xl border flex flex-wrap items-center justify-between gap-3"
+            style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-xl bg-indigo-500/20 text-indigo-300 flex items-center justify-center shrink-0">
+                <GraduationCap className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs font-extrabold flex items-center gap-2" style={{ color: 'var(--fm-text)' }}>
+                  <span>{activeLive.hostName}</span>
+                  <span className="px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 text-[10px] font-bold">
+                    {isBn ? 'কোচ' : 'COACH'}
+                  </span>
+                </div>
+                <p className="text-[11px] truncate" style={{ color: 'var(--fm-muted)' }}>
+                  {roomServerConfig?.coachInfo || activeLive.coachInfo || activeLive.topic}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 text-xs">
+              <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-300 font-semibold">
+                {stageList.length}/2 {isBn ? 'যুক্ত' : 'connected'}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* Host Join Request Alert Notification Bar */}
+        {canManage && isLiveNow && waitingRequests.length > 0 && (
+          <div className="p-3 rounded-2xl border border-amber-500/45 bg-amber-500/15 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-bold text-amber-200 inline-flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-amber-300" />
+              {isBn
+                ? `${waitingRequests.length} জন যুক্ত হওয়ার অপেক্ষায় আছেন (${waitingRequests[0]?.displayName})`
+                : `${waitingRequests.length} participant waiting to join (${waitingRequests[0]?.displayName})`}
+            </span>
+            <div className="flex items-center gap-2">
+              {waitingRequests.length === 1 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void handleHostModerate('approve', waitingRequests[0].uid)}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold cursor-pointer"
+                  >
+                    {isBn ? 'অনুমোদন' : 'Allow'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleHostModerate('reject', waitingRequests[0].uid)}
+                    className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold cursor-pointer"
+                  >
+                    {isBn ? 'বাতিল' : 'Decline'}
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => setRightPanelTab('manage')}
+                className="px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white font-semibold cursor-pointer"
+              >
+                {isBn ? 'প্যানেল খুলুন' : 'Manage'}
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Saving / Auto-Post Progress Banner */}
         {endingStatus && (
@@ -2030,9 +3190,9 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
           {/* Broadcast Stage */}
           <div className="lg:col-span-8 space-y-3">
-            <div className="relative rounded-3xl overflow-hidden bg-slate-950 border border-white/10 min-h-[360px] sm:min-h-[440px] flex flex-col justify-between">
+            <div className="relative rounded-3xl overflow-hidden bg-slate-950 border border-white/10 min-h-[380px] sm:min-h-[460px] flex flex-col justify-between">
               {/* Top Bar Overlay */}
-              <div className="relative z-30 p-3.5 flex items-center justify-between gap-2 text-white bg-gradient-to-b from-black/75 to-transparent">
+              <div className="relative z-30 p-3.5 flex items-center justify-between gap-2 text-white bg-gradient-to-b from-black/75 to-transparent flex-wrap">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span
                     className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold uppercase tracking-wider inline-flex items-center gap-1.5 ${
@@ -2042,6 +3202,15 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
                     <Radio className={`w-3.5 h-3.5 ${isLiveNow ? 'animate-pulse' : ''}`} />
                     {isLiveNow ? 'LIVE' : isBn ? 'শেষ' : 'ENDED'}
                   </span>
+                  <span className="px-2.5 py-1 rounded-full bg-white/10 border border-white/15 text-[11px] font-semibold inline-flex items-center gap-1">
+                    {roomModeBadgeLabel}
+                  </span>
+                  {effectiveVisibility === 'private' && (
+                    <span className="px-2 py-1 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[10px] font-bold inline-flex items-center gap-1">
+                      <Lock className="w-3 h-3" />
+                      {isBn ? 'প্রাইভেট' : 'Private'}
+                    </span>
+                  )}
                   <span className="px-2.5 py-1 rounded-full bg-black/55 border border-white/15 text-[11px] font-semibold inline-flex items-center gap-1 tabular-nums">
                     <Eye className="w-3.5 h-3.5" />
                     {activeViewers.length}
@@ -2058,12 +3227,31 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
                   {stageList.length > 0 && (
                     <span className="px-2.5 py-1 rounded-full bg-indigo-600/80 border border-white/15 text-[11px] font-semibold inline-flex items-center gap-1 tabular-nums">
                       <Users className="w-3.5 h-3.5" />
-                      {stageList.length} {isBn ? 'জন স্টেজে' : 'on stage'}
+                      {stageList.length} {isBn ? 'জন যুক্ত' : 'active'}
                     </span>
                   )}
                 </div>
 
                 <div className="flex items-center gap-1.5">
+                  <span
+                    className={`px-2 py-1 rounded-full border text-[10px] font-bold inline-flex items-center gap-1 ${
+                      activeMediaEngine === 'livekit'
+                        ? liveKitConnState === ConnectionState.Connected
+                          ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300'
+                          : 'bg-amber-500/20 border-amber-400/40 text-amber-300'
+                        : 'bg-sky-500/15 border-sky-400/30 text-sky-200'
+                    }`}
+                  >
+                    <Wifi className="w-3 h-3" />
+                    <span>
+                      {activeMediaEngine === 'livekit'
+                        ? 'SFU LiveKit'
+                        : relayActive
+                          ? 'WebRTC + Relay'
+                          : 'Built-in WebRTC'}
+                    </span>
+                  </span>
+
                   {isLiveNow && stageList.some((p) => p.uid !== fbUser?.uid) && (
                     <button
                       type="button"
@@ -2091,8 +3279,8 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
                 </div>
               </div>
 
-              {/* Center Stage: Host Spotlight + Compact Scrollable Guest Side Rail/Strip */}
-              <div className="relative z-10 flex-1 px-2.5 sm:px-3 py-2 flex flex-col justify-center gap-2">
+              {/* Center Stage: Three Mode Layouts (Coaching 2-Up, Group Responsive Multi-Grid, Solo+QA Spotlight) */}
+              <div className="relative z-10 flex-1 px-2.5 sm:px-3 py-2 flex flex-col justify-center gap-2.5">
                 {!isLiveNow && activeLive.recordingUrl ? (
                   <div className="w-full rounded-2xl overflow-hidden bg-black">
                     <SocialMediaVideo
@@ -2102,87 +3290,68 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
                       controls
                     />
                   </div>
-                ) : isLiveNow && activeSpotlight ? (
-                  <div className="flex flex-col sm:flex-row gap-2 w-full items-stretch">
-                    {/* Primary Spotlight Video (Host by default) */}
-                    <div className="flex-1 min-w-0 flex">
-                      {(() => {
-                        const isMe = Boolean(fbUser && activeSpotlight.uid === fbUser.uid);
-                        const stream = isMe
-                          ? localStreamState
-                          : remoteStreams[activeSpotlight.uid] || null;
-                        const isHostTile = activeSpotlight.uid === activeLive.hostUid;
-                        const canKick = Boolean(canManage && !isMe && !isHostTile);
-                        const canMuteGuest = Boolean(canManage && !isMe && !isHostTile);
-                        return (
-                          <StageVideoTile
-                            key={`spot-${activeSpotlight.uid}-${activeSpotlight.sessionEpoch}`}
-                            participant={activeSpotlight}
-                            isHostTile={isHostTile}
-                            isMe={isMe}
-                            stream={stream}
-                            relayVideoUrl={isMe ? null : relayVideoUrls[activeSpotlight.uid] || null}
-                            connState={peerStates[activeSpotlight.uid]}
-                            audioMuted={viewerAudioMuted}
-                            unmuteTick={unmuteTick}
-                            mirrorLocal={isMe && stageMode === 'camera' && facingMode === 'user'}
-                            canKick={canKick}
-                            canMuteGuest={canMuteGuest}
-                            isBn={isBn}
-                            onAudioBlocked={() => setAudioAutoplayBlocked(true)}
-                            onAudioPlaying={() => setAudioAutoplayBlocked(false)}
-                            onKick={handleKickParticipant}
-                            onToggleGuestMute={handleToggleGuestMute}
-                            onSelectSpotlight={
-                              activeSpotlight.uid !== activeLive.hostUid && hostParticipant
-                                ? () => setSpotlightUid(null)
-                                : undefined
-                            }
-                          />
-                        );
-                      })()}
-                    </div>
-
-                    {/* Small Guest Tiles: horizontal scrollable strip on mobile, vertical scrollable rail on desktop */}
-                    {sideStripParticipants.length > 0 && (
-                      <div className="flex flex-row sm:flex-col gap-2 overflow-x-auto sm:overflow-x-hidden sm:overflow-y-auto sm:w-[122px] md:w-[138px] sm:max-h-[380px] shrink-0 pb-1 sm:pb-0 sm:pr-0.5">
-                        {sideStripParticipants.map((participant) => {
-                          const isMe = Boolean(fbUser && participant.uid === fbUser.uid);
-                          const stream = isMe
-                            ? localStreamState
-                            : remoteStreams[participant.uid] || null;
-                          const isHostTile = participant.uid === activeLive.hostUid;
-                          const canKick = Boolean(canManage && !isMe && !isHostTile);
-                          const canMuteGuest = Boolean(canManage && !isMe && !isHostTile);
-                          return (
-                            <StageVideoTile
-                              key={`side-${participant.uid}-${participant.sessionEpoch}`}
-                              participant={participant}
-                              isHostTile={isHostTile}
-                              isMe={isMe}
-                              stream={stream}
-                              relayVideoUrl={isMe ? null : relayVideoUrls[participant.uid] || null}
-                              connState={peerStates[participant.uid]}
-                              audioMuted={viewerAudioMuted}
-                              unmuteTick={unmuteTick}
-                              mirrorLocal={isMe && stageMode === 'camera' && facingMode === 'user'}
-                              canKick={canKick}
-                              canMuteGuest={canMuteGuest}
-                              compact
-                              isBn={isBn}
-                              onAudioBlocked={() => setAudioAutoplayBlocked(true)}
-                              onAudioPlaying={() => setAudioAutoplayBlocked(false)}
-                              onKick={handleKickParticipant}
-                              onToggleGuestMute={handleToggleGuestMute}
-                              onSelectSpotlight={(uid) =>
-                                setSpotlightUid((prev) => (prev === uid ? null : uid))
+                ) : isLiveNow && stageList.length > 0 ? (
+                  effectiveRoomType === 'group' ? (
+                    pinnedParticipant ? (
+                      <div className="space-y-2 w-full">
+                        <div className="flex items-center justify-between px-1">
+                          <span className="text-[11px] font-bold text-indigo-300 inline-flex items-center gap-1">
+                            <Pin className="w-3 h-3" />
+                            <span>
+                              {isBn ? 'পিন করা হয়েছে:' : 'Spotlight:'} {pinnedParticipant.displayName}
+                            </span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (canManage) {
+                                void handleHostModerate('spotlight', '');
+                              } else {
+                                setSpotlightUid(null);
                               }
-                            />
-                          );
-                        })}
+                            }}
+                            className="text-[11px] px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white font-semibold cursor-pointer"
+                          >
+                            {isBn ? 'সমান গ্রিড দেখুন' : 'Reset Grid'}
+                          </button>
+                        </div>
+                        <div className="w-full">{renderParticipantTile(pinnedParticipant, false, 'pin')}</div>
+                        {stageList.filter((p) => p.uid !== pinnedParticipant.uid).length > 0 && (
+                          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
+                            {stageList
+                              .filter((p) => p.uid !== pinnedParticipant.uid)
+                              .map((p) => renderParticipantTile(p, false, 'rest'))}
+                          </div>
+                        )}
                       </div>
-                    )}
-                  </div>
+                    ) : (
+                      <div className={`grid ${gridColsClass} gap-2.5 w-full`}>
+                        {stageList.map((participant) => renderParticipantTile(participant, false, 'grid'))}
+                      </div>
+                    )
+                  ) : effectiveRoomType === 'coaching' ? (
+                    <div
+                      className={`grid ${
+                        stageList.length >= 2 ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1'
+                      } gap-3 w-full`}
+                    >
+                      {stageList.map((participant) => renderParticipantTile(participant, false, 'coach'))}
+                    </div>
+                  ) : (
+                    // Mode C: Solo Live Stream + Live Q&A (Host Spotlight + Optional Approved Guest Rail)
+                    activeSpotlightSolo && (
+                      <div className="flex flex-col sm:flex-row gap-2 w-full items-stretch">
+                        <div className="flex-1 min-w-0 flex">
+                          {renderParticipantTile(activeSpotlightSolo, false, 'solo')}
+                        </div>
+                        {soloSideParticipants.length > 0 && (
+                          <div className="flex flex-row sm:flex-col gap-2 overflow-x-auto sm:overflow-x-hidden sm:overflow-y-auto sm:w-[140px] md:w-[155px] sm:max-h-[380px] shrink-0 pb-1 sm:pb-0 sm:pr-0.5">
+                            {soloSideParticipants.map((p) => renderParticipantTile(p, true, 'qaguest'))}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  )
                 ) : (
                   <div
                     className="rounded-2xl flex flex-col items-center justify-center p-6 text-center text-white gap-3 min-h-[240px]"
@@ -2210,8 +3379,8 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
                             ? 'এই লাইভ সেশনটি শেষ হয়েছে।'
                             : 'This live session has ended.'
                           : isBn
-                            ? 'হোস্ট বা যেকেউ নিচের বাটন থেকে ক্যামেরা/মাইক চালু করে লাইভে যোগ দিতে পারবেন।'
-                            : 'Waiting for host camera/mic — or join the live stage below with your camera or mic!'}
+                            ? 'হোস্ট বা অংশগ্রহণকারীর ক্যামেরা/মাইক চালু হওয়ার অপেক্ষা করা হচ্ছে।'
+                            : 'Waiting for Host stream to connect...'}
                       </div>
                     </div>
                   </div>
@@ -2255,7 +3424,7 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
                           <button
                             type="button"
                             onClick={toggleMic}
-                            className={`p-2 rounded-full cursor-pointer ${
+                            className={`p-2.5 rounded-full cursor-pointer ${
                               micEnabled ? 'bg-white/20 hover:bg-white/30' : 'bg-red-600/90 hover:bg-red-600'
                             }`}
                             title={micEnabled ? (isBn ? 'মাইক বন্ধ করুন' : 'Mute mic') : isBn ? 'মাইক চালু করুন' : 'Unmute mic'}
@@ -2270,7 +3439,7 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
                             <button
                               type="button"
                               onClick={toggleCam}
-                              className={`p-2 rounded-full cursor-pointer ${
+                              className={`p-2.5 rounded-full cursor-pointer ${
                                 camEnabled ? 'bg-white/20 hover:bg-white/30' : 'bg-red-600/90 hover:bg-red-600'
                               }`}
                               title={camEnabled ? (isBn ? 'ক্যামেরা বন্ধ করুন' : 'Turn off camera') : isBn ? 'ক্যামেরা চালু করুন' : 'Turn on camera'}
@@ -2287,7 +3456,7 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
                               type="button"
                               disabled={flippingCam}
                               onClick={() => void handleFlipCamera()}
-                              className="p-2 rounded-full bg-white/20 hover:bg-white/30 cursor-pointer disabled:opacity-50"
+                              className="p-2.5 rounded-full bg-white/20 hover:bg-white/30 cursor-pointer disabled:opacity-50"
                               title={isBn ? 'ক্যামেরা বদল করুন' : 'Flip camera'}
                             >
                               <SwitchCamera className="w-4 h-4" />
@@ -2296,11 +3465,30 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
                           {!isHost && (
                             <button
                               type="button"
-                              onClick={() => void stopLocalMedia(activeLive.id, false)}
-                              className="px-3 py-1.5 rounded-full bg-red-600/85 hover:bg-red-600 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                              onClick={() => {
+                                if (effectiveRoomType === 'solo_qa') {
+                                  void stopLocalMedia(activeLive.id, false);
+                                } else {
+                                  void stopLocalMedia(activeLive.id, true);
+                                  setActiveLiveId(null);
+                                }
+                              }}
+                              className="px-3 py-1.5 rounded-full bg-red-600/90 hover:bg-red-600 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                             >
                               <PhoneOff className="w-3.5 h-3.5" />
-                              <span>{isBn ? 'স্টেজ ছাড়ুন' : 'Leave Stage'}</span>
+                              <span>
+                                {effectiveRoomType === 'coaching'
+                                  ? isBn
+                                    ? 'কল শেষ করুন'
+                                    : 'End Call'
+                                  : effectiveRoomType === 'solo_qa'
+                                    ? isBn
+                                      ? 'সোলোতে ফিরে যান'
+                                      : 'Leave Stage'
+                                    : isBn
+                                      ? 'রুম ছাড়ুন'
+                                      : 'Leave Room'}
+                              </span>
                             </button>
                           )}
                           {canManage && guestParticipants.length > 0 && (
@@ -2312,15 +3500,6 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
                                   ? 'bg-amber-600 hover:bg-amber-500 text-white'
                                   : 'bg-white/20 hover:bg-red-600/90 text-white'
                               }`}
-                              title={
-                                guestsMutedByHost
-                                  ? isBn
-                                    ? 'সব অতিথিকে আনমিউটের অনুমতি দিন'
-                                    : 'Allow all guests to unmute'
-                                  : isBn
-                                    ? 'সকল অতিথিকে একসাথে মিউট করুন'
-                                    : 'Mute all guests'
-                              }
                             >
                               {guestsMutedByHost ? (
                                 <Mic className="w-3.5 h-3.5" />
@@ -2339,6 +3518,28 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
                             </button>
                           )}
                         </>
+                      ) : effectiveRoomType === 'solo_qa' && !isHost ? (
+                        <button
+                          type="button"
+                          disabled={speakerRequestStatus === 'pending' || joiningStage}
+                          onClick={() => void handleRequestToJoinSpeaker()}
+                          className={`px-3.5 py-2 rounded-full text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-65 ${
+                            speakerRequestStatus === 'pending'
+                              ? 'bg-amber-600 text-white'
+                              : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                          }`}
+                        >
+                          <UserPlus className="w-3.5 h-3.5" />
+                          <span>
+                            {speakerRequestStatus === 'pending'
+                              ? isBn
+                                ? 'হোস্ট অনুমোদনের অপেক্ষায়...'
+                                : 'Waiting for Host Approval...'
+                              : isBn
+                                ? 'যুক্ত হতে অনুরোধ করুন (Request to Join)'
+                                : 'Request to Join'}
+                          </span>
+                        </button>
                       ) : (
                         <>
                           <button
@@ -2413,101 +3614,156 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
                 <span>{mediaNotice}</span>
               </div>
             )}
-
-            <div
-              className="text-[11px] px-3 py-2 rounded-xl border flex items-start gap-2"
-              style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}
-            >
-              <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" style={{ color: 'var(--fm-cyan)' }} />
-              <span>
-                {isBn
-                  ? 'WebRTC রিয়েল-টাইম ভিডিও ও অডিও সচল — অ্যাডমিন ও যেকোনো ইউজার লাইভ দেখতে পারবেন, স্টেজে যোগ দিতে পারবেন এবং লাইভ শেষ হলে রেকর্ডিং স্বয়ংক্রিয়ভাবে ফিডে চলে যাবে।'
-                  : 'Real-time WebRTC live stream is active — Admin and all signed-in users can watch, join on stage with camera/mic, and when the host ends live the recording automatically publishes to the Feed.'}
-              </span>
-            </div>
           </div>
 
-          {/* Real-time Live Chat Panel */}
+          {/* Right Panel: Live Chat + Participants & Host Controls Sidebar */}
           <div
-            className="lg:col-span-4 fm-card flex flex-col h-[480px] overflow-hidden"
+            className="lg:col-span-4 fm-card flex flex-col h-[500px] overflow-hidden"
             style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
           >
-            <div className="px-4 py-3 border-b flex items-center justify-between" style={{ borderColor: 'var(--fm-line)' }}>
-              <span className="font-display text-sm font-bold" style={{ color: 'var(--fm-text)' }}>
-                {isBn ? 'লাইভ চ্যাট' : 'Live Chat'}
-              </span>
-              <span className="text-[11px] inline-flex items-center gap-1" style={{ color: 'var(--fm-muted)' }}>
-                <Users className="w-3.5 h-3.5" />
-                {activeViewers.length} {isBn ? 'জন' : 'here'}
-              </span>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
-              {messages.length === 0 ? (
-                <p className="text-xs text-center py-8" style={{ color: 'var(--fm-muted)' }}>
-                  {isBn ? 'লাইভ চ্যাটে প্রথম বার্তা লিখুন!' : 'Say salaam or ask a question in live chat!'}
-                </p>
-              ) : (
-                messages.map((m) => (
-                  <div key={m.id} className="flex items-start gap-2 text-xs">
-                    <div
-                      className="w-6 h-6 rounded-full overflow-hidden flex items-center justify-center text-[10px] font-bold shrink-0"
-                      style={{ background: 'var(--fm-accent-soft)', color: 'var(--fm-accent)' }}
-                    >
-                      {m.senderAvatar ? (
-                        <SocialMediaImage src={m.senderAvatar} alt={m.senderName} className="w-full h-full object-cover" />
-                      ) : (
-                        m.senderName.charAt(0).toUpperCase()
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <span className="font-bold mr-1.5" style={{ color: 'var(--fm-text)' }}>
-                        {m.senderName}
-                      </span>
-                      <span className="break-words" style={{ color: 'var(--fm-text-2)' }}>
-                        {m.reactionEmoji ? `${m.reactionEmoji} reacted` : m.text}
-                      </span>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-
-            <form
-              onSubmit={handleSendChat}
-              className="p-2.5 border-t flex gap-2"
-              style={{ borderColor: 'var(--fm-line)' }}
-            >
-              <input
-                type="text"
-                value={chatText}
-                onChange={(e) => setChatText(e.target.value)}
-                maxLength={350}
-                disabled={!isLiveNow}
-                placeholder={
-                  !isLiveNow
-                    ? isBn
-                      ? 'সেশন শেষ হয়েছে'
-                      : 'Session ended'
-                    : isSignedIn
-                      ? isBn
-                        ? 'মেসেজ লিখুন...'
-                        : 'Write a message...'
-                      : isBn
-                        ? 'চ্যাট করতে সাইন-ইন করুন'
-                        : 'Sign in to chat'
-                }
-                className="fm-input flex-1 px-3 py-2 text-xs rounded-full"
-              />
+            <div className="px-2.5 py-2 border-b grid grid-cols-2 gap-1.5" style={{ borderColor: 'var(--fm-line)' }}>
               <button
-                type="submit"
-                disabled={!isLiveNow || sendingChat || !chatText.trim()}
-                className="fm-btn-primary px-3 py-2 rounded-full cursor-pointer disabled:opacity-50"
-                aria-label="Send live message"
+                type="button"
+                onClick={() => setRightPanelTab('chat')}
+                className={`h-9 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                  rightPanelTab === 'chat'
+                    ? 'bg-indigo-600 text-white'
+                    : 'hover:bg-white/5 opacity-80'
+                }`}
               >
-                <Send className="w-3.5 h-3.5" />
+                <MessageSquare className="w-3.5 h-3.5" />
+                <span>{isBn ? 'লাইভ চ্যাট' : 'Live Chat'}</span>
               </button>
-            </form>
+              <button
+                type="button"
+                onClick={() => setRightPanelTab('manage')}
+                className={`relative h-9 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                  rightPanelTab === 'manage'
+                    ? 'bg-indigo-600 text-white'
+                    : 'hover:bg-white/5 opacity-80'
+                }`}
+              >
+                <Users className="w-3.5 h-3.5" />
+                <span>
+                  {canManage
+                    ? isBn
+                      ? 'পরিচালনা'
+                      : 'Host & People'
+                    : isBn
+                      ? 'অংশগ্রহণকারী'
+                      : 'People'}{' '}
+                  ({stageList.length})
+                </span>
+                {waitingRequests.length > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full bg-amber-500 text-black text-[10px] font-extrabold">
+                    {waitingRequests.length}
+                  </span>
+                )}
+              </button>
+            </div>
+
+            {rightPanelTab === 'manage' ? (
+              <HostManagementSidebar
+                language={language}
+                liveId={activeLive.id}
+                hostUid={activeLive.hostUid}
+                myUid={fbUser?.uid || null}
+                roomType={effectiveRoomType}
+                visibility={effectiveVisibility}
+                inviteCode={activeRoomCode}
+                canManage={canManage}
+                isLiveNow={isLiveNow}
+                stageParticipants={stageList}
+                viewers={activeViewers}
+                waitingRequests={waitingRequests}
+                forcedMutedUids={forcedMutedUids}
+                forcedCamOffUids={forcedCamOffUids}
+                guestsMutedByHost={guestsMutedByHost}
+                spotlightUid={spotlightUid}
+                endingBusy={Boolean(endingStatus)}
+                onModerate={(act, uid) => void handleHostModerate(act, uid)}
+                onStatusToast={onStatusToast}
+              />
+            ) : (
+              <>
+                <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
+                  {messages.length === 0 ? (
+                    <p className="text-xs text-center py-8" style={{ color: 'var(--fm-muted)' }}>
+                      {effectiveRoomType === 'solo_qa'
+                        ? isBn
+                          ? 'এখানে প্রশ্ন লিখুন বা "Request to Join" দিয়ে সরাসরি কথা বলুন!'
+                          : 'Ask a Q&A question here or tap Request to Join!'
+                        : isBn
+                          ? 'লাইভ চ্যাটে প্রথম বার্তা লিখুন!'
+                          : 'Say salaam or ask a question in live chat!'}
+                    </p>
+                  ) : (
+                    messages.map((m) => (
+                      <div key={m.id} className="flex items-start gap-2 text-xs">
+                        <div
+                          className="w-6 h-6 rounded-full overflow-hidden flex items-center justify-center text-[10px] font-bold shrink-0"
+                          style={{ background: 'var(--fm-accent-soft)', color: 'var(--fm-accent)' }}
+                        >
+                          {m.senderAvatar ? (
+                            <SocialMediaImage src={m.senderAvatar} alt={m.senderName} className="w-full h-full object-cover" />
+                          ) : (
+                            m.senderName.charAt(0).toUpperCase()
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <span className="font-bold mr-1.5" style={{ color: 'var(--fm-text)' }}>
+                            {m.senderName}
+                          </span>
+                          <span className="break-words" style={{ color: 'var(--fm-text-2)' }}>
+                            {m.reactionEmoji ? `${m.reactionEmoji} reacted` : m.text}
+                          </span>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                <form
+                  onSubmit={handleSendChat}
+                  className="p-2.5 border-t flex gap-2"
+                  style={{ borderColor: 'var(--fm-line)' }}
+                >
+                  <input
+                    type="text"
+                    value={chatText}
+                    onChange={(e) => setChatText(e.target.value)}
+                    maxLength={350}
+                    disabled={!isLiveNow}
+                    placeholder={
+                      !isLiveNow
+                        ? isBn
+                          ? 'সেশন শেষ হয়েছে'
+                          : 'Session ended'
+                        : isSignedIn
+                          ? effectiveRoomType === 'solo_qa'
+                            ? isBn
+                              ? 'প্রশ্ন বা মতামত লিখুন...'
+                              : 'Ask a question or comment...'
+                            : isBn
+                              ? 'মেসেজ লিখুন...'
+                              : 'Write a message...'
+                          : isBn
+                            ? 'চ্যাট করতে সাইন-ইন করুন'
+                            : 'Sign in to chat'
+                    }
+                    className="fm-input flex-1 px-3 py-2 text-xs rounded-full"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!isLiveNow || sendingChat || !chatText.trim()}
+                    className="fm-btn-primary px-3 py-2 rounded-full cursor-pointer disabled:opacity-50"
+                    aria-label="Send live message"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                  </button>
+                </form>
+              </>
+            )}
           </div>
         </div>
       </div>
@@ -2526,9 +3782,13 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
             <span>{isBn ? 'লাইভ স্টাডি ও কমিউনিটি রুম' : 'Live Study & Community Rooms'}</span>
           </h2>
           <p className="text-xs" style={{ color: 'var(--fm-muted)' }}>
-            {isBn
-              ? 'ক্যামেরা, অডিও বা স্ক্রিন শেয়ারে লাইভে যান — সবাই একসাথে লাইভে যুক্ত হতে পারবেন এবং শেষে ভিডিও ফিডে পোস্ট হবে।'
-              : 'Broadcast with camera, audio, or screen — everyone can join on stage and replays post automatically to Feed.'}
+            {liveKitServerConfigured
+              ? isBn
+                ? 'LiveKit SFU রিয়েল-টাইম ইঞ্জিন সচল — ১-অন-১ কোচিং, মাল্টি-ইউজার গ্রুপ রুম ও সোলো + প্রশ্নোত্তর লাইভ করুন।'
+                : 'LiveKit SFU ready — start 1-on-1 Coaching, Multi-User Group Rooms, or Solo Live + Q&A.'
+              : isBn
+                ? 'রিয়েল-টাইম ভিডিও রুম — ১-অন-১ কোচিং, মাল্টি-ইউজার গ্রুপ রুম ও সোলো + প্রশ্নোত্তর লাইভ করুন।'
+                : 'Start 1-on-1 Coaching, Multi-User Group Rooms (10+ video tiles), or Solo Live + Q&A.'}
           </p>
         </div>
 
@@ -2544,9 +3804,41 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
           className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
         >
           <Radio className="w-4 h-4" />
-          <span>{isBn ? 'লাইভে যান' : 'Go Live'}</span>
+          <span>{isBn ? 'নতুন লাইভ রুম খুলুন' : 'Create Live Room'}</span>
         </button>
       </div>
+
+      {/* Join by Room ID / Invitation Link Bar */}
+      <form
+        onSubmit={handleJoinByCodeSubmit}
+        className="fm-card p-3.5 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5"
+        style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
+      >
+        <div className="flex items-center gap-2 text-xs font-bold shrink-0" style={{ color: 'var(--fm-text)' }}>
+          <Link2 className="w-4 h-4 text-sky-400" />
+          <span>{isBn ? 'রুম আইডি দিয়ে জয়েন:' : 'Join Room:'}</span>
+        </div>
+        <input
+          type="text"
+          value={joinLookupInput}
+          onChange={(e) => setJoinLookupInput(e.target.value)}
+          placeholder={isBn ? 'রুম আইডি বা ইনভাইট লিংক পেস্ট করুন...' : 'Paste Room ID or Invite Link...'}
+          className="fm-input flex-1 px-3 py-2 text-xs rounded-xl"
+        />
+        <input
+          type="text"
+          value={joinCodeInput}
+          onChange={(e) => setJoinCodeInput(e.target.value)}
+          placeholder={isBn ? 'কোড (প্রাইভেট হলে)' : 'Passcode (if private)'}
+          className="fm-input sm:w-40 px-3 py-2 text-xs rounded-xl"
+        />
+        <button
+          type="submit"
+          className="h-9 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold cursor-pointer shrink-0"
+        >
+          {isBn ? 'প্রবেশ করুন' : 'Join Live Room'}
+        </button>
+      </form>
 
       {/* Live Now Grid */}
       <div className="space-y-2.5">
@@ -2563,55 +3855,76 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
               {isBn ? 'এই মুহূর্তে কোনো লাইভ সেশন চলছে না।' : 'No live rooms active right now.'}
             </p>
             <p className="text-xs" style={{ color: 'var(--fm-muted)' }}>
-              {isBn ? 'আপনি চাইলে এখনই একটি নতুন লাইভ সেশন শুরু করতে পারেন।' : 'Start the first live study room or Q&A session!'}
+              {isBn ? 'আপনি চাইলে এখনই একটি নতুন লাইভ সেশন শুরু করতে পারেন।' : 'Create the first Coaching, Group, or Solo + Q&A live room!'}
             </p>
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {liveNowSessions.map((live) => (
-              <button
-                key={live.id}
-                type="button"
-                onClick={() => {
-                  setJustPostedToFeed(false);
-                  setActiveLiveId(live.id);
-                }}
-                className="fm-card p-4 text-left space-y-3 cursor-pointer hover:border-red-500/60 transition-colors"
-                style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="px-2 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-extrabold uppercase inline-flex items-center gap-1">
-                    <Radio className="w-3 h-3 animate-pulse" />
-                    LIVE
-                  </span>
-                  <span className="text-[11px] font-semibold" style={{ color: 'var(--fm-muted)' }}>
-                    {live.topic}
-                  </span>
-                </div>
-                <div>
-                  <div className="font-display text-sm font-extrabold" style={{ color: 'var(--fm-text)' }}>
-                    {live.title}
-                  </div>
-                  {live.description && (
-                    <p className="text-xs line-clamp-2 mt-0.5" style={{ color: 'var(--fm-muted)' }}>
-                      {live.description}
-                    </p>
-                  )}
-                </div>
-                <div className="flex items-center justify-between text-xs pt-2 border-t" style={{ borderColor: 'var(--fm-line)' }}>
-                  <span className="font-semibold truncate" style={{ color: 'var(--fm-text-2)' }}>
-                    {live.hostName}
-                  </span>
-                  <span className="inline-flex items-center gap-2 font-semibold text-red-400">
-                    <span>{isBn ? 'দেখুন ও যোগ দিন →' : 'Watch & Join →'}</span>
-                    <span className="inline-flex items-center gap-1" style={{ color: 'var(--fm-muted)' }}>
-                      <Heart className="w-3.5 h-3.5 text-pink-400" />
-                      {live.reactionsCount}
+            {liveNowSessions.map((live) => {
+              const rType = live.roomType || 'group';
+              return (
+                <button
+                  key={live.id}
+                  type="button"
+                  onClick={() => requestSessionJoinEntry(live)}
+                  className="fm-card p-4 text-left space-y-3 cursor-pointer hover:border-red-500/60 transition-colors"
+                  style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
+                >
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-1.5">
+                      <span className="px-2 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-extrabold uppercase inline-flex items-center gap-1">
+                        <Radio className="w-3 h-3 animate-pulse" />
+                        LIVE
+                      </span>
+                      <span className="px-2 py-0.5 rounded-md bg-indigo-500/15 text-indigo-300 text-[10px] font-bold">
+                        {rType === 'coaching'
+                          ? isBn
+                            ? '১-অন-১ কোচিং'
+                            : '1-on-1 Coaching'
+                          : rType === 'solo_qa'
+                            ? isBn
+                              ? 'সোলো + প্রশ্নোত্তর'
+                              : 'Solo + Q&A'
+                            : isBn
+                              ? 'গ্রুপ রুম'
+                              : 'Group Room'}
+                      </span>
+                      {live.visibility === 'private' && (
+                        <span className="px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-300 text-[10px] font-bold inline-flex items-center gap-1">
+                          <Lock className="w-2.5 h-2.5" />
+                          {isBn ? 'প্রাইভেট' : 'Private'}
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-[11px] font-semibold" style={{ color: 'var(--fm-muted)' }}>
+                      {live.topic}
                     </span>
-                  </span>
-                </div>
-              </button>
-            ))}
+                  </div>
+                  <div>
+                    <div className="font-display text-sm font-extrabold" style={{ color: 'var(--fm-text)' }}>
+                      {live.title}
+                    </div>
+                    {live.description && (
+                      <p className="text-xs line-clamp-2 mt-0.5" style={{ color: 'var(--fm-muted)' }}>
+                        {live.description}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex items-center justify-between text-xs pt-2 border-t" style={{ borderColor: 'var(--fm-line)' }}>
+                    <span className="font-semibold truncate" style={{ color: 'var(--fm-text-2)' }}>
+                      {live.hostName}
+                    </span>
+                    <span className="inline-flex items-center gap-2 font-semibold text-red-400">
+                      <span>{isBn ? 'দেখুন ও যোগ দিন →' : 'Join Room →'}</span>
+                      <span className="inline-flex items-center gap-1" style={{ color: 'var(--fm-muted)' }}>
+                        <Heart className="w-3.5 h-3.5 text-pink-400" />
+                        {live.reactionsCount}
+                      </span>
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
@@ -2631,7 +3944,7 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
               >
                 <button
                   type="button"
-                  onClick={() => setActiveLiveId(live.id)}
+                  onClick={() => requestSessionJoinEntry(live)}
                   className="text-left min-w-0 flex-1 cursor-pointer"
                 >
                   <div className="text-xs font-bold truncate flex items-center gap-1.5" style={{ color: 'var(--fm-text)' }}>
@@ -2663,6 +3976,73 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
         </div>
       )}
 
+      {/* Pre-Join Camera & Microphone Check Modal */}
+      {pendingJoinSession && (
+        <LivePreJoinModal
+          language={language}
+          session={pendingJoinSession}
+          initialInviteCode={pendingInviteCode}
+          isHost={Boolean(fbUser && pendingJoinSession.hostUid === fbUser.uid)}
+          displayName={myProfile.username || fbUser?.displayName || 'Scholar'}
+          avatarUrl={myProfile.avatarUrl || ''}
+          onCancel={() => {
+            setPendingJoinSession(null);
+            setPendingInviteCode('');
+          }}
+          onConfirmJoin={(payload) => void handlePreJoinConfirm(payload)}
+        />
+      )}
+
+      {/* Waiting Room Overlay Modal */}
+      {waitingRoomState &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div className="fixed inset-0 z-[215] bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
+            <div
+              className="fm-card w-full max-w-md p-6 text-center space-y-4"
+              style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
+            >
+              {waitingRoomState.status === 'waiting' ? (
+                <>
+                  <div className="w-14 h-14 mx-auto rounded-2xl bg-amber-500/20 text-amber-300 flex items-center justify-center">
+                    <Loader2 className="w-7 h-7 animate-spin" />
+                  </div>
+                  <h3 className="text-base font-extrabold" style={{ color: 'var(--fm-text)' }}>
+                    {isBn ? 'ওয়েটিং রুম — হোস্ট অনুমোদনের অপেক্ষা' : 'Waiting Room — Pending Host Approval'}
+                  </h3>
+                  <p className="text-xs" style={{ color: 'var(--fm-muted)' }}>
+                    {isBn
+                      ? `হোস্ট (${waitingRoomState.session.hostName}) আপনার অনুরোধ অনুমোদন করলেই স্বয়ংক্রিয়ভাবে রুমে প্রবেশ করবেন।`
+                      : `Please wait while ${waitingRoomState.session.hostName} admits you to "${waitingRoomState.session.title}".`}
+                  </p>
+                </>
+              ) : (
+                <>
+                  <div className="w-14 h-14 mx-auto rounded-2xl bg-rose-500/20 text-rose-300 flex items-center justify-center">
+                    <X className="w-7 h-7" />
+                  </div>
+                  <h3 className="text-base font-extrabold" style={{ color: 'var(--fm-text)' }}>
+                    {isBn ? 'অনুরোধ গৃহীত হয়নি' : 'Request Declined'}
+                  </h3>
+                  <p className="text-xs" style={{ color: 'var(--fm-muted)' }}>
+                    {isBn
+                      ? 'হোস্ট আপাতত এই সেশনে আপনার প্রবেশ অনুমোদন করেননি।'
+                      : 'The host declined entry to this live room.'}
+                  </p>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => setWaitingRoomState(null)}
+                className="fm-btn-secondary w-full py-2.5 text-xs font-bold cursor-pointer"
+              >
+                {isBn ? 'ফিরে যান' : 'Leave Waiting Room'}
+              </button>
+            </div>
+          </div>,
+          document.body
+        )}
+
       {/* Go Live Modal (Portaled) */}
       {goLiveOpen &&
         typeof document !== 'undefined' &&
@@ -2673,17 +4053,61 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
           >
             <form
               onSubmit={handleStartLive}
-              className="fm-card w-full max-w-md p-5 space-y-4"
+              className="fm-card w-full max-w-lg p-5 space-y-3.5 max-h-[92vh] overflow-y-auto"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-center justify-between">
                 <h3 className="font-display text-base font-extrabold flex items-center gap-2" style={{ color: 'var(--fm-text)' }}>
                   <Radio className="w-4 h-4 text-red-500" />
-                  <span>{isBn ? 'লাইভ সেশন শুরু করুন' : 'Start a Live Room'}</span>
+                  <span>{isBn ? 'লাইভ রুম তৈরি করুন' : 'Create Live Room'}</span>
                 </h3>
                 <button type="button" onClick={() => setGoLiveOpen(false)} className="cursor-pointer">
                   <X className="w-4 h-4" />
                 </button>
+              </div>
+
+              {/* Three Live Room Modes */}
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-bold uppercase tracking-wider opacity-75">
+                  {isBn ? 'লাইভ রুম মোড নির্বাচন করুন' : 'Select Live Mode'}
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { id: 'group', icon: Users, en: 'Group Room', bn: 'গ্রুপ রুম' },
+                      { id: 'coaching', icon: GraduationCap, en: '1-on-1 Coaching', bn: '১-অন-১ কোচিং' },
+                      { id: 'solo_qa', icon: Radio, en: 'Solo + Q&A', bn: 'সোলো + প্রশ্ন' },
+                    ] as const
+                  ).map((rt) => {
+                    const Icon = rt.icon;
+                    const active = liveRoomType === rt.id;
+                    return (
+                      <button
+                        key={rt.id}
+                        type="button"
+                        onClick={() => {
+                          setLiveRoomType(rt.id);
+                          if (rt.id === 'coaching') {
+                            setLiveVisibility('private');
+                            setLiveMaxParticipants(2);
+                            if (!liveInviteCode) setLiveInviteCode(generateInviteCode());
+                          } else if (rt.id === 'group') {
+                            setLiveMaxParticipants(16);
+                          }
+                        }}
+                        className="py-2.5 px-2 rounded-xl border text-xs font-semibold flex flex-col items-center gap-1 cursor-pointer text-center"
+                        style={{
+                          background: active ? 'rgba(99,102,241,0.2)' : 'var(--fm-surface-2)',
+                          borderColor: active ? '#818cf8' : 'var(--fm-line)',
+                          color: active ? '#c7d2fe' : 'var(--fm-muted)',
+                        }}
+                      >
+                        <Icon className="w-4 h-4" />
+                        <span>{isBn ? rt.bn : rt.en}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               <div className="grid grid-cols-3 gap-2">
@@ -2701,14 +4125,14 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
                       key={m.id}
                       type="button"
                       onClick={() => setLiveMode(m.id)}
-                      className="py-2.5 rounded-xl border text-xs font-semibold flex flex-col items-center gap-1 cursor-pointer"
+                      className="py-2 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
                       style={{
                         background: active ? 'rgba(239,68,68,0.16)' : 'var(--fm-surface-2)',
                         borderColor: active ? '#ef4444' : 'var(--fm-line)',
                         color: active ? '#f87171' : 'var(--fm-muted)',
                       }}
                     >
-                      <Icon className="w-4 h-4" />
+                      <Icon className="w-3.5 h-3.5" />
                       <span>{isBn ? m.bn : m.en}</span>
                     </button>
                   );
@@ -2721,9 +4145,20 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
                 onChange={(e) => setLiveTitle(e.target.value)}
                 maxLength={120}
                 required
-                placeholder={isBn ? 'লাইভের শিরোনাম (যেমন: রাতের ম্যাথ প্র্যাকটিস)...' : 'Live title (e.g., Night Study Sprint)...'}
+                placeholder={isBn ? 'লাইভের শিরোনাম (যেমন: রাতের ম্যাথ প্র্যাকটিস)...' : 'Live title (e.g., Math Study Sprint)...'}
                 className="fm-input w-full px-3 py-2 text-sm"
               />
+
+              {liveRoomType === 'coaching' && (
+                <input
+                  type="text"
+                  value={liveCoachInfo}
+                  onChange={(e) => setLiveCoachInfo(e.target.value)}
+                  maxLength={200}
+                  placeholder={isBn ? 'কোচিংয়ের বিষয় / তথ্য (যেমন: Physics Doubt Session)...' : 'Coach info & session topic (e.g., IELTS 1-on-1 Review)...'}
+                  className="fm-input w-full px-3 py-2 text-xs"
+                />
+              )}
 
               <textarea
                 value={liveDesc}
@@ -2734,17 +4169,76 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
                 className="fm-input w-full px-3 py-2 text-sm resize-none"
               />
 
-              <select
-                value={liveTopic}
-                onChange={(e) => setLiveTopic(e.target.value)}
-                className="fm-input w-full px-3 py-2 text-xs font-semibold"
-              >
-                {LIVE_TOPICS.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <select
+                  value={liveTopic}
+                  onChange={(e) => setLiveTopic(e.target.value)}
+                  className="fm-input w-full px-3 py-2 text-xs font-semibold"
+                >
+                  {LIVE_TOPICS.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  value={liveVisibility}
+                  onChange={(e) => {
+                    const v = e.target.value === 'private' ? 'private' : 'public';
+                    setLiveVisibility(v);
+                    if (v === 'private' && !liveInviteCode) {
+                      setLiveInviteCode(generateInviteCode());
+                    }
+                  }}
+                  className="fm-input w-full px-3 py-2 text-xs font-semibold"
+                >
+                  <option value="public">{isBn ? 'পাবলিক (সবার জন্য উন্মুক্ত)' : 'Public Room'}</option>
+                  <option value="private">{isBn ? 'প্রাইভেট (ইনভাইট কোডসহ)' : 'Private Room (Invite Code)'}</option>
+                </select>
+              </div>
+
+              {liveVisibility === 'private' && (
+                <label className="block space-y-1 text-xs">
+                  <span className="font-semibold text-amber-300">
+                    {isBn ? 'প্রাইভেট রুম ইনভাইট কোড' : 'Private Room Passcode'}
+                  </span>
+                  <input
+                    type="text"
+                    value={liveInviteCode}
+                    onChange={(e) => setLiveInviteCode(e.target.value)}
+                    maxLength={48}
+                    placeholder="e.g. ZIHNORA1"
+                    className="fm-input w-full px-3 py-2 text-xs font-mono"
+                  />
+                </label>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs pt-1">
+                <label className="inline-flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={liveApprovalRequired}
+                    onChange={(e) => setLiveApprovalRequired(e.target.checked)}
+                    className="rounded accent-indigo-500"
+                  />
+                  <span>{isBn ? 'ওয়েটিং রুম (হোস্টের অনুমোদন ছাড়া প্রবেশ নয়)' : 'Require Host Approval (Waiting Room)'}</span>
+                </label>
+
+                {liveRoomType === 'group' && (
+                  <label className="inline-flex items-center gap-1.5">
+                    <span className="opacity-75">{isBn ? 'সর্বোচ্চ:' : 'Max:'}</span>
+                    <input
+                      type="number"
+                      min={2}
+                      max={30}
+                      value={liveMaxParticipants}
+                      onChange={(e) => setLiveMaxParticipants(Number(e.target.value) || 10)}
+                      className="fm-input w-16 px-2 py-1 text-xs text-center"
+                    />
+                  </label>
+                )}
+              </div>
 
               {startError && (
                 <div className="text-xs font-medium" style={{ color: 'var(--fm-red)' }}>
@@ -2757,7 +4251,7 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
                 disabled={starting}
                 className="w-full py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
               >
-                {starting ? (isBn ? 'চালু হচ্ছে...' : 'Starting...') : isBn ? 'এখনই লাইভ শুরু করুন' : 'Start Live Now'}
+                {starting ? (isBn ? 'চালু হচ্ছে...' : 'Starting...') : isBn ? 'এখনই লাইভ রুম চালু করুন' : 'Start Live Room'}
               </button>
             </form>
           </div>,

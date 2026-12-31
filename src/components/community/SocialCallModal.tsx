@@ -115,7 +115,11 @@ export const SocialCallModal: React.FC<SocialCallModalProps> = ({
   const remoteVideoTracks = remoteStream
     ? remoteStream.getVideoTracks().filter((t) => t.readyState !== 'ended')
     : [];
+  const remoteAudioTracks = remoteStream
+    ? remoteStream.getAudioTracks().filter((t) => t.readyState !== 'ended')
+    : [];
   const remoteVideoSig = remoteVideoTracks.map((t) => t.id).sort().join(',');
+  const remoteAudioSig = remoteAudioTracks.map((t) => t.id).sort().join(',');
   const hasWebrtcRemoteVideo =
     call.mode === 'video' && remoteVideoTracks.length > 0 && (webrtcConnected || Boolean(remoteStream));
   const showRelayRemoteVideo =
@@ -161,14 +165,11 @@ export const SocialCallModal: React.FC<SocialCallModalProps> = ({
   useEffect(() => {
     const el = remoteAudioRef.current;
     if (!el) return;
-    const audioTracks = remoteStream
-      ? remoteStream.getAudioTracks().filter((t) => t.readyState !== 'ended')
-      : [];
-    if (!remoteStream || audioTracks.length === 0) {
+    if (!remoteStream || remoteAudioTracks.length === 0) {
       el.srcObject = null;
       return;
     }
-    el.srcObject = new MediaStream(audioTracks);
+    el.srcObject = new MediaStream(remoteAudioTracks);
     const attemptPlay = () => {
       el.volume = 1;
       el.muted = false;
@@ -177,15 +178,15 @@ export const SocialCallModal: React.FC<SocialCallModalProps> = ({
         .catch(() => setAudioBlocked(true));
     };
     attemptPlay();
-    audioTracks.forEach((t) => {
+    remoteAudioTracks.forEach((t) => {
       t.onunmute = attemptPlay;
     });
     return () => {
-      audioTracks.forEach((t) => {
+      remoteAudioTracks.forEach((t) => {
         if (t.onunmute === attemptPlay) t.onunmute = null;
       });
     };
-  }, [remoteStream]);
+  }, [remoteStream, remoteAudioSig]);
 
   // Duration timer once remote connects
   useEffect(() => {
@@ -205,15 +206,17 @@ export const SocialCallModal: React.FC<SocialCallModalProps> = ({
     }
     if (peerConnState === 'failed') {
       setRelayActive(true);
+      relayRef.current?.unlockAudio();
       relayRef.current?.setEnabled(true);
       rtcRef.current?.requestMediaRelay(call.peerUid);
       return;
     }
     const timer = window.setTimeout(() => {
       setRelayActive(true);
+      relayRef.current?.unlockAudio();
       relayRef.current?.setEnabled(true);
       rtcRef.current?.requestMediaRelay(call.peerUid);
-    }, 7500);
+    }, 5000);
     return () => window.clearTimeout(timer);
   }, [peerPresentOnRoom, webrtcConnected, peerConnState, call.peerUid, relayActive]);
 
@@ -309,6 +312,8 @@ export const SocialCallModal: React.FC<SocialCallModalProps> = ({
         }
       }
 
+      relay.unlockAudio();
+
       const mgr = new LiveRtcMeshManager({
         liveId: call.roomId,
         fbUser,
@@ -322,8 +327,19 @@ export const SocialCallModal: React.FC<SocialCallModalProps> = ({
         onRelayNeeded: () => {
           if (!disposed) {
             setRelayActive(true);
+            relay.unlockAudio();
             relay.setEnabled(true);
           }
+        },
+        onRoomState: (data) => {
+          if (disposed) return;
+          const vList = Array.isArray(data.viewers) ? (data.viewers as SocialLiveViewer[]) : [];
+          const sList = Array.isArray(data.participants)
+            ? (data.participants as SocialLiveStageParticipant[])
+            : [];
+          viewersRef.current = vList;
+          participantsRef.current = sList;
+          setPeerPresentOnRoom(sList.some((p) => p.uid === call.peerUid));
         },
       });
       rtcRef.current = mgr;

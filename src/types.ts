@@ -1071,6 +1071,7 @@ export interface SocialChatMessage {
 }
 
 export type SocialLiveMode = 'camera' | 'audio' | 'screen';
+export type SocialLiveRoomType = 'coaching' | 'group' | 'solo_qa';
 
 export interface SocialLiveSession {
   id: string;
@@ -1081,6 +1082,12 @@ export interface SocialLiveSession {
   description: string;
   topic: string;
   mode: SocialLiveMode;
+  roomType?: SocialLiveRoomType;
+  visibility?: 'public' | 'private';
+  approvalRequired?: boolean;
+  hasPasscode?: boolean;
+  coachInfo?: string;
+  maxParticipants?: number;
   status: 'live' | 'ended';
   reactionsCount: number;
   peakViewers: number;

@@ -1316,6 +1316,9 @@ export const SocialMediaAudio: React.FC<SocialMediaAudioProps> = ({ src, classNa
   const resolved = useResolvedMediaUrl(src ? `${src}${reloadTick > 0 && /^media:/.test(src) ? '' : ''}` : null);
   const [manualUrl, setManualUrl] = useState<string | null>(null);
   const audioRef = React.useRef<HTMLAudioElement | null>(null);
+  const fallbackCtxRef = React.useRef<AudioContext | null>(null);
+  const fallbackSourceRef = React.useRef<AudioBufferSourceNode | null>(null);
+  const fallbackTimerRef = React.useRef<number | null>(null);
   const [playing, setPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -1323,13 +1326,33 @@ export const SocialMediaAudio: React.FC<SocialMediaAudioProps> = ({ src, classNa
 
   const effectiveSrc = manualUrl || resolved;
 
+  const stopFallbackAudio = React.useCallback(() => {
+    if (fallbackTimerRef.current !== null) {
+      window.clearInterval(fallbackTimerRef.current);
+      fallbackTimerRef.current = null;
+    }
+    if (fallbackSourceRef.current) {
+      try {
+        fallbackSourceRef.current.onended = null;
+        fallbackSourceRef.current.stop();
+      } catch {
+        // ignore stop error
+      }
+      fallbackSourceRef.current = null;
+    }
+  }, []);
+
   useEffect(() => {
+    stopFallbackAudio();
     setManualUrl(null);
     setPlaying(false);
     setCurrentTime(0);
     setDuration(0);
     setFailed(false);
-  }, [src]);
+    return () => {
+      stopFallbackAudio();
+    };
+  }, [src, stopFallbackAudio]);
 
   useEffect(() => {
     const el = audioRef.current;
@@ -1339,7 +1362,26 @@ export const SocialMediaAudio: React.FC<SocialMediaAudioProps> = ({ src, classNa
 
   if (!src) return null;
 
+  const syncDurationFromElement = (el: HTMLAudioElement) => {
+    const d = el.duration;
+    if (Number.isFinite(d) && d > 0) {
+      setDuration(d);
+      return;
+    }
+    try {
+      if (el.seekable && el.seekable.length > 0) {
+        const end = el.seekable.end(el.seekable.length - 1);
+        if (Number.isFinite(end) && end > 0) {
+          setDuration(end);
+        }
+      }
+    } catch {
+      // ignore seekable error
+    }
+  };
+
   const handleRetry = () => {
+    stopFallbackAudio();
     setFailed(false);
     if (src && /^media:/.test(src)) {
       resolvedUrlCache.delete(src);
@@ -1352,11 +1394,71 @@ export const SocialMediaAudio: React.FC<SocialMediaAudioProps> = ({ src, classNa
     setReloadTick((t) => t + 1);
   };
 
+  const playViaWebAudioFallback = async (url: string) => {
+    try {
+      const AC =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AC) {
+        setFailed(true);
+        return;
+      }
+      const ctx = fallbackCtxRef.current || new AC();
+      fallbackCtxRef.current = ctx;
+      if (ctx.state === 'suspended') {
+        await ctx.resume();
+      }
+      const resp = await fetch(url);
+      if (!resp.ok) {
+        setFailed(true);
+        return;
+      }
+      const buf = await resp.arrayBuffer();
+      const audioBuf = await ctx.decodeAudioData(buf);
+      stopFallbackAudio();
+
+      const source = ctx.createBufferSource();
+      source.buffer = audioBuf;
+      source.connect(ctx.destination);
+      const startedAt = ctx.currentTime;
+      setDuration(audioBuf.duration || 1);
+      setCurrentTime(0);
+      setPlaying(true);
+      setFailed(false);
+
+      fallbackSourceRef.current = source;
+      fallbackTimerRef.current = window.setInterval(() => {
+        const elapsed = Math.max(0, ctx.currentTime - startedAt);
+        setCurrentTime(Math.min(audioBuf.duration || elapsed, elapsed));
+      }, 100);
+
+      source.onended = () => {
+        stopFallbackAudio();
+        setPlaying(false);
+        setCurrentTime(0);
+      };
+      source.start(0);
+    } catch {
+      stopFallbackAudio();
+      setPlaying(false);
+      setFailed(true);
+    }
+  };
+
   const togglePlay = () => {
     const el = audioRef.current;
-    if (!el || !effectiveSrc) return;
+    if (!effectiveSrc) return;
     if (playing) {
-      el.pause();
+      if (fallbackSourceRef.current) {
+        stopFallbackAudio();
+        setPlaying(false);
+        return;
+      }
+      el?.pause();
+      return;
+    }
+    if (!el) {
+      void playViaWebAudioFallback(effectiveSrc);
       return;
     }
     el.volume = 1;
@@ -1365,9 +1467,10 @@ export const SocialMediaAudio: React.FC<SocialMediaAudioProps> = ({ src, classNa
       .then(() => {
         setPlaying(true);
         setFailed(false);
+        syncDurationFromElement(el);
       })
       .catch(() => {
-        setFailed(true);
+        void playViaWebAudioFallback(effectiveSrc);
       });
   };
 
@@ -1394,15 +1497,17 @@ export const SocialMediaAudio: React.FC<SocialMediaAudioProps> = ({ src, classNa
       playsInline: true,
       className: 'sr-only',
       onLoadedMetadata: (e: React.SyntheticEvent<HTMLAudioElement>) => {
-        const d = e.currentTarget.duration;
-        if (Number.isFinite(d) && d > 0) setDuration(d);
+        syncDurationFromElement(e.currentTarget);
       },
       onDurationChange: (e: React.SyntheticEvent<HTMLAudioElement>) => {
-        const d = e.currentTarget.duration;
-        if (Number.isFinite(d) && d > 0) setDuration(d);
+        syncDurationFromElement(e.currentTarget);
       },
       onTimeUpdate: (e: React.SyntheticEvent<HTMLAudioElement>) => {
-        setCurrentTime(e.currentTarget.currentTime || 0);
+        const cur = e.currentTarget.currentTime || 0;
+        setCurrentTime(cur);
+        if (!Number.isFinite(e.currentTarget.duration)) {
+          syncDurationFromElement(e.currentTarget);
+        }
       },
       onEnded: () => {
         setPlaying(false);
@@ -1412,7 +1517,7 @@ export const SocialMediaAudio: React.FC<SocialMediaAudioProps> = ({ src, classNa
       onPlay: () => setPlaying(true),
       onError: () => {
         setPlaying(false);
-        if (effectiveSrc) setFailed(true);
+        if (effectiveSrc && !fallbackSourceRef.current) setFailed(true);
       },
     }),
     !effectiveSrc

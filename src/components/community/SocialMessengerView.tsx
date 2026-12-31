@@ -365,7 +365,8 @@ export const SocialMessengerView: React.FC<SocialMessengerViewProps> = ({
           voiceChunksRef.current = [];
           return;
         }
-        const blobType = rec.mimeType || mimeType || voiceChunksRef.current[0]?.type || 'audio/webm';
+        const rawType = rec.mimeType || mimeType || voiceChunksRef.current[0]?.type || 'audio/webm';
+        const blobType = rawType.startsWith('video/') ? rawType.replace(/^video\//, 'audio/') : rawType;
         const blob = new Blob(voiceChunksRef.current, { type: blobType });
         voiceChunksRef.current = [];
         if (blob.size < 120) {
@@ -392,8 +393,8 @@ export const SocialMessengerView: React.FC<SocialMessengerViewProps> = ({
       };
 
       voiceRecorderRef.current = rec;
-      // Record as a single complete container (no timeslice) so duration & seek metadata always work on Chrome/Safari/Android
-      rec.start();
+      // 250ms timeslice guarantees chunks flush reliably on Android Chromium & Desktop without dropping tail frames
+      rec.start(250);
       setRecordingVoice(true);
       setRecordSeconds(0);
       voiceTimerRef.current = window.setInterval(() => {
@@ -412,13 +413,6 @@ export const SocialMessengerView: React.FC<SocialMessengerViewProps> = ({
     voiceDiscardRef.current = discard;
     const rec = voiceRecorderRef.current;
     if (rec && rec.state !== 'inactive') {
-      try {
-        if (typeof rec.requestData === 'function') {
-          rec.requestData();
-        }
-      } catch {
-        // ignore requestData error
-      }
       try {
         rec.stop();
       } catch {

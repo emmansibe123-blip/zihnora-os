@@ -2339,6 +2339,10 @@ export function subscribeSocialLives(
         const raw = d.data();
         const mode: SocialLiveMode =
           raw.mode === 'audio' || raw.mode === 'screen' ? raw.mode : 'camera';
+        const roomType: SocialLiveSession['roomType'] =
+          raw.roomType === 'coaching' || raw.roomType === 'group' || raw.roomType === 'solo_qa'
+            ? raw.roomType
+            : 'group';
         items.push({
           id: String(raw.id || d.id),
           hostUid: String(raw.hostUid || ''),
@@ -2348,6 +2352,15 @@ export function subscribeSocialLives(
           description: String(raw.description || ''),
           topic: String(raw.topic || 'General'),
           mode,
+          roomType,
+          visibility: raw.visibility === 'private' ? 'private' : 'public',
+          approvalRequired: Boolean(raw.approvalRequired),
+          hasPasscode: Boolean(raw.hasPasscode),
+          coachInfo: typeof raw.coachInfo === 'string' && raw.coachInfo ? raw.coachInfo : undefined,
+          maxParticipants:
+            typeof raw.maxParticipants === 'number' && Number.isFinite(raw.maxParticipants)
+              ? Math.min(50, Math.max(2, Math.round(raw.maxParticipants)))
+              : undefined,
           status: raw.status === 'ended' ? 'ended' : 'live',
           reactionsCount: Math.max(0, Number(raw.reactionsCount) || 0),
           peakViewers: Math.max(0, Number(raw.peakViewers) || 0),
@@ -2376,10 +2389,27 @@ export function subscribeSocialLives(
 export async function createSocialLive(
   user: User,
   profile: CommunityProfile,
-  payload: { title: string; description?: string; topic: string; mode: SocialLiveMode }
+  payload: {
+    title: string;
+    description?: string;
+    topic: string;
+    mode: SocialLiveMode;
+    roomType?: SocialLiveSession['roomType'];
+    visibility?: 'public' | 'private';
+    approvalRequired?: boolean;
+    hasPasscode?: boolean;
+    coachInfo?: string;
+    maxParticipants?: number;
+  }
 ): Promise<string> {
   const id = makeSafeDocId('live');
   const path = `socialLives/${id}`;
+  const roomType = payload.roomType || 'group';
+  const visibility = payload.visibility === 'private' ? 'private' : 'public';
+  const maxParticipants =
+    roomType === 'coaching'
+      ? 2
+      : Math.min(50, Math.max(2, Math.round(payload.maxParticipants || 16)));
   try {
     await setDoc(doc(db, 'socialLives', id), {
       id,
@@ -2390,6 +2420,12 @@ export async function createSocialLive(
       description: (payload.description || '').trim().slice(0, 500),
       topic: payload.topic.trim().slice(0, 48) || 'Study',
       mode: payload.mode,
+      roomType,
+      visibility,
+      approvalRequired: Boolean(payload.approvalRequired),
+      hasPasscode: Boolean(payload.hasPasscode),
+      ...(payload.coachInfo?.trim() ? { coachInfo: payload.coachInfo.trim().slice(0, 240) } : {}),
+      maxParticipants,
       status: 'live',
       reactionsCount: 0,
       peakViewers: 1,

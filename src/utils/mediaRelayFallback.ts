@@ -62,6 +62,7 @@ export class RoomMediaRelayClient {
 
   private ws: WebSocket | null = null;
   private reconnectTimer: number | null = null;
+  private pingTimer: number | null = null;
   private active = false;
   private disposed = false;
 
@@ -119,6 +120,13 @@ export class RoomMediaRelayClient {
   }
 
   public unlockAudio() {
+    if (typeof AudioContext !== 'undefined' && !this.recvAudioCtx) {
+      try {
+        this.recvAudioCtx = new AudioContext();
+      } catch {
+        // ignore if AudioContext construction fails before interaction
+      }
+    }
     if (this.recvAudioCtx && this.recvAudioCtx.state === 'suspended') {
       void this.recvAudioCtx.resume().catch(() => {});
     }
@@ -199,11 +207,15 @@ export class RoomMediaRelayClient {
 
       ws.onclose = () => {
         if (this.ws === ws) this.ws = null;
+        if (this.pingTimer !== null) {
+          window.clearInterval(this.pingTimer);
+          this.pingTimer = null;
+        }
         if (!this.disposed && this.active && this.reconnectTimer === null) {
           this.reconnectTimer = window.setTimeout(() => {
             this.reconnectTimer = null;
             this.connectSocket();
-          }, 2500);
+          }, 2000);
         }
       };
 
@@ -215,12 +227,16 @@ export class RoomMediaRelayClient {
         this.reconnectTimer = window.setTimeout(() => {
           this.reconnectTimer = null;
           this.connectSocket();
-        }, 3000);
+        }, 2500);
       }
     }
   }
 
   private closeSocket() {
+    if (this.pingTimer !== null) {
+      window.clearInterval(this.pingTimer);
+      this.pingTimer = null;
+    }
     if (this.reconnectTimer !== null) {
       window.clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -272,6 +288,9 @@ export class RoomMediaRelayClient {
       try {
         const ctx = new AudioContext();
         this.sendAudioCtx = ctx;
+        if (ctx.state === 'suspended') {
+          void ctx.resume().catch(() => {});
+        }
         const audioOnlyStream = new MediaStream([audioTracks[0]]);
         const src = ctx.createMediaStreamSource(audioOnlyStream);
         const proc = ctx.createScriptProcessor(2048, 1, 1);
@@ -297,7 +316,7 @@ export class RoomMediaRelayClient {
             const v = Math.abs(input[i]);
             if (v > peak) peak = v;
           }
-          if (peak < 0.0015) return; // DTX silence suppression
+          if (peak < 0.0007) return; // Gentle silence gate preserves softer voices
 
           const pcm16 = downsampleToInt16(input, ctx.sampleRate, TARGET_SAMPLE_RATE);
           const bytes = new Uint8Array(pcm16.buffer, pcm16.byteOffset, pcm16.byteLength);
@@ -424,7 +443,7 @@ export class RoomMediaRelayClient {
       this.recvVideoUrlMap.set(senderUid, nextUrl);
       this.onRemoteVideoFrame(senderUid, nextUrl);
       if (prevUrl) {
-        window.setTimeout(() => URL.revokeObjectURL(prevUrl), 150);
+        window.setTimeout(() => URL.revokeObjectURL(prevUrl), 250);
       }
     }
   }
@@ -460,9 +479,9 @@ export class RoomMediaRelayClient {
     }
 
     const now = ctx.currentTime;
-    let nextTime = this.recvNextTimeMap.get(senderUid) ?? now + 0.05;
-    if (nextTime < now - 0.05 || nextTime > now + 0.4) {
-      nextTime = now + 0.05;
+    let nextTime = this.recvNextTimeMap.get(senderUid) ?? now + 0.04;
+    if (nextTime < now - 0.05 || nextTime > now + 0.35) {
+      nextTime = now + 0.04;
     }
 
     const src = ctx.createBufferSource();

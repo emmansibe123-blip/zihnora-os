@@ -990,8 +990,10 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'hostUid', 'hostName', 'hostAvatar', 'title', 'description',
-          'topic', 'mode', 'status', 'reactionsCount', 'peakViewers',
-          'moderationStatus', 'recordingUrl', 'recordingThumbUrl', 'endedPostId',
+          'topic', 'mode', 'roomType', 'visibility', 'approvalRequired',
+          'hasPasscode', 'coachInfo', 'maxParticipants', 'status',
+          'reactionsCount', 'peakViewers', 'moderationStatus',
+          'recordingUrl', 'recordingThumbUrl', 'endedPostId',
           'startedAt', 'endedAt', 'updatedAt'
         ])
         && data.id is string && data.id == liveId && isValidId(data.id)
@@ -1002,6 +1004,12 @@ service cloud.firestore {
         && data.description is string && data.description.size() <= 500
         && data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 48
         && data.mode in ['camera', 'audio', 'screen']
+        && (!('roomType' in data) || data.roomType in ['coaching', 'group', 'solo_qa'])
+        && (!('visibility' in data) || data.visibility in ['public', 'private'])
+        && (!('approvalRequired' in data) || data.approvalRequired is bool)
+        && (!('hasPasscode' in data) || data.hasPasscode is bool)
+        && (!('coachInfo' in data) || (data.coachInfo is string && data.coachInfo.size() <= 240))
+        && (!('maxParticipants' in data) || (data.maxParticipants is int && data.maxParticipants >= 2 && data.maxParticipants <= 50))
         && data.status in ['live', 'ended']
         && data.reactionsCount is int && data.reactionsCount >= 0
         && data.peakViewers is int && data.peakViewers >= 0
@@ -2039,6 +2047,7 @@ service cloud.firestore {
             incoming().moderationStatus == existing().moderationStatus &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'endedAt', 'title', 'description', 'peakViewers',
+              'approvalRequired', 'visibility', 'maxParticipants',
               'recordingUrl', 'recordingThumbUrl', 'endedPostId', 'updatedAt'
             ])
           ) ||
