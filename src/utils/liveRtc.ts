@@ -9,7 +9,34 @@ export const LIVE_RTC_CONFIG: RTCConfiguration = {
     { urls: 'stun:stun.cloudflare.com:3478' },
   ],
   iceCandidatePoolSize: 8,
+  bundlePolicy: 'max-bundle',
 };
+
+let activeRtcConfig: RTCConfiguration = LIVE_RTC_CONFIG;
+let iceConfigFetchedAt = 0;
+
+export async function refreshLiveRtcConfig(): Promise<RTCConfiguration> {
+  if (Date.now() - iceConfigFetchedAt < 5 * 60_000) {
+    return activeRtcConfig;
+  }
+  try {
+    const resp = await fetch('/api/live/ice-servers');
+    if (resp.ok) {
+      const data = (await resp.json()) as { iceServers?: RTCIceServer[] };
+      if (Array.isArray(data.iceServers) && data.iceServers.length > 0) {
+        activeRtcConfig = {
+          iceServers: data.iceServers,
+          iceCandidatePoolSize: 8,
+          bundlePolicy: 'max-bundle',
+        };
+        iceConfigFetchedAt = Date.now();
+      }
+    }
+  } catch {
+    // Keep default STUN configuration
+  }
+  return activeRtcConfig;
+}
 
 export interface LiveRtcSignalPayload {
   toUid: string;
@@ -155,7 +182,8 @@ interface InPeerEntry {
   disconnectTimer: number | null;
 }
 
-const HELLO_RETRY_MS = 3500;
+const HELLO_RETRY_MS = 8_000;
+const CONNECTING_GRACE_MS = 12_000;
 
 /**
  * Zero-glare Multi-Broadcaster WebRTC Mesh Controller over Express SSE/REST signaling.
@@ -180,6 +208,7 @@ export class LiveRtcMeshManager {
   private peerStates = new Map<string, LivePeerConnState>();
   private processedSignalIds = new Set<string>();
   private sentHelloEpochs = new Map<string, { key: string; sentAt: number }>();
+  private inPeerCreatedAt = new Map<string, number>();
   private disposed = false;
 
   constructor(opts: {
@@ -198,6 +227,7 @@ export class LiveRtcMeshManager {
     this.onPeerStatesChange = opts.onPeerStatesChange;
     this.onKicked = opts.onKicked;
     this.onMuteControl = opts.onMuteControl;
+    void refreshLiveRtcConfig();
   }
 
   public sendKick(targetUid: string) {
@@ -308,6 +338,15 @@ export class LiveRtcMeshManager {
       const existingIn = this.inPeers.get(bUid);
       const stream = this.remoteStreams.get(bUid);
       const hasLiveTrack = Boolean(stream && stream.getTracks().some((t) => t.readyState !== 'ended'));
+      const inCreatedAt = this.inPeerCreatedAt.get(bUid) || 0;
+      const inActivelyConnecting =
+        existingIn &&
+        existingIn.sessionEpoch === bEpoch &&
+        Date.now() - inCreatedAt < CONNECTING_GRACE_MS &&
+        existingIn.pc.connectionState !== 'failed' &&
+        existingIn.pc.connectionState !== 'closed' &&
+        existingIn.pc.iceConnectionState !== 'failed' &&
+        existingIn.pc.iceConnectionState !== 'closed';
       const pcHealthy =
         existingIn &&
         existingIn.sessionEpoch === bEpoch &&
@@ -316,7 +355,7 @@ export class LiveRtcMeshManager {
         existingIn.pc.iceConnectionState !== 'failed' &&
         existingIn.pc.iceConnectionState !== 'closed';
 
-      if (pcHealthy && hasLiveTrack) continue;
+      if ((pcHealthy && hasLiveTrack) || inActivelyConnecting) continue;
 
       const key = `${bEpoch}:${this.viewerBootEpoch}`;
       const prevHello = this.sentHelloEpochs.get(bUid);
@@ -412,18 +451,21 @@ export class LiveRtcMeshManager {
             existing.pc.connectionState === 'connected' ||
             existing.pc.iceConnectionState === 'connected' ||
             existing.pc.iceConnectionState === 'completed';
-          const isFreshAttempt = Date.now() - existing.createdAt < 1800;
+          const isFailedOrClosed =
+            existing.pc.connectionState === 'failed' ||
+            existing.pc.connectionState === 'closed' ||
+            existing.pc.iceConnectionState === 'failed' ||
+            existing.pc.iceConnectionState === 'closed';
+          const isStillConnecting =
+            !isFailedOrClosed && Date.now() - existing.createdAt < CONNECTING_GRACE_MS;
 
-          if (
-            isConnected &&
-            existing.pc.iceConnectionState !== 'failed' &&
-            existing.pc.iceConnectionState !== 'disconnected'
-          ) {
+          if (isConnected) {
             existing.targetBootEpoch = sig.sessionEpoch;
             return;
           }
-          // Only skip if we JUST sent an offer for the same boot epoch within the last ~1.8s
-          if (isFreshAttempt && existing.targetBootEpoch === sig.sessionEpoch) {
+          // Keep an active connecting RTCPeerConnection alive long enough for ICE/DTLS to finish!
+          if (isStillConnecting) {
+            existing.targetBootEpoch = sig.sessionEpoch;
             return;
           }
         }
@@ -502,7 +544,7 @@ export class LiveRtcMeshManager {
   private async startOutboundOffer(peerUid: string, targetBootEpoch: number) {
     if (this.disposed || !this.localStream || this.localEpoch <= 0) return;
     const localEpoch = this.localEpoch;
-    const pc = new RTCPeerConnection(LIVE_RTC_CONFIG);
+    const pc = new RTCPeerConnection(activeRtcConfig);
     const entry: OutPeerEntry = {
       peerUid,
       targetBootEpoch,
@@ -566,10 +608,7 @@ export class LiveRtcMeshManager {
     pc.oniceconnectionstatechange = handleOutState;
 
     try {
-      const offer = await pc.createOffer({
-        offerToReceiveAudio: false,
-        offerToReceiveVideo: false,
-      });
+      const offer = await pc.createOffer();
       if (this.disposed || this.outPeers.get(peerUid) !== entry) return;
       await pc.setLocalDescription(offer);
       await postLiveSignalRelay(this.liveId, this.fbUser.uid, {
@@ -595,7 +634,8 @@ export class LiveRtcMeshManager {
       this.closeInPeer(broadcasterUid);
     }
 
-    const pc = new RTCPeerConnection(LIVE_RTC_CONFIG);
+    const pc = new RTCPeerConnection(activeRtcConfig);
+    this.inPeerCreatedAt.set(broadcasterUid, Date.now());
     const entry: InPeerEntry = {
       broadcasterUid,
       sessionEpoch,
@@ -753,6 +793,7 @@ export class LiveRtcMeshManager {
 
   private closeInPeer(broadcasterUid: string) {
     const entry = this.inPeers.get(broadcasterUid);
+    this.inPeerCreatedAt.delete(broadcasterUid);
     if (entry) {
       if (entry.disconnectTimer !== null) {
         window.clearTimeout(entry.disconnectTimer);

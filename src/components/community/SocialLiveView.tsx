@@ -312,11 +312,25 @@ const StageVideoTile: React.FC<StageVideoTileProps> = ({
       el.srcObject = new MediaStream(videoTracks);
       lastVideoSigRef.current = videoSig;
     }
-    el.muted = true; // Video element is ALWAYS muted; remote voice plays on dedicated <audio>
-    const p = el.play();
-    if (p && typeof p.catch === 'function') {
-      p.catch(() => {});
-    }
+    const playVideo = () => {
+      el.muted = true; // Video element is ALWAYS muted; remote voice plays on dedicated <audio>
+      const p = el.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => {});
+      }
+    };
+    playVideo();
+    el.onloadedmetadata = playVideo;
+    // Wake remote video immediately once the first WebRTC RTP frame lands
+    videoTracks.forEach((t) => {
+      t.onunmute = playVideo;
+    });
+    return () => {
+      el.onloadedmetadata = null;
+      videoTracks.forEach((t) => {
+        if (t.onunmute === playVideo) t.onunmute = null;
+      });
+    };
   }, [stream, videoSig, hasVideoTrack]);
 
   // Dedicated REMOTE <audio> element (immune to video toggles, camera off, or display:none throttling!)
@@ -356,6 +370,11 @@ const StageVideoTile: React.FC<StageVideoTileProps> = ({
     audioTracks.forEach((t) => {
       t.onunmute = attemptPlay;
     });
+    return () => {
+      audioTracks.forEach((t) => {
+        if (t.onunmute === attemptPlay) t.onunmute = null;
+      });
+    };
   }, [stream, audioSig, isMe, audioMuted, unmuteTick]);
 
   const statusText = useMemo(() => {
@@ -525,6 +544,30 @@ const StageVideoTile: React.FC<StageVideoTileProps> = ({
         }`}
       >
         <div className="flex items-center gap-1 min-w-0">
+          {!isMe && connState && (
+            <span
+              className={`inline-block shrink-0 rounded-full ${compact ? 'w-1.5 h-1.5' : 'w-2 h-2'} ${
+                connState === 'connected'
+                  ? 'bg-emerald-400'
+                  : connState === 'failed'
+                    ? 'bg-red-500'
+                    : 'bg-amber-400 animate-pulse'
+              }`}
+              title={
+                connState === 'connected'
+                  ? isBn
+                    ? 'সংযুক্ত'
+                    : 'Connected'
+                  : connState === 'failed'
+                    ? isBn
+                      ? 'সংযোগ ব্যর্থ'
+                      : 'Connection failed'
+                    : isBn
+                      ? 'সংযোগ হচ্ছে...'
+                      : 'Connecting...'
+              }
+            />
+          )}
           <span
             className={`px-1 py-0.5 rounded font-extrabold uppercase shrink-0 ${
               compact ? 'text-[8px] leading-none' : 'text-[9px]'
@@ -960,7 +1003,7 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
         void pushPresenceNow(roomId);
       }, 20_000);
 
-      // Periodically nudge syncPeers so dropped/early hello signals auto-retry every ~4s
+      // Periodically nudge syncPeers so dropped/early hello signals auto-retry every ~8s
       retrySyncTimer = window.setInterval(() => {
         if (disposed || !rtcManagerRef.current) return;
         const vList = viewersRef.current;
@@ -975,7 +1018,7 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
             sessionEpoch: p.sessionEpoch,
           })),
         });
-      }, 4000);
+      }, 8000);
 
       window.addEventListener('pagehide', handlePageHide);
       window.addEventListener('beforeunload', handlePageHide);

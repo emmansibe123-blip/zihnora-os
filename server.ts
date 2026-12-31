@@ -410,8 +410,14 @@ async function startServer() {
     graceTimer: ReturnType<typeof setTimeout> | null;
   }
 
+  interface BufferedLiveSignal {
+    event: Record<string, unknown>;
+    expiresAt: number;
+  }
+
   interface LiveRoomRelay {
     peers: Map<string, LivePeerRecord>;
+    pendingSignals: Map<string, BufferedLiveSignal[]>;
     ended: boolean;
     endedAt: number;
     endedPostId?: string;
@@ -463,6 +469,7 @@ async function startServer() {
       }
       room = {
         peers: new Map(),
+        pendingSignals: new Map(),
         ended: false,
         endedAt: 0,
         guestsMutedByHost: false,
@@ -471,6 +478,28 @@ async function startServer() {
       liveRooms.set(liveId, room);
     }
     return room;
+  }
+
+  function bufferPendingSignal(room: LiveRoomRelay, toUid: string, event: Record<string, unknown>) {
+    const now = Date.now();
+    const list = (room.pendingSignals.get(toUid) || []).filter((item) => item.expiresAt > now);
+    list.push({ event, expiresAt: now + 20_000 });
+    if (list.length > 60) {
+      list.splice(0, list.length - 60);
+    }
+    room.pendingSignals.set(toUid, list);
+  }
+
+  function flushPendingSignals(room: LiveRoomRelay, uid: string, res: Response) {
+    const list = room.pendingSignals.get(uid);
+    if (!list || list.length === 0) return;
+    room.pendingSignals.delete(uid);
+    const now = Date.now();
+    for (const item of list) {
+      if (item.expiresAt > now) {
+        writeSseEvent(res, 'signal', item.event);
+      }
+    }
   }
 
   function pruneStalePeers(room: LiveRoomRelay) {
@@ -547,6 +576,32 @@ async function startServer() {
     }
   }
 
+  app.get('/api/live/ice-servers', (_req: Request, res: Response) => {
+    const iceServers: Array<{ urls: string | string[]; username?: string; credential?: string }> = [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+      { urls: 'stun:stun2.l.google.com:19302' },
+      { urls: 'stun:stun.cloudflare.com:3478' },
+    ];
+    const turnUrlsRaw = (process.env.TURN_URLS || process.env.TURN_URL || '').trim();
+    const turnUsername = (process.env.TURN_USERNAME || '').trim();
+    const turnCredential = (process.env.TURN_CREDENTIAL || '').trim();
+    if (turnUrlsRaw) {
+      const urls = turnUrlsRaw
+        .split(',')
+        .map((u) => u.trim())
+        .filter((u) => /^turns?:/i.test(u));
+      if (urls.length > 0) {
+        iceServers.push({
+          urls: urls.length === 1 ? urls[0] : urls,
+          ...(turnUsername ? { username: turnUsername } : {}),
+          ...(turnCredential ? { credential: turnCredential } : {}),
+        });
+      }
+    }
+    res.json({ iceServers, turnConfigured: Boolean(turnUrlsRaw) });
+  });
+
   app.get('/api/live/events', (req: Request, res: Response) => {
     const liveId = typeof req.query.liveId === 'string' ? req.query.liveId.trim() : '';
     const uid = typeof req.query.uid === 'string' ? req.query.uid.trim() : '';
@@ -606,6 +661,8 @@ async function startServer() {
 
     // Broadcast updated snapshot immediately to everyone including newly connected peer
     broadcastRoomState(liveId, room);
+    // Flush any WebRTC offer/answer/candidate signals buffered while this peer was connecting
+    flushPendingSignals(room, uid, res);
 
     const keepAlive = setInterval(() => {
       const current = room.peers.get(uid);
@@ -796,6 +853,10 @@ async function startServer() {
       if (target?.res) {
         writeSseEvent(target.res, 'signal', sigEvent);
         delivered = 1;
+      } else {
+        // Buffer targeted signal briefly so mobile SSE reconnects never lose offers/answers/candidates
+        bufferPendingSignal(room, toUid, sigEvent);
+        delivered = 0;
       }
     } else {
       for (const peer of room.peers.values()) {
@@ -805,7 +866,7 @@ async function startServer() {
         }
       }
     }
-    res.json({ ok: true, delivered });
+    res.json({ ok: true, delivered, buffered: Boolean(toUid && delivered === 0) });
   });
 
   app.post('/api/live/leave', (req: Request, res: Response) => {
