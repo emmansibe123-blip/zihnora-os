@@ -147,6 +147,7 @@ import { SocialExploreView } from './SocialExploreView';
 import { SocialReelsView } from './SocialReelsView';
 import { SocialLiveView } from './SocialLiveView';
 import { SocialNasheedView } from './SocialNasheedView';
+import { ZihnoraSocialLogo } from './ZihnoraSocialLogo';
 
 const LOCAL_PREFS_KEY = 'zihnora_community_local_prefs_v1';
 const NASHEED_FAVS_KEY = 'zihnora_nasheed_favs_v1';
@@ -1724,22 +1725,18 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
 
   return (
     <div className="space-y-4 pb-20 lg:pb-6">
-      {/* Clean Minimal Top Bar */}
+      {/* Clean ZIHNORA Social Top Bar */}
       <header
-        className="px-1 pt-1 pb-2 space-y-3"
+        className="px-1 pt-1 pb-3 space-y-3 border-b"
+        style={{ borderColor: 'var(--fm-line)' }}
       >
         <div className="flex items-center justify-between gap-3">
           <button
             type="button"
             onClick={() => handleSelectNavTab('feed')}
-            className="flex items-center gap-2.5 text-left cursor-pointer min-w-0"
+            className="flex items-center gap-2.5 text-left cursor-pointer min-w-0 hover:opacity-90 transition-opacity"
           >
-            <h1
-              className="font-display text-lg sm:text-xl font-bold tracking-tight whitespace-nowrap"
-              style={{ color: 'var(--fm-text)' }}
-            >
-              ZIHNORA Social
-            </h1>
+            <ZihnoraSocialLogo size="md" isBn={isBn} />
           </button>
 
           <div className="flex items-center gap-1.5 shrink-0">
@@ -1932,41 +1929,60 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         {/* Left Navigation Column (Desktop) */}
         <aside className="hidden lg:block lg:col-span-3 space-y-3 sticky top-4">
-          {/* Quick Profile Card */}
+          {/* Quick Profile Spotlight Card */}
           <button
             type="button"
             onClick={() => handleSelectNavTab('profile')}
-            className="w-full fm-card p-3.5 flex items-center gap-3 text-left cursor-pointer hover:opacity-95 transition-opacity"
+            className="w-full fm-feed-card overflow-hidden text-left cursor-pointer hover:opacity-95 transition-all"
           >
             <div
-              className="w-11 h-11 rounded-full overflow-hidden border flex items-center justify-center font-bold shrink-0"
+              className="h-10 w-full"
               style={{
-                background: 'var(--fm-accent-soft)',
-                borderColor: 'var(--fm-accent)',
-                color: 'var(--fm-accent)',
+                background:
+                  'linear-gradient(125deg, color-mix(in srgb, var(--fm-accent) 26%, transparent), color-mix(in srgb, var(--fm-cyan) 18%, transparent), var(--fm-surface-2))',
               }}
-            >
-              {myProfile.avatarUrl ? (
-                <SocialMediaImage
-                  src={myProfile.avatarUrl}
-                  alt={myProfile.username}
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                myProfile.username.charAt(0).toUpperCase()
-              )}
+            />
+            <div className="px-3.5 pb-3.5 -mt-5 flex items-end gap-3">
+              <div
+                className="w-12 h-12 rounded-2xl overflow-hidden border-2 flex items-center justify-center font-social-display font-bold shrink-0 shadow-md"
+                style={{
+                  background: 'var(--fm-surface-2)',
+                  borderColor: 'var(--fm-surface)',
+                  color: 'var(--fm-accent)',
+                }}
+              >
+                {myProfile.avatarUrl ? (
+                  <SocialMediaImage
+                    src={myProfile.avatarUrl}
+                    alt={myProfile.username}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  myProfile.username.charAt(0).toUpperCase()
+                )}
+              </div>
+              <div className="min-w-0 flex-1 pt-5">
+                <div className="font-social-display text-sm font-bold truncate" style={{ color: 'var(--fm-text)' }}>
+                  {myProfile.username}
+                </div>
+                <div className="text-[11px] truncate" style={{ color: 'var(--fm-muted)' }}>
+                  @{myProfile.handle}
+                </div>
+              </div>
             </div>
-            <div className="min-w-0 flex-1">
-              <div className="text-xs font-extrabold truncate" style={{ color: 'var(--fm-text)' }}>
-                {myProfile.username}
-              </div>
-              <div className="text-[11px] truncate" style={{ color: 'var(--fm-muted)' }}>
-                @{myProfile.handle}
-              </div>
-              <div className="text-[10px] mt-0.5 tabular-nums" style={{ color: 'var(--fm-cyan)' }}>
-                {friendUids.length} {isBn ? 'বন্ধু' : 'friends'} · {myProfile.postsCount}{' '}
-                {isBn ? 'পোস্ট' : 'posts'}
-              </div>
+            <div
+              className="px-3.5 py-2 border-t flex items-center gap-2 text-[11px] tabular-nums"
+              style={{ borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}
+            >
+              <span className="font-semibold" style={{ color: 'var(--fm-text)' }}>
+                {friendUids.length}
+              </span>{' '}
+              <span>{isBn ? 'বন্ধু' : 'friends'}</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-semibold" style={{ color: 'var(--fm-accent)' }}>
+                {myProfile.postsCount}
+              </span>{' '}
+              <span>{isBn ? 'পোস্ট' : 'posts'}</span>
             </div>
           </button>
 
@@ -2403,12 +2419,12 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
         {showRightSidebar && (
           <aside className="hidden lg:block lg:col-span-3 space-y-4 sticky top-4">
             {/* Online Friends */}
-            <div className="fm-card p-4 space-y-3">
+            <div className="fm-feed-card p-4 space-y-3">
               <div className="flex items-center justify-between">
-                <h3 className="text-xs font-extrabold" style={{ color: 'var(--fm-text)' }}>
+                <h3 className="font-social-display text-xs font-extrabold" style={{ color: 'var(--fm-text)' }}>
                   {isBn ? 'অনলাইন বন্ধু' : 'Online Friends'}
                 </h3>
-                <span className="text-[11px] font-bold" style={{ color: 'var(--fm-green)' }}>
+                <span className="text-[11px] font-bold tabular-nums" style={{ color: 'var(--fm-green)' }}>
                   {onlineFriends.length}
                 </span>
               </div>
@@ -2430,7 +2446,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                     >
                       <div className="relative shrink-0">
                         <div
-                          className="w-8 h-8 rounded-full overflow-hidden border flex items-center justify-center text-[11px] font-bold"
+                          className="w-8 h-8 rounded-xl overflow-hidden border flex items-center justify-center text-[11px] font-bold"
                           style={{ borderColor: 'var(--fm-line)' }}
                         >
                           {f.avatarUrl ? (
@@ -2444,12 +2460,12 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                           )}
                         </div>
                         <span
-                          className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2"
+                          className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2"
                           style={{ background: 'var(--fm-green)', borderColor: 'var(--fm-surface-2)' }}
                         />
                       </div>
                       <div className="min-w-0 flex-1">
-                        <div className="text-xs font-semibold truncate" style={{ color: 'var(--fm-text)' }}>
+                        <div className="font-social-display text-xs font-semibold truncate" style={{ color: 'var(--fm-text)' }}>
                           {f.username}
                         </div>
                         <div className="text-[10px]" style={{ color: 'var(--fm-muted)' }}>
@@ -2464,15 +2480,15 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
 
             {/* Suggested Friends */}
             {suggestedFriends.length > 0 && (
-              <div className="fm-card p-4 space-y-3">
+              <div className="fm-feed-card p-4 space-y-3">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-xs font-extrabold" style={{ color: 'var(--fm-text)' }}>
+                  <h3 className="font-social-display text-xs font-extrabold" style={{ color: 'var(--fm-text)' }}>
                     {isBn ? 'প্রস্তাবিত বন্ধু' : 'People You May Know'}
                   </h3>
                   <button
                     type="button"
                     onClick={() => handleSelectNavTab('friends')}
-                    className="text-[11px] font-semibold cursor-pointer"
+                    className="text-[11px] font-semibold cursor-pointer hover:underline"
                     style={{ color: 'var(--fm-accent)' }}
                   >
                     {isBn ? 'সব দেখুন' : 'See all'}

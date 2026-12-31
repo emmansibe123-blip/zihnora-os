@@ -339,16 +339,15 @@ export const SocialPostComposer: React.FC<SocialPostComposerProps> = ({
 
   return (
     <div
-      className="fm-card p-4 space-y-3"
-      style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
+      className="fm-feed-card p-4 sm:p-5 space-y-3.5"
     >
       {/* Top Facebook-Style Trigger Row */}
       <div className="flex items-center gap-3">
         <div
-          className="w-10 h-10 rounded-full overflow-hidden border flex items-center justify-center font-display font-bold shrink-0"
+          className="w-11 h-11 rounded-2xl overflow-hidden border flex items-center justify-center font-social-display font-bold shrink-0"
           style={{
             background: 'var(--fm-accent-soft)',
-            borderColor: 'var(--fm-line)',
+            borderColor: 'color-mix(in srgb, var(--fm-accent) 34%, var(--fm-line))',
             color: 'var(--fm-accent)',
           }}
         >
@@ -366,7 +365,7 @@ export const SocialPostComposer: React.FC<SocialPostComposerProps> = ({
         <button
           type="button"
           onClick={() => openMode()}
-          className="flex-1 text-left px-4 py-2.5 rounded-full border text-sm transition-colors cursor-pointer hover:border-[var(--fm-accent)]"
+          className="flex-1 text-left px-4 py-2.5 rounded-2xl border text-sm transition-colors cursor-pointer hover:border-[var(--fm-accent)] min-h-[42px]"
           style={{
             background: 'var(--fm-input)',
             borderColor: 'var(--fm-line)',
@@ -374,7 +373,7 @@ export const SocialPostComposer: React.FC<SocialPostComposerProps> = ({
           }}
         >
           {isBn
-            ? `${myProfile.username.split(' ')[0]}, আপনার মনে কী চলছে বা আজ কী শিখলেন?`
+            ? `${myProfile.username.split(' ')[0]}, আজকের চিন্তা, নোট বা ছবি শেয়ার করুন...`
             : `What's on your mind, ${myProfile.username.split(' ')[0]}? Share a photo, note, or milestone...`}
         </button>
       </div>
@@ -384,7 +383,7 @@ export const SocialPostComposer: React.FC<SocialPostComposerProps> = ({
         className="flex items-center gap-1 overflow-x-auto pt-2.5 border-t"
         style={{ borderColor: 'var(--fm-line)' }}
       >
-        <label className="flex-1 min-w-fit py-2 px-3 rounded-xl hover:bg-[var(--fm-surface-2)] text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap" style={{ color: 'var(--fm-green)' }}>
+        <label className="font-social-display flex-1 min-w-fit py-2 px-3 rounded-xl hover:bg-[var(--fm-surface-2)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap min-h-[38px]" style={{ color: 'var(--fm-green)' }}>
           <ImageIcon className="w-4 h-4" />
           <span>{isBn ? 'ছবি / ভিডিও' : 'Photo / Video'}</span>
           <input
@@ -399,7 +398,7 @@ export const SocialPostComposer: React.FC<SocialPostComposerProps> = ({
         <button
           type="button"
           onClick={() => openMode('nasheed')}
-          className="flex-1 min-w-fit py-2 px-3 rounded-xl hover:bg-[var(--fm-surface-2)] text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+          className="font-social-display flex-1 min-w-fit py-2 px-3 rounded-xl hover:bg-[var(--fm-surface-2)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap min-h-[38px]"
           style={{ color: 'var(--fm-accent)' }}
         >
           <Music2 className="w-4 h-4" />
@@ -409,7 +408,7 @@ export const SocialPostComposer: React.FC<SocialPostComposerProps> = ({
         <button
           type="button"
           onClick={() => openMode('feeling')}
-          className="flex-1 min-w-fit py-2 px-3 rounded-xl hover:bg-[var(--fm-surface-2)] text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+          className="font-social-display flex-1 min-w-fit py-2 px-3 rounded-xl hover:bg-[var(--fm-surface-2)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap min-h-[38px]"
           style={{ color: 'var(--fm-gold)' }}
         >
           <Smile className="w-4 h-4" />
@@ -419,7 +418,7 @@ export const SocialPostComposer: React.FC<SocialPostComposerProps> = ({
         <button
           type="button"
           onClick={() => openMode('poll')}
-          className="flex-1 min-w-fit py-2 px-3 rounded-xl hover:bg-[var(--fm-surface-2)] text-xs font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+          className="font-social-display flex-1 min-w-fit py-2 px-3 rounded-xl hover:bg-[var(--fm-surface-2)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap min-h-[38px]"
           style={{ color: 'var(--fm-cyan)' }}
         >
           <BarChart2 className="w-4 h-4" />
@@ -429,7 +428,7 @@ export const SocialPostComposer: React.FC<SocialPostComposerProps> = ({
         <button
           type="button"
           onClick={() => openMode('link')}
-          className="py-2 px-2.5 rounded-xl hover:bg-[var(--fm-surface-2)] text-xs font-medium inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+          className="py-2 px-3 rounded-xl hover:bg-[var(--fm-surface-2)] text-xs font-semibold inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap min-h-[38px]"
           style={{ color: 'var(--fm-muted)' }}
           aria-label="Attach link"
         >
