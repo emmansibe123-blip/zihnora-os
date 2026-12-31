@@ -415,6 +415,8 @@ async function startServer() {
     ended: boolean;
     endedAt: number;
     endedPostId?: string;
+    guestsMutedByHost: boolean;
+    hostUid?: string;
     updatedAt: number;
   }
 
@@ -459,7 +461,13 @@ async function startServer() {
           }
         }
       }
-      room = { peers: new Map(), ended: false, endedAt: 0, updatedAt: Date.now() };
+      room = {
+        peers: new Map(),
+        ended: false,
+        endedAt: 0,
+        guestsMutedByHost: false,
+        updatedAt: Date.now(),
+      };
       liveRooms.set(liveId, room);
     }
     return room;
@@ -517,6 +525,7 @@ async function startServer() {
       participants,
       ended: room.ended,
       endedPostId: room.endedPostId || null,
+      guestsMutedByHost: room.guestsMutedByHost,
       ts: Date.now(),
     };
   }
@@ -699,7 +708,11 @@ async function startServer() {
       !LIVE_ID_REGEX.test(liveId) ||
       !LIVE_ID_REGEX.test(fromUid) ||
       (toUid && !LIVE_ID_REGEX.test(toUid)) ||
-      (kind !== 'offer' && kind !== 'answer' && kind !== 'candidate' && kind !== 'kick') ||
+      (kind !== 'offer' &&
+        kind !== 'answer' &&
+        kind !== 'candidate' &&
+        kind !== 'kick' &&
+        kind !== 'mute_control') ||
       payload.length > 36_000
     ) {
       res.status(400).json({ error: 'INVALID_SIGNAL' });
@@ -735,6 +748,46 @@ async function startServer() {
       }
       broadcastRoomState(liveId, room);
       res.json({ ok: true, delivered });
+      return;
+    }
+
+    if (kind === 'mute_control') {
+      let muted = true;
+      let hostUid = fromUid;
+      try {
+        const parsed = JSON.parse(payload) as { muted?: boolean; hostUid?: string };
+        muted = parsed.muted !== false;
+        if (typeof parsed.hostUid === 'string' && LIVE_ID_REGEX.test(parsed.hostUid)) {
+          hostUid = parsed.hostUid;
+        }
+      } catch {
+        // default muted = true
+      }
+      room.hostUid = hostUid;
+
+      if (toUid) {
+        const target = room.peers.get(toUid);
+        if (target) {
+          if (muted) target.micEnabled = false;
+          if (target.res) {
+            writeSseEvent(target.res, 'signal', sigEvent);
+            delivered += 1;
+          }
+        }
+      } else {
+        room.guestsMutedByHost = muted;
+        for (const peer of room.peers.values()) {
+          if (peer.uid === fromUid || peer.uid === hostUid) continue;
+          if (muted) peer.micEnabled = false;
+          if (peer.res) {
+            writeSseEvent(peer.res, 'signal', sigEvent);
+            delivered += 1;
+          }
+        }
+      }
+      room.updatedAt = Date.now();
+      broadcastRoomState(liveId, room);
+      res.json({ ok: true, delivered, guestsMutedByHost: room.guestsMutedByHost });
       return;
     }
 

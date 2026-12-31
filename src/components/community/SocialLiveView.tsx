@@ -247,9 +247,14 @@ interface StageVideoTileProps {
   unmuteTick: number;
   mirrorLocal: boolean;
   canKick: boolean;
+  canMuteGuest?: boolean;
+  compact?: boolean;
   isBn: boolean;
   onAudioBlocked: () => void;
+  onAudioPlaying?: () => void;
   onKick: (uid: string) => void;
+  onToggleGuestMute?: (uid: string, mute: boolean) => void;
+  onSelectSpotlight?: (uid: string) => void;
 }
 
 const StageVideoTile: React.FC<StageVideoTileProps> = ({
@@ -262,9 +267,14 @@ const StageVideoTile: React.FC<StageVideoTileProps> = ({
   unmuteTick,
   mirrorLocal,
   canKick,
+  canMuteGuest = false,
+  compact = false,
   isBn,
   onAudioBlocked,
+  onAudioPlaying,
   onKick,
+  onToggleGuestMute,
+  onSelectSpotlight,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -309,7 +319,7 @@ const StageVideoTile: React.FC<StageVideoTileProps> = ({
     }
   }, [stream, videoSig, hasVideoTrack]);
 
-  // Dedicated REMOTE <audio> element (immune to video toggles, camera off, or opacity-0!)
+  // Dedicated REMOTE <audio> element (immune to video toggles, camera off, or display:none throttling!)
   useEffect(() => {
     if (isMe) return;
     const el = audioRef.current;
@@ -325,17 +335,27 @@ const StageVideoTile: React.FC<StageVideoTileProps> = ({
       el.srcObject = new MediaStream(audioTracks);
       lastAudioSigRef.current = audioSig;
     }
-    el.volume = 1;
-    el.muted = audioMuted;
-    if (!audioMuted) {
+
+    const attemptPlay = () => {
+      el.volume = 1;
+      el.muted = audioMuted;
+      if (audioMuted) return;
       const p = el.play();
-      if (p && typeof p.catch === 'function') {
-        p.catch(() => {
+      if (p && typeof p.then === 'function') {
+        p.then(() => {
+          onAudioPlaying?.();
+        }).catch(() => {
           el.muted = true;
           onAudioBlocked();
         });
       }
-    }
+    };
+
+    attemptPlay();
+    // Retry playback whenever a previously-muted WebRTC audio track unmutes
+    audioTracks.forEach((t) => {
+      t.onunmute = attemptPlay;
+    });
   }, [stream, audioSig, isMe, audioMuted, unmuteTick]);
 
   const statusText = useMemo(() => {
@@ -360,20 +380,27 @@ const StageVideoTile: React.FC<StageVideoTileProps> = ({
 
   return (
     <div
-      className={`relative rounded-2xl overflow-hidden bg-slate-900 border min-h-[210px] sm:min-h-[240px] flex items-center justify-center transition-shadow ${
+      onClick={() => {
+        if (onSelectSpotlight) onSelectSpotlight(participant.uid);
+      }}
+      className={`relative rounded-2xl overflow-hidden bg-slate-900 border flex items-center justify-center transition-shadow ${
+        compact
+          ? 'w-[92px] h-[116px] sm:w-full sm:h-[112px] shrink-0 rounded-xl'
+          : 'w-full min-h-[260px] sm:min-h-[360px] flex-1'
+      } ${onSelectSpotlight ? 'cursor-pointer' : ''} ${
         isSpeaking
-          ? 'border-emerald-400 shadow-[0_0_0_2px_rgba(52,211,153,0.45)]'
-          : 'border-white/10'
+          ? 'border-emerald-400 shadow-[0_0_0_2px_rgba(52,211,153,0.55)]'
+          : 'border-white/15'
       }`}
     >
-      {/* Dedicated remote audio playback (never mounted for local preview -> zero echo!) */}
+      {/* Dedicated remote audio playback (sr-only so mobile browsers never suspend display:none audio!) */}
       {!isMe && hasAudioTrack && (
         <audio
           ref={audioRef}
           autoPlay
           playsInline
           data-live-remote-audio="true"
-          className="hidden"
+          className="sr-only"
         />
       )}
 
@@ -392,7 +419,9 @@ const StageVideoTile: React.FC<StageVideoTileProps> = ({
 
       {!hasVideoTrack && (
         <div
-          className="relative z-10 flex flex-col items-center justify-center p-4 text-center text-white gap-2"
+          className={`relative z-10 flex flex-col items-center justify-center text-center text-white ${
+            compact ? 'p-1.5 gap-1' : 'p-4 gap-2'
+          }`}
           style={{
             background:
               'radial-gradient(circle at 50% 35%, rgba(239,68,68,0.22) 0%, rgba(15,23,42,0.96) 76%)',
@@ -401,9 +430,9 @@ const StageVideoTile: React.FC<StageVideoTileProps> = ({
           }}
         >
           <div
-            className={`w-16 h-16 rounded-full overflow-hidden border-2 bg-slate-800 flex items-center justify-center text-xl font-display font-extrabold shadow-lg transition-transform ${
-              isSpeaking ? 'border-emerald-400 scale-105' : 'border-red-400/70'
-            }`}
+            className={`rounded-full overflow-hidden border-2 bg-slate-800 flex items-center justify-center font-display font-extrabold shadow-lg transition-transform ${
+              compact ? 'w-10 h-10 text-sm' : 'w-16 h-16 sm:w-20 sm:h-20 text-xl sm:text-2xl'
+            } ${isSpeaking ? 'border-emerald-400 scale-105' : 'border-red-400/70'}`}
           >
             {participant.avatarUrl ? (
               <SocialMediaImage
@@ -415,52 +444,108 @@ const StageVideoTile: React.FC<StageVideoTileProps> = ({
               participant.displayName.charAt(0).toUpperCase()
             )}
           </div>
-          <div className="text-xs font-bold">{participant.displayName}</div>
-          <div className="text-[11px] text-white/75 flex items-center gap-1.5">
-            {!isMe && !stream && connState !== 'failed' && (
-              <Loader2 className="w-3 h-3 animate-spin text-white/70" />
-            )}
-            <span>
-              {statusText ||
-                (participant.mode === 'audio'
-                  ? isBn
-                    ? 'অডিও লাইভে যুক্ত'
-                    : 'Speaking live (Audio)'
-                  : isBn
-                    ? 'ক্যামেরা বন্ধ'
-                    : 'Camera off')}
-            </span>
-          </div>
+          {!compact && <div className="text-sm font-bold">{participant.displayName}</div>}
+          {!compact && (
+            <div className="text-[11px] text-white/75 flex items-center gap-1.5">
+              {!isMe && !stream && connState !== 'failed' && (
+                <Loader2 className="w-3 h-3 animate-spin text-white/70" />
+              )}
+              <span>
+                {statusText ||
+                  (participant.mode === 'audio'
+                    ? isBn
+                      ? 'অডিও লাইভে যুক্ত'
+                      : 'Speaking live (Audio)'
+                    : isBn
+                      ? 'ক্যামেরা বন্ধ'
+                      : 'Camera off')}
+              </span>
+            </div>
+          )}
         </div>
       )}
 
       {/* Subtle connection warning badge when video is visible but reconnecting */}
-      {hasVideoTrack && !isMe && connState === 'disconnected' && (
+      {hasVideoTrack && !isMe && connState === 'disconnected' && !compact && (
         <div className="absolute top-2.5 left-2.5 z-20 px-2 py-0.5 rounded-full bg-amber-600/90 text-white text-[10px] font-bold inline-flex items-center gap-1">
           <Loader2 className="w-2.5 h-2.5 animate-spin" />
           <span>{isBn ? 'পুনঃসংযোগ...' : 'Reconnecting...'}</span>
         </div>
       )}
 
+      {/* Compact guest admin quick actions at top-right */}
+      {compact && (canMuteGuest || canKick) && (
+        <div
+          className="absolute top-1 right-1 z-20 flex items-center gap-1"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {canMuteGuest && onToggleGuestMute && (
+            <button
+              type="button"
+              onClick={() => onToggleGuestMute(participant.uid, participant.micEnabled)}
+              className={`p-1 rounded-full text-white cursor-pointer shadow ${
+                participant.micEnabled
+                  ? 'bg-black/65 hover:bg-red-600'
+                  : 'bg-red-600 hover:bg-emerald-600'
+              }`}
+              title={
+                participant.micEnabled
+                  ? isBn
+                    ? 'অতিথিকে মিউট করুন'
+                    : 'Mute guest'
+                  : isBn
+                    ? 'অতিথির মাইক চালু করুন'
+                    : 'Allow guest mic'
+              }
+            >
+              {participant.micEnabled ? (
+                <Mic className="w-2.5 h-2.5" />
+              ) : (
+                <MicOff className="w-2.5 h-2.5" />
+              )}
+            </button>
+          )}
+          {canKick && (
+            <button
+              type="button"
+              onClick={() => onKick(participant.uid)}
+              className="p-1 rounded-full bg-red-600/85 hover:bg-red-600 text-white cursor-pointer shadow"
+              title={isBn ? 'স্টেজ থেকে সরান' : 'Remove from stage'}
+            >
+              <UserMinus className="w-2.5 h-2.5" />
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Tile footer */}
-      <div className="absolute inset-x-0 bottom-0 z-20 p-2.5 bg-gradient-to-t from-black/85 via-black/40 to-transparent flex items-center justify-between gap-2 text-white">
-        <div className="flex items-center gap-1.5 min-w-0">
+      <div
+        className={`absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/85 via-black/45 to-transparent flex items-center justify-between gap-1 text-white ${
+          compact ? 'p-1.5' : 'p-2.5'
+        }`}
+      >
+        <div className="flex items-center gap-1 min-w-0">
           <span
-            className={`px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase shrink-0 ${
-              isHostTile ? 'bg-red-600' : 'bg-indigo-600'
-            }`}
+            className={`px-1 py-0.5 rounded font-extrabold uppercase shrink-0 ${
+              compact ? 'text-[8px] leading-none' : 'text-[9px]'
+            } ${isHostTile ? 'bg-red-600' : 'bg-indigo-600'}`}
           >
             {isHostTile ? (isBn ? 'হোস্ট' : 'HOST') : isBn ? 'অতিথি' : 'GUEST'}
           </span>
-          <span className="text-xs font-semibold truncate">
+          <span className={`${compact ? 'text-[10px]' : 'text-xs'} font-semibold truncate`}>
             {participant.displayName}
-            {isMe ? (isBn ? ' (আপনি)' : ' (You)') : ''}
+            {isMe && !compact ? (isBn ? ' (আপনি)' : ' (You)') : ''}
           </span>
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
+        <div
+          className="flex items-center gap-1 shrink-0"
+          onClick={(e) => {
+            if (!compact) e.stopPropagation();
+          }}
+        >
           <span
-            className={`p-1 rounded-full ${
+            className={`${compact ? 'p-0.5' : 'p-1'} rounded-full ${
               !participant.micEnabled
                 ? 'bg-red-600/85'
                 : isSpeaking
@@ -469,9 +554,39 @@ const StageVideoTile: React.FC<StageVideoTileProps> = ({
             }`}
             title={participant.micEnabled ? (isSpeaking ? 'Speaking' : 'Mic on') : 'Mic muted'}
           >
-            {participant.micEnabled ? <Mic className="w-3 h-3" /> : <MicOff className="w-3 h-3" />}
+            {participant.micEnabled ? (
+              <Mic className={compact ? 'w-2.5 h-2.5' : 'w-3 h-3'} />
+            ) : (
+              <MicOff className={compact ? 'w-2.5 h-2.5' : 'w-3 h-3'} />
+            )}
           </span>
-          {canKick && (
+          {!compact && canMuteGuest && onToggleGuestMute && (
+            <button
+              type="button"
+              onClick={() => onToggleGuestMute(participant.uid, participant.micEnabled)}
+              className={`p-1 rounded-full text-white cursor-pointer ${
+                participant.micEnabled
+                  ? 'bg-black/60 hover:bg-red-600'
+                  : 'bg-red-600 hover:bg-emerald-600'
+              }`}
+              title={
+                participant.micEnabled
+                  ? isBn
+                    ? 'অতিথিকে মিউট করুন'
+                    : 'Mute guest'
+                  : isBn
+                    ? 'অতিথির মাইক চালু করুন'
+                    : 'Allow guest mic'
+              }
+            >
+              {participant.micEnabled ? (
+                <Mic className="w-3 h-3" />
+              ) : (
+                <MicOff className="w-3 h-3" />
+              )}
+            </button>
+          )}
+          {!compact && canKick && (
             <button
               type="button"
               onClick={() => onKick(participant.uid)}
@@ -537,6 +652,9 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
   const [viewerAudioMuted, setViewerAudioMuted] = useState(false);
   const [audioAutoplayBlocked, setAudioAutoplayBlocked] = useState(false);
   const [unmuteTick, setUnmuteTick] = useState(0);
+  const [guestsMutedByHost, setGuestsMutedByHost] = useState(false);
+  const [hostMutedMe, setHostMutedMe] = useState(false);
+  const [spotlightUid, setSpotlightUid] = useState<string | null>(null);
 
   // Refs to prevent stale closures inside SSE callbacks & manager init
   const onStageRef = useRef(false);
@@ -548,6 +666,13 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
   const profileRef = useRef(myProfile);
   const viewersRef = useRef<SocialLiveViewer[]>([]);
   const stageParticipantsRef = useRef<SocialLiveStageParticipant[]>([]);
+  const guestsMutedByHostRef = useRef(false);
+  const hostMutedMeRef = useRef(false);
+
+  useEffect(() => {
+    guestsMutedByHostRef.current = guestsMutedByHost;
+    hostMutedMeRef.current = hostMutedMe;
+  }, [guestsMutedByHost, hostMutedMe]);
 
   useEffect(() => {
     onStageRef.current = onStage;
@@ -675,6 +800,9 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
         void stopLocalMedia();
         setRecordingState('idle');
         setRecordingError(null);
+        setGuestsMutedByHost(false);
+        setHostMutedMe(false);
+        setSpotlightUid(null);
       }
       setMessages([]);
       setViewers([]);
@@ -717,6 +845,46 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
               : 'Removed from live stage by host/admin.'
           );
         },
+        onMuteControl: (muted, scope) => {
+          const iAmHost = fbUser.uid === activeLive.hostUid;
+          if (iAmHost || isAdmin) return;
+          if (scope === 'all') {
+            setGuestsMutedByHost(muted);
+          }
+          if (muted) {
+            setHostMutedMe(true);
+            if (streamRef.current) {
+              streamRef.current.getAudioTracks().forEach((t) => {
+                t.enabled = false;
+              });
+            }
+            micEnabledRef.current = false;
+            setMicEnabled(false);
+            if (onStageRef.current) {
+              void pushPresenceNow(roomId, { micEnabled: false });
+            }
+            onStatusToast(
+              scope === 'all'
+                ? isBn
+                  ? 'হোস্ট সকল অতিথিকে মিউট করেছেন।'
+                  : 'Host muted all guests.'
+                : isBn
+                  ? 'হোস্ট আপনাকে মিউট করেছেন।'
+                  : 'Host muted your microphone.'
+            );
+          } else {
+            setHostMutedMe(false);
+            onStatusToast(
+              scope === 'all'
+                ? isBn
+                  ? 'হোস্ট সবাইকে কথা বলার অনুমতি দিয়েছেন — মাইক চালু করতে পারেন।'
+                  : 'Host allowed guests to unmute.'
+                : isBn
+                  ? 'হোস্ট আপনাকে মাইক চালু করার অনুমতি দিয়েছেন।'
+                  : 'Host unmuted you — you can enable your mic now.'
+            );
+          }
+        },
       });
       rtcManagerRef.current = mgr;
       if (streamRef.current && stageEpochRef.current > 0) {
@@ -743,9 +911,27 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
           const data = JSON.parse((ev as MessageEvent).data) as {
             viewers?: SocialLiveViewer[];
             participants?: SocialLiveStageParticipant[];
+            guestsMutedByHost?: boolean;
           };
           if (Array.isArray(data.viewers)) setViewers(data.viewers);
           if (Array.isArray(data.participants)) setStageParticipants(data.participants);
+          if (typeof data.guestsMutedByHost === 'boolean') {
+            setGuestsMutedByHost(data.guestsMutedByHost);
+            if (fbUser.uid !== activeLive.hostUid && !isAdmin) {
+              if (data.guestsMutedByHost) {
+                setHostMutedMe(true);
+                if (streamRef.current) {
+                  streamRef.current.getAudioTracks().forEach((t) => {
+                    t.enabled = false;
+                  });
+                }
+                micEnabledRef.current = false;
+                setMicEnabled(false);
+              } else if (guestsMutedByHostRef.current) {
+                setHostMutedMe(false);
+              }
+            }
+          }
         } catch {
           // ignore malformed SSE frame
         }
@@ -957,8 +1143,22 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
       }
 
       const epoch = Date.now();
+      const isGuestJoiningMuted =
+        fbUser.uid !== targetLive.hostUid && !isAdmin && guestsMutedByHostRef.current;
       const hasCam = stream.getVideoTracks().some((t) => t.enabled && t.readyState !== 'ended');
-      const hasMic = stream.getAudioTracks().some((t) => t.enabled && t.readyState !== 'ended');
+      const hasMicRaw = stream.getAudioTracks().some((t) => t.enabled && t.readyState !== 'ended');
+      const hasMic = isGuestJoiningMuted ? false : hasMicRaw;
+      if (isGuestJoiningMuted) {
+        stream.getAudioTracks().forEach((t) => {
+          t.enabled = false;
+        });
+        setHostMutedMe(true);
+        onStatusToast(
+          isBn
+            ? 'হোস্ট আপাতত অতিথিদের মিউট করে রেখেছেন।'
+            : 'Host currently has guests muted.'
+        );
+      }
 
       // Handle browser screen-share Stop button cleanly
       stream.getVideoTracks().forEach((vt) => {
@@ -1382,13 +1582,52 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
 
   const toggleMic = () => {
     if (!streamRef.current || !activeLive) return;
+    const isHostOrAdmin = fbUser?.uid === activeLive.hostUid || isAdmin;
     const next = !micEnabled;
+    if (next && hostMutedMeRef.current && !isHostOrAdmin) {
+      onStatusToast(
+        isBn
+          ? 'হোস্ট আপাতত আপনার মাইক মিউট করে রেখেছেন।'
+          : 'Host currently has your microphone muted.'
+      );
+      return;
+    }
     streamRef.current.getAudioTracks().forEach((t) => {
       t.enabled = next;
     });
     micEnabledRef.current = next;
     setMicEnabled(next);
     void pushPresenceNow(activeLive.id, { micEnabled: next });
+  };
+
+  const handleMuteAllGuests = () => {
+    if (!activeLive) return;
+    const nextMuted = !guestsMutedByHost;
+    setGuestsMutedByHost(nextMuted);
+    rtcManagerRef.current?.sendMuteControl(nextMuted, undefined, activeLive.hostUid);
+    onStatusToast(
+      nextMuted
+        ? isBn
+          ? 'সকল অতিথিকে মিউট করা হয়েছে।'
+          : 'All guests muted.'
+        : isBn
+          ? 'অতিথিদের মাইক চালুর অনুমতি দেওয়া হয়েছে।'
+          : 'Guests can now unmute their mics.'
+    );
+  };
+
+  const handleToggleGuestMute = (targetUid: string, currentlyMicOn: boolean) => {
+    if (!activeLive) return;
+    rtcManagerRef.current?.sendMuteControl(currentlyMicOn, targetUid, activeLive.hostUid);
+    onStatusToast(
+      currentlyMicOn
+        ? isBn
+          ? 'অতিথিকে মিউট করা হয়েছে।'
+          : 'Guest muted.'
+        : isBn
+          ? 'অতিথিকে আনমিউটের অনুমতি দেওয়া হয়েছে।'
+          : 'Guest allowed to unmute.'
+    );
   };
 
   const toggleCam = () => {
@@ -1477,8 +1716,26 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
       });
     }
 
+    const guestParticipants = stageList.filter((p) => p.uid !== activeLive.hostUid);
+    const hostParticipant = stageList.find((p) => p.uid === activeLive.hostUid) || null;
+    const activeSpotlight =
+      (spotlightUid ? stageList.find((p) => p.uid === spotlightUid) : null) ||
+      hostParticipant ||
+      stageList[0] ||
+      null;
+    const sideStripParticipants = activeSpotlight
+      ? stageList.filter((p) => p.uid !== activeSpotlight.uid)
+      : [];
+
     return (
-      <div className="space-y-4">
+      <div
+        className="space-y-4"
+        onPointerDown={() => {
+          if (audioAutoplayBlocked && !viewerAudioMuted) {
+            handleUnlockAudio();
+          }
+        }}
+      >
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <button
             type="button"
@@ -1508,6 +1765,33 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 <span>{isBn ? 'পুনঃসংযোগ' : 'Reconnect'}</span>
+              </button>
+            )}
+
+            {isLiveNow && canManage && guestParticipants.length > 0 && !onStage && (
+              <button
+                type="button"
+                onClick={handleMuteAllGuests}
+                className={`px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+                  guestsMutedByHost
+                    ? 'bg-amber-600 hover:bg-amber-500 text-white'
+                    : 'fm-btn-secondary'
+                }`}
+              >
+                {guestsMutedByHost ? (
+                  <Mic className="w-3.5 h-3.5" />
+                ) : (
+                  <MicOff className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {guestsMutedByHost
+                    ? isBn
+                      ? 'সব আনমিউট'
+                      : 'Allow Guests'
+                    : isBn
+                      ? 'সব অতিথি মিউট'
+                      : 'Mute All'}
+                </span>
               </button>
             )}
 
@@ -1671,8 +1955,8 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
                 </div>
               </div>
 
-              {/* Center Stage: Live Multi-Tile WebRTC Grid OR Ended Replay Video OR Standby Card */}
-              <div className="relative z-10 flex-1 px-3 py-2 flex flex-col justify-center">
+              {/* Center Stage: Host Spotlight + Compact Scrollable Guest Side Rail/Strip */}
+              <div className="relative z-10 flex-1 px-2.5 sm:px-3 py-2 flex flex-col justify-center gap-2">
                 {!isLiveNow && activeLive.recordingUrl ? (
                   <div className="w-full rounded-2xl overflow-hidden bg-black">
                     <SocialMediaVideo
@@ -1682,39 +1966,84 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
                       controls
                     />
                   </div>
-                ) : isLiveNow && stageList.length > 0 ? (
-                  <div
-                    className={`grid gap-2.5 w-full ${
-                      stageList.length === 1
-                        ? 'grid-cols-1'
-                        : stageList.length <= 4
-                          ? 'grid-cols-1 sm:grid-cols-2'
-                          : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
-                    }`}
-                  >
-                    {stageList.map((participant) => {
-                      const isMe = Boolean(fbUser && participant.uid === fbUser.uid);
-                      const stream = isMe ? localStreamState : remoteStreams[participant.uid] || null;
-                      const isHostTile = participant.uid === activeLive.hostUid;
-                      const canKick = Boolean(canManage && !isMe && !isHostTile);
-                      return (
-                        <StageVideoTile
-                          key={`${participant.uid}-${participant.sessionEpoch}`}
-                          participant={participant}
-                          isHostTile={isHostTile}
-                          isMe={isMe}
-                          stream={stream}
-                          connState={peerStates[participant.uid]}
-                          audioMuted={viewerAudioMuted}
-                          unmuteTick={unmuteTick}
-                          mirrorLocal={isMe && stageMode === 'camera' && facingMode === 'user'}
-                          canKick={canKick}
-                          isBn={isBn}
-                          onAudioBlocked={() => setAudioAutoplayBlocked(true)}
-                          onKick={handleKickParticipant}
-                        />
-                      );
-                    })}
+                ) : isLiveNow && activeSpotlight ? (
+                  <div className="flex flex-col sm:flex-row gap-2 w-full items-stretch">
+                    {/* Primary Spotlight Video (Host by default) */}
+                    <div className="flex-1 min-w-0 flex">
+                      {(() => {
+                        const isMe = Boolean(fbUser && activeSpotlight.uid === fbUser.uid);
+                        const stream = isMe
+                          ? localStreamState
+                          : remoteStreams[activeSpotlight.uid] || null;
+                        const isHostTile = activeSpotlight.uid === activeLive.hostUid;
+                        const canKick = Boolean(canManage && !isMe && !isHostTile);
+                        const canMuteGuest = Boolean(canManage && !isMe && !isHostTile);
+                        return (
+                          <StageVideoTile
+                            key={`spot-${activeSpotlight.uid}-${activeSpotlight.sessionEpoch}`}
+                            participant={activeSpotlight}
+                            isHostTile={isHostTile}
+                            isMe={isMe}
+                            stream={stream}
+                            connState={peerStates[activeSpotlight.uid]}
+                            audioMuted={viewerAudioMuted}
+                            unmuteTick={unmuteTick}
+                            mirrorLocal={isMe && stageMode === 'camera' && facingMode === 'user'}
+                            canKick={canKick}
+                            canMuteGuest={canMuteGuest}
+                            isBn={isBn}
+                            onAudioBlocked={() => setAudioAutoplayBlocked(true)}
+                            onAudioPlaying={() => setAudioAutoplayBlocked(false)}
+                            onKick={handleKickParticipant}
+                            onToggleGuestMute={handleToggleGuestMute}
+                            onSelectSpotlight={
+                              activeSpotlight.uid !== activeLive.hostUid && hostParticipant
+                                ? () => setSpotlightUid(null)
+                                : undefined
+                            }
+                          />
+                        );
+                      })()}
+                    </div>
+
+                    {/* Small Guest Tiles: horizontal scrollable strip on mobile, vertical scrollable rail on desktop */}
+                    {sideStripParticipants.length > 0 && (
+                      <div className="flex flex-row sm:flex-col gap-2 overflow-x-auto sm:overflow-x-hidden sm:overflow-y-auto sm:w-[122px] md:w-[138px] sm:max-h-[380px] shrink-0 pb-1 sm:pb-0 sm:pr-0.5">
+                        {sideStripParticipants.map((participant) => {
+                          const isMe = Boolean(fbUser && participant.uid === fbUser.uid);
+                          const stream = isMe
+                            ? localStreamState
+                            : remoteStreams[participant.uid] || null;
+                          const isHostTile = participant.uid === activeLive.hostUid;
+                          const canKick = Boolean(canManage && !isMe && !isHostTile);
+                          const canMuteGuest = Boolean(canManage && !isMe && !isHostTile);
+                          return (
+                            <StageVideoTile
+                              key={`side-${participant.uid}-${participant.sessionEpoch}`}
+                              participant={participant}
+                              isHostTile={isHostTile}
+                              isMe={isMe}
+                              stream={stream}
+                              connState={peerStates[participant.uid]}
+                              audioMuted={viewerAudioMuted}
+                              unmuteTick={unmuteTick}
+                              mirrorLocal={isMe && stageMode === 'camera' && facingMode === 'user'}
+                              canKick={canKick}
+                              canMuteGuest={canMuteGuest}
+                              compact
+                              isBn={isBn}
+                              onAudioBlocked={() => setAudioAutoplayBlocked(true)}
+                              onAudioPlaying={() => setAudioAutoplayBlocked(false)}
+                              onKick={handleKickParticipant}
+                              onToggleGuestMute={handleToggleGuestMute}
+                              onSelectSpotlight={(uid) =>
+                                setSpotlightUid((prev) => (prev === uid ? null : uid))
+                              }
+                            />
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div
@@ -1754,7 +2083,7 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
                   <button
                     type="button"
                     onClick={handleUnlockAudio}
-                    className="mt-2.5 mx-auto px-4 py-2 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-lg cursor-pointer animate-pulse"
+                    className="mt-1 mx-auto px-4 py-2 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-lg cursor-pointer animate-pulse"
                   >
                     <Volume2 className="w-4 h-4" />
                     <span>{isBn ? 'লাইভের সাউন্ড শুনতে ট্যাপ করুন' : 'Tap to Unmute Live Audio'}</span>
@@ -1834,6 +2163,41 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
                             >
                               <PhoneOff className="w-3.5 h-3.5" />
                               <span>{isBn ? 'স্টেজ ছাড়ুন' : 'Leave Stage'}</span>
+                            </button>
+                          )}
+                          {canManage && guestParticipants.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={handleMuteAllGuests}
+                              className={`px-3 py-1.5 rounded-full text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+                                guestsMutedByHost
+                                  ? 'bg-amber-600 hover:bg-amber-500 text-white'
+                                  : 'bg-white/20 hover:bg-red-600/90 text-white'
+                              }`}
+                              title={
+                                guestsMutedByHost
+                                  ? isBn
+                                    ? 'সব অতিথিকে আনমিউটের অনুমতি দিন'
+                                    : 'Allow all guests to unmute'
+                                  : isBn
+                                    ? 'সকল অতিথিকে একসাথে মিউট করুন'
+                                    : 'Mute all guests'
+                              }
+                            >
+                              {guestsMutedByHost ? (
+                                <Mic className="w-3.5 h-3.5" />
+                              ) : (
+                                <MicOff className="w-3.5 h-3.5" />
+                              )}
+                              <span>
+                                {guestsMutedByHost
+                                  ? isBn
+                                    ? 'সব আনমিউট'
+                                    : 'Allow Guests'
+                                  : isBn
+                                    ? 'সব অতিথি মিউট'
+                                    : 'Mute All'}
+                              </span>
                             </button>
                           )}
                         </>

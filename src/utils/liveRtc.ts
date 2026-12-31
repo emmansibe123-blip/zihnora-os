@@ -14,7 +14,7 @@ export const LIVE_RTC_CONFIG: RTCConfiguration = {
 export interface LiveRtcSignalPayload {
   toUid: string;
   sessionEpoch: number;
-  kind: 'offer' | 'answer' | 'candidate' | 'kick';
+  kind: 'offer' | 'answer' | 'candidate' | 'kick' | 'mute_control';
   payload: string;
 }
 
@@ -142,6 +142,7 @@ interface OutPeerEntry {
   pc: RTCPeerConnection;
   pendingCandidates: RTCIceCandidateInit[];
   disconnectTimer: number | null;
+  createdAt: number;
 }
 
 interface InPeerEntry {
@@ -168,6 +169,7 @@ export class LiveRtcMeshManager {
   private onRemoteStreamsChange: (streams: Record<string, MediaStream>) => void;
   private onPeerStatesChange?: (states: Record<string, LivePeerConnState>) => void;
   private onKicked?: () => void;
+  private onMuteControl?: (muted: boolean, scope: 'all' | 'one') => void;
 
   private localStream: MediaStream | null = null;
   private localEpoch = 0;
@@ -187,6 +189,7 @@ export class LiveRtcMeshManager {
     onRemoteStreamsChange: (streams: Record<string, MediaStream>) => void;
     onPeerStatesChange?: (states: Record<string, LivePeerConnState>) => void;
     onKicked?: () => void;
+    onMuteControl?: (muted: boolean, scope: 'all' | 'one') => void;
   }) {
     this.liveId = opts.liveId;
     this.fbUser = opts.fbUser;
@@ -194,6 +197,7 @@ export class LiveRtcMeshManager {
     this.onRemoteStreamsChange = opts.onRemoteStreamsChange;
     this.onPeerStatesChange = opts.onPeerStatesChange;
     this.onKicked = opts.onKicked;
+    this.onMuteControl = opts.onMuteControl;
   }
 
   public sendKick(targetUid: string) {
@@ -203,6 +207,16 @@ export class LiveRtcMeshManager {
       sessionEpoch: Date.now(),
       kind: 'kick',
       payload: JSON.stringify({ kick: true }),
+    });
+  }
+
+  public sendMuteControl(muted: boolean, targetUid?: string, hostUid?: string) {
+    if (this.disposed) return;
+    void postLiveSignalRelay(this.liveId, this.fbUser.uid, {
+      toUid: targetUid || '',
+      sessionEpoch: Date.now(),
+      kind: 'mute_control',
+      payload: JSON.stringify({ muted, hostUid: hostUid || this.fbUser.uid }),
     });
   }
 
@@ -352,7 +366,7 @@ export class LiveRtcMeshManager {
   public async handleIncomingSignal(
     sig:
       | SocialLiveSignal
-      | (Omit<SocialLiveSignal, 'kind'> & { kind: 'offer' | 'answer' | 'candidate' | 'kick' })
+      | (Omit<SocialLiveSignal, 'kind'> & { kind: 'offer' | 'answer' | 'candidate' | 'kick' | 'mute_control' })
   ) {
     if (this.disposed) return;
     if (this.processedSignalIds.has(sig.id)) return;
@@ -364,6 +378,19 @@ export class LiveRtcMeshManager {
 
     if (sig.kind === 'kick') {
       this.onKicked?.();
+      return;
+    }
+
+    if (sig.kind === 'mute_control') {
+      let muted = true;
+      try {
+        const parsedMute = JSON.parse(sig.payload) as { muted?: boolean };
+        muted = parsedMute.muted !== false;
+      } catch {
+        muted = true;
+      }
+      const scope: 'all' | 'one' = sig.toUid === '*' || !sig.toUid ? 'all' : 'one';
+      this.onMuteControl?.(muted, scope);
       return;
     }
 
@@ -381,21 +408,22 @@ export class LiveRtcMeshManager {
         const existing = this.outPeers.get(sig.fromUid);
         const isForce = parsed.force === true;
         if (existing && !isForce) {
-          const healthyState =
+          const isConnected =
             existing.pc.connectionState === 'connected' ||
-            existing.pc.connectionState === 'connecting' ||
-            existing.pc.connectionState === 'new';
-          // Upgrade bootstrap epoch=1 offer without tearing down an active connecting PC
-          if (healthyState && existing.targetBootEpoch === 1) {
-            existing.targetBootEpoch = sig.sessionEpoch;
-            return;
-          }
+            existing.pc.iceConnectionState === 'connected' ||
+            existing.pc.iceConnectionState === 'completed';
+          const isFreshAttempt = Date.now() - existing.createdAt < 1800;
+
           if (
-            healthyState &&
-            existing.targetBootEpoch === sig.sessionEpoch &&
+            isConnected &&
             existing.pc.iceConnectionState !== 'failed' &&
             existing.pc.iceConnectionState !== 'disconnected'
           ) {
+            existing.targetBootEpoch = sig.sessionEpoch;
+            return;
+          }
+          // Only skip if we JUST sent an offer for the same boot epoch within the last ~1.8s
+          if (isFreshAttempt && existing.targetBootEpoch === sig.sessionEpoch) {
             return;
           }
         }
@@ -482,6 +510,7 @@ export class LiveRtcMeshManager {
       pc,
       pendingCandidates: [],
       disconnectTimer: null,
+      createdAt: Date.now(),
     };
     this.outPeers.set(peerUid, entry);
 
