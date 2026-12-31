@@ -573,12 +573,12 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
       }),
     })
       .then((r) => r.json())
-      .then((res: { reachable?: boolean }) => {
+      .then((res: { reachable?: boolean; queued?: boolean }) => {
         if (res && res.reachable === false) {
           showToast(
             isBn
-              ? `${target.name} এই মুহূর্তে অফলাইনে আছেন।`
-              : `${target.name} appears offline right now.`
+              ? `${target.name} এই মুহূর্তে অ্যাক্টিভ ট্যাবে নেই — অনলাইনে আসামাত্র রিং হবে।`
+              : `${target.name} is not active right now — call will ring if they reconnect.`
           );
         }
       })

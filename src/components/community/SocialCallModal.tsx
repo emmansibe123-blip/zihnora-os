@@ -5,18 +5,26 @@ import {
   Mic,
   MicOff,
   PhoneOff,
+  RefreshCw,
   SwitchCamera,
   Video,
   VideoOff,
   Volume2,
 } from 'lucide-react';
-import type { CommunityProfile, Language, SocialLiveStageParticipant, SocialLiveViewer } from '../../types';
+import type {
+  CommunityProfile,
+  Language,
+  SocialLiveStageParticipant,
+  SocialLiveViewer,
+} from '../../types';
 import {
   LiveRtcMeshManager,
+  type LivePeerConnState,
   postLiveLeaveBeacon,
   postLiveLeaveRelay,
   postLivePresenceRelay,
 } from '../../utils/liveRtc';
+import { RoomMediaRelayClient } from '../../utils/mediaRelayFallback';
 import { SocialMediaImage } from '../../socialMedia';
 
 export interface ActiveDirectCallSession {
@@ -73,6 +81,11 @@ export const SocialCallModal: React.FC<SocialCallModalProps> = ({
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [remoteStreams, setRemoteStreams] = useState<Record<string, MediaStream>>({});
+  const [peerStates, setPeerStates] = useState<Record<string, LivePeerConnState>>({});
+  const [relayActive, setRelayActive] = useState(false);
+  const [relayVideoUrls, setRelayVideoUrls] = useState<Record<string, string | null>>({});
+  const [relayAudioSeen, setRelayAudioSeen] = useState(false);
+  const [peerPresentOnRoom, setPeerPresentOnRoom] = useState(false);
   const [callSeconds, setCallSeconds] = useState(0);
   const [audioBlocked, setAudioBlocked] = useState(false);
 
@@ -81,6 +94,7 @@ export const SocialCallModal: React.FC<SocialCallModalProps> = ({
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const rtcRef = useRef<LiveRtcMeshManager | null>(null);
+  const relayRef = useRef<RoomMediaRelayClient | null>(null);
   const micRef = useRef(true);
   const camRef = useRef(call.mode === 'video');
   const stageEpochRef = useRef(Date.now());
@@ -88,7 +102,24 @@ export const SocialCallModal: React.FC<SocialCallModalProps> = ({
   const participantsRef = useRef<SocialLiveStageParticipant[]>([]);
 
   const remoteStream = remoteStreams[call.peerUid] || Object.values(remoteStreams)[0] || null;
-  const connected = Boolean(remoteStream);
+  const peerConnState = peerStates[call.peerUid];
+  const relayVideoUrl = relayVideoUrls[call.peerUid] || null;
+
+  const webrtcConnected = peerConnState === 'connected' && Boolean(remoteStream);
+  const relayReceiving = Boolean(relayVideoUrl || relayAudioSeen);
+  const connected = Boolean(
+    remoteStream?.getTracks().some((t) => t.readyState !== 'ended') ||
+      peerConnState === 'connected' ||
+      (relayActive && relayReceiving)
+  );
+  const remoteVideoTracks = remoteStream
+    ? remoteStream.getVideoTracks().filter((t) => t.readyState !== 'ended')
+    : [];
+  const remoteVideoSig = remoteVideoTracks.map((t) => t.id).sort().join(',');
+  const hasWebrtcRemoteVideo =
+    call.mode === 'video' && remoteVideoTracks.length > 0 && (webrtcConnected || Boolean(remoteStream));
+  const showRelayRemoteVideo =
+    call.mode === 'video' && !webrtcConnected && Boolean(relayVideoUrl);
 
   // Attach local preview
   useEffect(() => {
@@ -100,26 +131,60 @@ export const SocialCallModal: React.FC<SocialCallModalProps> = ({
     }
   }, [localStream]);
 
-  // Attach remote video (always muted; audio plays from dedicated <audio>)
+  // Attach remote video (always mounted & always muted; voice plays on dedicated sr-only <audio>)
   useEffect(() => {
     const el = remoteVideoRef.current;
     if (!el) return;
-    el.srcObject = remoteStream;
-    if (remoteStream) {
-      el.play().catch(() => {});
+    if (!remoteStream || remoteVideoTracks.length === 0) {
+      el.srcObject = null;
+      return;
     }
-  }, [remoteStream]);
+    el.srcObject = new MediaStream(remoteVideoTracks);
+    const playVid = () => {
+      el.muted = true;
+      el.play().catch(() => {});
+    };
+    playVid();
+    el.onloadedmetadata = playVid;
+    remoteVideoTracks.forEach((t) => {
+      t.onunmute = playVid;
+    });
+    return () => {
+      el.onloadedmetadata = null;
+      remoteVideoTracks.forEach((t) => {
+        if (t.onunmute === playVid) t.onunmute = null;
+      });
+    };
+  }, [remoteStream, remoteVideoSig]);
 
-  // Attach dedicated remote audio element
+  // Dedicated remote audio element (sr-only so mobile browsers do NOT suspend playback)
   useEffect(() => {
     const el = remoteAudioRef.current;
     if (!el) return;
-    el.srcObject = remoteStream;
-    if (remoteStream) {
+    const audioTracks = remoteStream
+      ? remoteStream.getAudioTracks().filter((t) => t.readyState !== 'ended')
+      : [];
+    if (!remoteStream || audioTracks.length === 0) {
+      el.srcObject = null;
+      return;
+    }
+    el.srcObject = new MediaStream(audioTracks);
+    const attemptPlay = () => {
+      el.volume = 1;
+      el.muted = false;
       el.play()
         .then(() => setAudioBlocked(false))
         .catch(() => setAudioBlocked(true));
-    }
+    };
+    attemptPlay();
+    audioTracks.forEach((t) => {
+      t.onunmute = attemptPlay;
+    });
+    return () => {
+      audioTracks.forEach((t) => {
+        if (t.onunmute === attemptPlay) t.onunmute = null;
+      });
+    };
   }, [remoteStream]);
 
   // Duration timer once remote connects
@@ -128,6 +193,37 @@ export const SocialCallModal: React.FC<SocialCallModalProps> = ({
     const t = window.setInterval(() => setCallSeconds((s) => s + 1), 1000);
     return () => window.clearInterval(t);
   }, [connected]);
+
+  // Automatic Cross-Network WebSocket Media Relay Fallback if P2P WebRTC stalls/fails across different networks
+  useEffect(() => {
+    if (!peerPresentOnRoom || webrtcConnected) {
+      if (webrtcConnected && relayActive) {
+        setRelayActive(false);
+        relayRef.current?.setEnabled(false);
+      }
+      return;
+    }
+    if (peerConnState === 'failed') {
+      setRelayActive(true);
+      relayRef.current?.setEnabled(true);
+      rtcRef.current?.requestMediaRelay(call.peerUid);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setRelayActive(true);
+      relayRef.current?.setEnabled(true);
+      rtcRef.current?.requestMediaRelay(call.peerUid);
+    }, 7500);
+    return () => window.clearTimeout(timer);
+  }, [peerPresentOnRoom, webrtcConnected, peerConnState, call.peerUid, relayActive]);
+
+  // Keep outgoing relay streams synchronized with mic/camera toggles
+  useEffect(() => {
+    relayRef.current?.updateOutgoingMedia(localStream, {
+      sendAudio: Boolean(localStream && micEnabled),
+      sendVideo: Boolean(localStream && call.mode === 'video' && camEnabled),
+    });
+  }, [localStream, micEnabled, camEnabled, call.mode, relayActive]);
 
   const pushPresence = useCallback(async () => {
     await postLivePresenceRelay({
@@ -142,14 +238,38 @@ export const SocialCallModal: React.FC<SocialCallModalProps> = ({
       sessionEpoch: stageEpochRef.current,
       joinedAt: stageEpochRef.current,
     });
-  }, [call.roomId, call.mode, fbUser.uid, fbUser.displayName, myProfile.username, myProfile.avatarUrl]);
+  }, [
+    call.roomId,
+    call.mode,
+    fbUser.uid,
+    fbUser.displayName,
+    myProfile.username,
+    myProfile.avatarUrl,
+  ]);
 
-  // Start WebRTC + media capture + Express SSE signaling
+  // Start WebRTC + media capture + Express SSE signaling + WebSocket relay client
   useEffect(() => {
     let disposed = false;
     let es: EventSource | null = null;
     let keepAlive: number | null = null;
     let retryTimer: number | null = null;
+
+    const relay = new RoomMediaRelayClient({
+      roomId: call.roomId,
+      myUid: fbUser.uid,
+      onRemoteVideoFrame: (uid, url) => {
+        if (!disposed) {
+          setRelayVideoUrls((prev) => ({ ...prev, [uid]: url }));
+        }
+      },
+      onRemoteAudioActivity: () => {
+        if (!disposed) setRelayAudioSeen(true);
+      },
+      onAudioBlocked: () => {
+        if (!disposed) setAudioBlocked(true);
+      },
+    });
+    relayRef.current = relay;
 
     const boot = async () => {
       try {
@@ -196,10 +316,23 @@ export const SocialCallModal: React.FC<SocialCallModalProps> = ({
         onRemoteStreamsChange: (map) => {
           if (!disposed) setRemoteStreams(map);
         },
+        onPeerStatesChange: (states) => {
+          if (!disposed) setPeerStates(states);
+        },
+        onRelayNeeded: () => {
+          if (!disposed) {
+            setRelayActive(true);
+            relay.setEnabled(true);
+          }
+        },
       });
       rtcRef.current = mgr;
       if (localStreamRef.current) {
         mgr.setLocalBroadcast(localStreamRef.current, stageEpochRef.current);
+        relay.updateOutgoingMedia(localStreamRef.current, {
+          sendAudio: micRef.current,
+          sendVideo: call.mode === 'video' && camRef.current,
+        });
       }
 
       const params = new URLSearchParams({
@@ -225,6 +358,7 @@ export const SocialCallModal: React.FC<SocialCallModalProps> = ({
           const sList = Array.isArray(data.participants) ? data.participants : [];
           viewersRef.current = vList;
           participantsRef.current = sList;
+          setPeerPresentOnRoom(sList.some((p) => p.uid === call.peerUid));
           const peerUids = new Set<string>();
           vList.forEach((v) => peerUids.add(v.uid));
           sList.forEach((p) => peerUids.add(p.uid));
@@ -266,7 +400,7 @@ export const SocialCallModal: React.FC<SocialCallModalProps> = ({
             sessionEpoch: p.sessionEpoch,
           })),
         });
-      }, 3500);
+      }, 8000);
     };
 
     const handlePageHide = () => {
@@ -283,13 +417,15 @@ export const SocialCallModal: React.FC<SocialCallModalProps> = ({
       es?.close();
       rtcRef.current?.dispose();
       rtcRef.current = null;
+      relayRef.current?.dispose();
+      relayRef.current = null;
       if (localStreamRef.current) {
         localStreamRef.current.getTracks().forEach((t) => t.stop());
         localStreamRef.current = null;
       }
       void postLiveLeaveRelay(call.roomId, fbUser.uid, false);
     };
-  }, [call.roomId, call.mode, fbUser.uid]);
+  }, [call.roomId, call.mode, call.peerUid, fbUser.uid]);
 
   const handleToggleMic = () => {
     const next = !micEnabled;
@@ -339,9 +475,33 @@ export const SocialCallModal: React.FC<SocialCallModalProps> = ({
   const handleUnlockAudio = () => {
     const el = remoteAudioRef.current;
     if (el) {
+      el.volume = 1;
+      el.muted = false;
       el.play()
         .then(() => setAudioBlocked(false))
         .catch(() => {});
+    }
+    relayRef.current?.unlockAudio();
+  };
+
+  const handleReconnect = () => {
+    handleUnlockAudio();
+    const mgr = rtcRef.current;
+    if (!mgr) return;
+    const peerUids = new Set<string>();
+    viewersRef.current.forEach((v) => peerUids.add(v.uid));
+    participantsRef.current.forEach((p) => peerUids.add(p.uid));
+    mgr.forceReconnect(
+      [...peerUids],
+      participantsRef.current.map((p) => ({
+        uid: p.uid,
+        sessionEpoch: p.sessionEpoch,
+      }))
+    );
+    if (peerPresentOnRoom) {
+      setRelayActive(true);
+      relayRef.current?.setEnabled(true);
+      mgr.requestMediaRelay(call.peerUid);
     }
   };
 
@@ -352,42 +512,92 @@ export const SocialCallModal: React.FC<SocialCallModalProps> = ({
       className="fixed inset-0 z-[220] bg-slate-950/95 backdrop-blur-md flex flex-col items-center justify-between p-4 sm:p-6 text-white"
       role="dialog"
       aria-label="Direct Call"
+      onPointerDown={handleUnlockAudio}
     >
-      {/* Hidden dedicated remote audio element so audio never gets muted by video */}
-      <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
+      {/* Dedicated sr-only remote audio element so mobile browsers never throttle playback */}
+      <audio ref={remoteAudioRef} autoPlay playsInline className="sr-only" />
 
       {/* Top Info */}
       <div className="w-full max-w-2xl flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <div className="text-base sm:text-lg font-bold truncate">{call.peerName}</div>
+          <div className="text-base sm:text-lg font-bold truncate flex items-center gap-2">
+            <span>{call.peerName}</span>
+            <span
+              className={`inline-block w-2 h-2 rounded-full shrink-0 ${
+                connected
+                  ? 'bg-emerald-400'
+                  : peerConnState === 'failed'
+                    ? 'bg-red-500'
+                    : 'bg-amber-400 animate-pulse'
+              }`}
+            />
+          </div>
           <div className="text-xs text-slate-300">
             {connected
-              ? formatCallDuration(callSeconds)
-              : call.accepted
-                ? isBn ? 'সংযুক্ত হচ্ছে...' : 'Connecting...'
-                : isBn ? 'রিং হচ্ছে...' : 'Ringing...'}
+              ? `${formatCallDuration(callSeconds)}${
+                  !webrtcConnected && relayActive
+                    ? isBn
+                      ? ' • ক্লাউড রিলে'
+                      : ' • Cloud Relay'
+                    : ''
+                }`
+              : call.accepted || peerPresentOnRoom
+                ? isBn
+                  ? 'সংযুক্ত হচ্ছে...'
+                  : 'Connecting...'
+                : isBn
+                  ? 'রিং হচ্ছে...'
+                  : 'Ringing...'}
           </div>
         </div>
-        <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-white/10">
-          {call.mode === 'video' ? (isBn ? 'ভিডিও কল' : 'Video Call') : isBn ? 'অডিও কল' : 'Audio Call'}
-        </span>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={handleReconnect}
+            className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer"
+            title={isBn ? 'পুনঃসংযোগ' : 'Reconnect'}
+            aria-label="Reconnect call"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+          </button>
+          <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-white/10">
+            {call.mode === 'video' ? (isBn ? 'ভিডিও কল' : 'Video Call') : isBn ? 'অডিও কল' : 'Audio Call'}
+          </span>
+        </div>
       </div>
 
       {/* Main Stage */}
       <div className="relative flex-1 w-full max-w-2xl my-4 rounded-3xl overflow-hidden bg-slate-900 border border-white/10 flex items-center justify-center">
-        {call.mode === 'video' && connected && remoteStream?.getVideoTracks().length ? (
-          <video
-            ref={remoteVideoRef}
-            autoPlay
-            muted
-            playsInline
+        {/* Always mounted remote <video> so ref binding never misses late incoming video tracks */}
+        <video
+          ref={remoteVideoRef}
+          autoPlay
+          muted
+          playsInline
+          className={
+            hasWebrtcRemoteVideo && !showRelayRemoteVideo
+              ? 'w-full h-full object-cover'
+              : 'sr-only'
+          }
+        />
+
+        {showRelayRemoteVideo && relayVideoUrl && (
+          <img
+            src={relayVideoUrl}
+            alt={call.peerName}
             className="w-full h-full object-cover"
           />
-        ) : (
+        )}
+
+        {!hasWebrtcRemoteVideo && !showRelayRemoteVideo && (
           <div className="flex flex-col items-center gap-4 p-6 text-center">
             <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-full overflow-hidden border-2 border-emerald-400/60 bg-slate-800 flex items-center justify-center text-3xl font-extrabold shadow-xl">
               {call.peerAvatar ? (
-                <SocialMediaImage src={call.peerAvatar} alt={call.peerName} className="w-full h-full object-cover" />
+                <SocialMediaImage
+                  src={call.peerAvatar}
+                  alt={call.peerName}
+                  className="w-full h-full object-cover"
+                />
               ) : (
                 call.peerName.charAt(0).toUpperCase()
               )}
@@ -396,8 +606,16 @@ export const SocialCallModal: React.FC<SocialCallModalProps> = ({
               <div className="text-lg font-bold">{call.peerName}</div>
               <div className="text-xs text-slate-300">
                 {connected
-                  ? isBn ? 'কথা বলুন — কল সংযুক্ত আছে' : 'Connected — speak freely'
-                  : isBn ? 'কল রিসিভ হওয়ার অপেক্ষায়...' : 'Waiting for answer...'}
+                  ? isBn
+                    ? 'কথা বলুন — কল সংযুক্ত আছে'
+                    : 'Connected — speak freely'
+                  : call.accepted || peerPresentOnRoom
+                    ? isBn
+                      ? 'মিডিয়া সংযোগ হচ্ছে...'
+                      : 'Establishing media...'
+                    : isBn
+                      ? 'কল রিসিভ হওয়ার অপেক্ষায়...'
+                      : 'Waiting for answer...'}
               </div>
             </div>
           </div>
@@ -410,7 +628,7 @@ export const SocialCallModal: React.FC<SocialCallModalProps> = ({
             autoPlay
             muted
             playsInline
-            className="absolute bottom-3 right-3 w-24 h-32 sm:w-32 sm:h-44 rounded-2xl object-cover border border-white/25 bg-black shadow-2xl"
+            className="absolute bottom-3 right-3 w-24 h-32 sm:w-32 sm:h-44 rounded-2xl object-cover border border-white/25 bg-black shadow-2xl -scale-x-100"
           />
         )}
 

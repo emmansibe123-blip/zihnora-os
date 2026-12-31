@@ -3,10 +3,12 @@ import crypto from 'crypto';
 import dns from 'dns/promises';
 import express, { type Request, type Response } from 'express';
 import fs from 'fs';
+import http from 'http';
 import net from 'net';
 import path from 'path';
 import { Readable } from 'stream';
 import { fileURLToPath } from 'url';
+import { WebSocketServer, WebSocket } from 'ws';
 import {
   type AssistRequestBody,
   type ChatRequestBody,
@@ -576,13 +578,29 @@ async function startServer() {
     }
   }
 
-  app.get('/api/live/ice-servers', (_req: Request, res: Response) => {
+  let cachedDynamicIce: { expiresAt: number; servers: Array<{ urls: string | string[]; username?: string; credential?: string }>; turnConfigured: boolean } | null = null;
+
+  app.get('/api/live/ice-servers', async (_req: Request, res: Response) => {
+    if (cachedDynamicIce && cachedDynamicIce.expiresAt > Date.now()) {
+      res.json({
+        iceServers: cachedDynamicIce.servers,
+        turnConfigured: cachedDynamicIce.turnConfigured,
+        relayAvailable: true,
+      });
+      return;
+    }
+
     const iceServers: Array<{ urls: string | string[]; username?: string; credential?: string }> = [
       { urls: 'stun:stun.l.google.com:19302' },
       { urls: 'stun:stun1.l.google.com:19302' },
       { urls: 'stun:stun2.l.google.com:19302' },
+      { urls: 'stun:stun3.l.google.com:19302' },
+      { urls: 'stun:stun4.l.google.com:19302' },
       { urls: 'stun:stun.cloudflare.com:3478' },
+      { urls: 'stun:global.stun.twilio.com:3478' },
     ];
+    let turnConfigured = false;
+
     const turnUrlsRaw = (process.env.TURN_URLS || process.env.TURN_URL || '').trim();
     const turnUsername = (process.env.TURN_USERNAME || '').trim();
     const turnCredential = (process.env.TURN_CREDENTIAL || '').trim();
@@ -597,9 +615,74 @@ async function startServer() {
           ...(turnUsername ? { username: turnUsername } : {}),
           ...(turnCredential ? { credential: turnCredential } : {}),
         });
+        turnConfigured = true;
       }
     }
-    res.json({ iceServers, turnConfigured: Boolean(turnUrlsRaw) });
+
+    // Optional Metered TURN REST integration (no secrets hardcoded)
+    const meteredDomain = (process.env.METERED_TURN_DOMAIN || '').trim();
+    const meteredKey = (process.env.METERED_TURN_API_KEY || '').trim();
+    if (!turnConfigured && meteredDomain && meteredKey) {
+      try {
+        const resp = await fetch(
+          `https://${encodeURIComponent(meteredDomain)}/api/v1/turn/credentials?apiKey=${encodeURIComponent(meteredKey)}`
+        );
+        if (resp.ok) {
+          const list = (await resp.json()) as Array<{ urls: string | string[]; username?: string; credential?: string }>;
+          if (Array.isArray(list)) {
+            for (const entry of list) {
+              if (entry && entry.urls) {
+                iceServers.push(entry);
+                turnConfigured = true;
+              }
+            }
+          }
+        }
+      } catch {
+        // Ignore transient Metered fetch failure
+      }
+    }
+
+    // Optional Cloudflare Calls TURN credential minting (no secrets hardcoded)
+    const cfKeyId = (process.env.CLOUDFLARE_TURN_KEY_ID || '').trim();
+    const cfToken = (process.env.CLOUDFLARE_TURN_API_TOKEN || '').trim();
+    if (!turnConfigured && cfKeyId && cfToken) {
+      try {
+        const resp = await fetch(
+          `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(cfKeyId)}/credentials/generate-ice-servers`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${cfToken}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ ttl: 3600 }),
+          }
+        );
+        if (resp.ok) {
+          const body = (await resp.json()) as {
+            iceServers?: Array<{ urls: string | string[]; username?: string; credential?: string }>;
+          };
+          if (Array.isArray(body.iceServers)) {
+            for (const entry of body.iceServers) {
+              if (entry && entry.urls) {
+                iceServers.push(entry);
+                turnConfigured = true;
+              }
+            }
+          }
+        }
+      } catch {
+        // Ignore transient Cloudflare TURN failure
+      }
+    }
+
+    cachedDynamicIce = {
+      expiresAt: Date.now() + 15 * 60_000,
+      servers: iceServers,
+      turnConfigured,
+    };
+    res.json({ iceServers, turnConfigured, relayAvailable: true });
   });
 
   app.get('/api/live/events', (req: Request, res: Response) => {
@@ -927,7 +1010,44 @@ async function startServer() {
     res: Response;
     connectedAt: number;
   }
+  interface PendingCallEvent {
+    event: 'call_invite' | 'call_response' | 'call_hangup';
+    roomId: string;
+    data: unknown;
+    expiresAt: number;
+  }
   const callStreams = new Map<string, CallUserStream>();
+  const pendingCallEvents = new Map<string, PendingCallEvent[]>();
+
+  function queueCallEvent(
+    toUid: string,
+    event: PendingCallEvent['event'],
+    roomId: string,
+    data: unknown,
+    ttlMs: number
+  ) {
+    const now = Date.now();
+    const list = (pendingCallEvents.get(toUid) || []).filter((item) => item.expiresAt > now);
+    list.push({ event, roomId, data, expiresAt: now + ttlMs });
+    if (list.length > 12) list.splice(0, list.length - 12);
+    pendingCallEvents.set(toUid, list);
+  }
+
+  function deliverOrQueueCallEvent(
+    toUid: string,
+    event: PendingCallEvent['event'],
+    roomId: string,
+    data: unknown,
+    ttlMs: number
+  ): { delivered: boolean; queued: boolean } {
+    const target = callStreams.get(toUid);
+    if (target) {
+      writeSseEvent(target.res, event, data);
+      return { delivered: true, queued: false };
+    }
+    queueCallEvent(toUid, event, roomId, data, ttlMs);
+    return { delivered: false, queued: true };
+  }
 
   app.get('/api/call/events', (req: Request, res: Response) => {
     const uid = typeof req.query.uid === 'string' ? req.query.uid.trim() : '';
@@ -959,6 +1079,18 @@ async function startServer() {
     const entry: CallUserStream = { uid, res, connectedAt: Date.now() };
     callStreams.set(uid, entry);
 
+    // Flush any pending invites/responses/hangups queued during brief mobile SSE reconnects
+    const queued = pendingCallEvents.get(uid);
+    if (queued && queued.length > 0) {
+      pendingCallEvents.delete(uid);
+      const now = Date.now();
+      for (const item of queued) {
+        if (item.expiresAt > now) {
+          writeSseEvent(res, item.event, item.data);
+        }
+      }
+    }
+
     const ping = setInterval(() => {
       if (callStreams.get(uid)?.res !== res) {
         clearInterval(ping);
@@ -969,7 +1101,7 @@ async function startServer() {
       } catch {
         clearInterval(ping);
       }
-    }, 20_000);
+    }, 15_000);
 
     req.on('close', () => {
       clearInterval(ping);
@@ -1001,13 +1133,7 @@ async function startServer() {
       return;
     }
 
-    const callee = callStreams.get(toUid);
-    if (!callee) {
-      res.json({ ok: true, reachable: false });
-      return;
-    }
-
-    writeSseEvent(callee.res, 'call_invite', {
+    const payload = {
       roomId,
       fromUid,
       fromName,
@@ -1015,8 +1141,9 @@ async function startServer() {
       toUid,
       mode,
       ts: Date.now(),
-    });
-    res.json({ ok: true, reachable: true });
+    };
+    const result = deliverOrQueueCallEvent(toUid, 'call_invite', roomId, payload, 40_000);
+    res.json({ ok: true, reachable: result.delivered, queued: result.queued });
   });
 
   app.post('/api/call/respond', (req: Request, res: Response) => {
@@ -1034,17 +1161,15 @@ async function startServer() {
       return;
     }
 
-    const target = callStreams.get(toUid);
-    if (target) {
-      writeSseEvent(target.res, 'call_response', {
-        roomId,
-        fromUid,
-        toUid,
-        status,
-        ts: Date.now(),
-      });
-    }
-    res.json({ ok: true, delivered: Boolean(target) });
+    const payload = {
+      roomId,
+      fromUid,
+      toUid,
+      status,
+      ts: Date.now(),
+    };
+    const result = deliverOrQueueCallEvent(toUid, 'call_response', roomId, payload, 20_000);
+    res.json({ ok: true, delivered: result.delivered, queued: result.queued });
   });
 
   app.post('/api/call/hangup', (req: Request, res: Response) => {
@@ -1058,16 +1183,27 @@ async function startServer() {
       return;
     }
 
-    const target = callStreams.get(toUid);
-    if (target) {
-      writeSseEvent(target.res, 'call_hangup', {
-        roomId,
-        fromUid,
-        toUid,
-        ts: Date.now(),
-      });
+    // Cancel any queued unreceived call_invite for this room so callee doesn't get a stale ring
+    const queuedForTarget = pendingCallEvents.get(toUid);
+    if (queuedForTarget) {
+      const remaining = queuedForTarget.filter(
+        (item) => !(item.event === 'call_invite' && item.roomId === roomId)
+      );
+      if (remaining.length > 0) {
+        pendingCallEvents.set(toUid, remaining);
+      } else {
+        pendingCallEvents.delete(toUid);
+      }
     }
-    res.json({ ok: true, delivered: Boolean(target) });
+
+    const payload = {
+      roomId,
+      fromUid,
+      toUid,
+      ts: Date.now(),
+    };
+    const result = deliverOrQueueCallEvent(toUid, 'call_hangup', roomId, payload, 15_000);
+    res.json({ ok: true, delivered: result.delivered, queued: result.queued });
   });
 
   app.all('/api/*', (_req: Request, res: Response) => {
@@ -1091,7 +1227,116 @@ async function startServer() {
     }
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  // ============================================================
+  // BUILT-IN CROSS-NETWORK WEBSOCKET MEDIA RELAY (/ws/media-relay)
+  // Fallback when direct P2P WebRTC is blocked by symmetric NAT / mobile CGNAT
+  // ============================================================
+  const httpServer = http.createServer(app);
+  const wssRelay = new WebSocketServer({ noServer: true, maxPayload: 768_000 });
+  const relayRooms = new Map<string, Map<string, WebSocket & { isAlive?: boolean }>>();
+
+  httpServer.on('upgrade', (req, socket, head) => {
+    try {
+      const host = req.headers.host || 'localhost';
+      const url = new URL(req.url || '/', `http://${host}`);
+      if (url.pathname !== '/ws/media-relay') {
+        return; // Allow Vite HMR or unrelated upgrades to pass through
+      }
+      const room = (url.searchParams.get('room') || '').trim();
+      const uid = (url.searchParams.get('uid') || '').trim();
+      if (!LIVE_ID_REGEX.test(room) || !LIVE_ID_REGEX.test(uid)) {
+        socket.write('HTTP/1.1 400 Bad Request\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      wssRelay.handleUpgrade(req, socket, head, (ws) => {
+        wssRelay.emit('connection', ws, room, uid);
+      });
+    } catch {
+      socket.destroy();
+    }
+  });
+
+  wssRelay.on('connection', (ws: WebSocket & { isAlive?: boolean }, room: string, uid: string) => {
+    let peers = relayRooms.get(room);
+    if (!peers) {
+      peers = new Map();
+      relayRooms.set(room, peers);
+    }
+    if (!peers.has(uid) && peers.size >= MAX_PEERS_PER_ROOM) {
+      ws.close(1008, 'ROOM_FULL');
+      return;
+    }
+    const prev = peers.get(uid);
+    if (prev && prev !== ws) {
+      try {
+        prev.close();
+      } catch {
+        // ignore previous socket close
+      }
+    }
+    ws.isAlive = true;
+    peers.set(uid, ws);
+
+    ws.on('pong', () => {
+      ws.isAlive = true;
+    });
+
+    ws.on('message', (data, isBinary) => {
+      if (!isBinary) return;
+      const buf = Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer);
+      if (buf.length < 4 || buf.length > 512_000) return;
+      const currentRoom = relayRooms.get(room);
+      if (!currentRoom) return;
+      for (const [peerUid, peerWs] of currentRoom) {
+        if (peerUid !== uid && peerWs.readyState === WebSocket.OPEN) {
+          try {
+            peerWs.send(buf, { binary: true });
+          } catch {
+            // ignore transient send errors
+          }
+        }
+      }
+    });
+
+    ws.on('close', () => {
+      const currentRoom = relayRooms.get(room);
+      if (currentRoom?.get(uid) === ws) {
+        currentRoom.delete(uid);
+        if (currentRoom.size === 0) {
+          relayRooms.delete(room);
+        }
+      }
+    });
+  });
+
+  const relayPingTimer = setInterval(() => {
+    for (const [roomId, peers] of relayRooms) {
+      for (const [uid, ws] of peers) {
+        if (ws.isAlive === false) {
+          peers.delete(uid);
+          try {
+            ws.terminate();
+          } catch {
+            // ignore
+          }
+          continue;
+        }
+        ws.isAlive = false;
+        try {
+          ws.ping();
+        } catch {
+          peers.delete(uid);
+        }
+      }
+      if (peers.size === 0) {
+        relayRooms.delete(roomId);
+      }
+    }
+  }, 25_000);
+  relayPingTimer.unref();
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`ZIHNORA server running on http://0.0.0.0:${PORT}`);
   });
 }

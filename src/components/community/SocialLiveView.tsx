@@ -68,6 +68,7 @@ import {
   postLivePresenceRelay,
   type LivePeerConnState,
 } from '../../utils/liveRtc';
+import { RoomMediaRelayClient } from '../../utils/mediaRelayFallback';
 import { enqueuePendingLiveUpload } from '../../utils/liveUploadQueue';
 
 interface SocialLiveViewProps {
@@ -242,6 +243,7 @@ interface StageVideoTileProps {
   isHostTile: boolean;
   isMe: boolean;
   stream: MediaStream | null;
+  relayVideoUrl?: string | null;
   connState?: LivePeerConnState;
   audioMuted: boolean;
   unmuteTick: number;
@@ -262,6 +264,7 @@ const StageVideoTile: React.FC<StageVideoTileProps> = ({
   isHostTile,
   isMe,
   stream,
+  relayVideoUrl = null,
   connState,
   audioMuted,
   unmuteTick,
@@ -289,6 +292,9 @@ const StageVideoTile: React.FC<StageVideoTileProps> = ({
 
   const hasVideoTrack = Boolean(
     videoTracks.length > 0 && participant.camEnabled && participant.mode !== 'audio'
+  );
+  const showRelayVideo = Boolean(
+    !isMe && !hasVideoTrack && relayVideoUrl && participant.camEnabled && participant.mode !== 'audio'
   );
   const hasAudioTrack = audioTracks.length > 0;
 
@@ -436,7 +442,16 @@ const StageVideoTile: React.FC<StageVideoTileProps> = ({
         />
       )}
 
-      {!hasVideoTrack && (
+      {/* Automatic cross-network Cloud Relay video fallback when P2P ICE is blocked */}
+      {showRelayVideo && relayVideoUrl && (
+        <img
+          src={relayVideoUrl}
+          alt={participant.displayName}
+          className="absolute inset-0 w-full h-full object-cover"
+        />
+      )}
+
+      {!hasVideoTrack && !showRelayVideo && (
         <div
           className={`relative z-10 flex flex-col items-center justify-center text-center text-white ${
             compact ? 'p-1.5 gap-1' : 'p-4 gap-2'
@@ -738,8 +753,11 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
     stageParticipantsRef.current = stageParticipants;
   }, [stageParticipants]);
 
-  // Recording & auto-post-to-feed state
+  // Recording & auto-post-to-feed + Cloud Relay fallback state
   const rtcManagerRef = useRef<LiveRtcMeshManager | null>(null);
+  const relayRef = useRef<RoomMediaRelayClient | null>(null);
+  const [relayActive, setRelayActive] = useState(false);
+  const [relayVideoUrls, setRelayVideoUrls] = useState<Record<string, string | null>>({});
   const recorderRef = useRef<LiveSessionRecorder | null>(null);
   const recordedLiveIdRef = useRef<string | null>(null);
   const endingHandledRef = useRef<string | null>(null);
@@ -852,9 +870,13 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
       setStageParticipants([]);
       setRemoteStreams({});
       setPeerStates({});
+      setRelayActive(false);
+      setRelayVideoUrls({});
       setAudioAutoplayBlocked(false);
       rtcManagerRef.current?.dispose();
       rtcManagerRef.current = null;
+      relayRef.current?.dispose();
+      relayRef.current = null;
       return;
     }
 
@@ -873,6 +895,20 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
     };
 
     if (fbUser && activeLive.status === 'live') {
+      const relay = new RoomMediaRelayClient({
+        roomId,
+        myUid: fbUser.uid,
+        onRemoteVideoFrame: (uid, url) => {
+          if (!disposed) {
+            setRelayVideoUrls((prev) => ({ ...prev, [uid]: url }));
+          }
+        },
+        onAudioBlocked: () => {
+          if (!disposed) setAudioAutoplayBlocked(true);
+        },
+      });
+      relayRef.current = relay;
+
       const bootEpoch = Date.now();
       const mgr = new LiveRtcMeshManager({
         liveId: roomId,
@@ -880,6 +916,12 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
         viewerBootEpoch: bootEpoch,
         onRemoteStreamsChange: setRemoteStreams,
         onPeerStatesChange: setPeerStates,
+        onRelayNeeded: () => {
+          if (!disposed) {
+            setRelayActive(true);
+            relay.setEnabled(true);
+          }
+        },
         onKicked: () => {
           void stopLocalMedia(roomId, false);
           onStatusToast(
@@ -1034,6 +1076,8 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
       es?.close();
       rtcManagerRef.current?.dispose();
       rtcManagerRef.current = null;
+      relayRef.current?.dispose();
+      relayRef.current = null;
     };
   }, [activeLive?.id, activeLive?.status, activeLiveId, fbUser?.uid]);
 
@@ -1075,11 +1119,53 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
     });
   }, [activeLive?.id, activeLive?.status, onStage, localStreamState, stageEpoch, activeViewers, activeStageParticipants]);
 
+  // Auto-enable Cloud WebSocket Media Relay if any remote speaker stays unconnected > 8s across symmetric NAT
+  useEffect(() => {
+    if (!activeLive || activeLive.status !== 'live' || !fbUser) return;
+    const remoteSpeakers = activeStageParticipants.filter((p) => p.uid !== fbUser.uid);
+    const stalledPeers = remoteSpeakers.filter((p) => {
+      const st = peerStates[p.uid];
+      const stream = remoteStreams[p.uid];
+      const hasTracks = Boolean(stream && stream.getTracks().some((t) => t.readyState !== 'ended'));
+      return st !== 'connected' || !hasTracks;
+    });
+
+    if (stalledPeers.length === 0) return;
+
+    const failedNow = stalledPeers.filter((p) => peerStates[p.uid] === 'failed');
+    if (failedNow.length > 0) {
+      setRelayActive(true);
+      relayRef.current?.setEnabled(true);
+      failedNow.forEach((p) => rtcManagerRef.current?.requestMediaRelay(p.uid));
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      setRelayActive(true);
+      relayRef.current?.setEnabled(true);
+      stalledPeers.forEach((p) => rtcManagerRef.current?.requestMediaRelay(p.uid));
+    }, 8000);
+    return () => window.clearTimeout(timer);
+  }, [activeLive?.id, activeLive?.status, fbUser?.uid, activeStageParticipants, peerStates, remoteStreams]);
+
+  // Keep Cloud Relay outgoing media & receiver mute in sync
+  useEffect(() => {
+    relayRef.current?.updateOutgoingMedia(onStage ? localStreamState : null, {
+      sendAudio: Boolean(onStage && localStreamState && micEnabled),
+      sendVideo: Boolean(onStage && localStreamState && camEnabled && stageMode !== 'audio'),
+    });
+  }, [onStage, localStreamState, micEnabled, camEnabled, stageMode, relayActive]);
+
+  useEffect(() => {
+    relayRef.current?.setMuted(viewerAudioMuted);
+  }, [viewerAudioMuted]);
+
   const handleUnlockAudio = useCallback(() => {
     setViewerAudioMuted(false);
     setAudioAutoplayBlocked(false);
     setUnmuteTick((t) => t + 1);
     unlockAllRemoteAudioElements();
+    relayRef.current?.unlockAudio();
     recorderRef.current?.resumeAudio();
   }, []);
 
@@ -1735,6 +1821,13 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
       [...peerUids],
       activeStageParticipants.map((p) => ({ uid: p.uid, sessionEpoch: p.sessionEpoch }))
     );
+    if (fbUser) {
+      setRelayActive(true);
+      relayRef.current?.setEnabled(true);
+      activeStageParticipants
+        .filter((p) => p.uid !== fbUser.uid)
+        .forEach((p) => rtcManagerRef.current?.requestMediaRelay(p.uid));
+    }
     onStatusToast(isBn ? 'লাইভ অডিও ও ভিডিও পুনঃসংযোগ করা হচ্ছে...' : 'Reconnecting live audio & video...');
   };
 
@@ -2028,6 +2121,7 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
                             isHostTile={isHostTile}
                             isMe={isMe}
                             stream={stream}
+                            relayVideoUrl={isMe ? null : relayVideoUrls[activeSpotlight.uid] || null}
                             connState={peerStates[activeSpotlight.uid]}
                             audioMuted={viewerAudioMuted}
                             unmuteTick={unmuteTick}
@@ -2067,6 +2161,7 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
                               isHostTile={isHostTile}
                               isMe={isMe}
                               stream={stream}
+                              relayVideoUrl={isMe ? null : relayVideoUrls[participant.uid] || null}
                               connState={peerStates[participant.uid]}
                               audioMuted={viewerAudioMuted}
                               unmuteTick={unmuteTick}

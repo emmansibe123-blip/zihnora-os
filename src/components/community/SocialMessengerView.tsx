@@ -98,6 +98,7 @@ export const SocialMessengerView: React.FC<SocialMessengerViewProps> = ({
   const voiceStreamRef = useRef<MediaStream | null>(null);
   const voiceTimerRef = useRef<number | null>(null);
   const voiceDiscardRef = useRef(false);
+  const voiceTargetThreadRef = useRef<SocialChatThread | null>(null);
 
   const profileMap = useMemo(() => {
     const m = new Map<string, CommunityProfile>();
@@ -301,22 +302,41 @@ export const SocialMessengerView: React.FC<SocialMessengerViewProps> = ({
       return;
     }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
       voiceStreamRef.current = stream;
-      const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-        ? 'audio/webm;codecs=opus'
-        : MediaRecorder.isTypeSupported('audio/webm')
-          ? 'audio/webm'
-          : MediaRecorder.isTypeSupported('audio/ogg')
-            ? 'audio/ogg'
-            : '';
-      const rec = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      const preferredMimes = [
+        'audio/webm;codecs=opus',
+        'audio/webm',
+        'audio/mp4',
+        'audio/ogg;codecs=opus',
+        'audio/ogg',
+      ];
+      const mimeType =
+        preferredMimes.find(
+          (m) => typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported(m)
+        ) || '';
+
+      let rec: MediaRecorder;
+      try {
+        rec = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      } catch {
+        rec = new MediaRecorder(stream);
+      }
+
       voiceChunksRef.current = [];
       voiceDiscardRef.current = false;
+      voiceTargetThreadRef.current = activeThread;
+
       rec.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) voiceChunksRef.current.push(ev.data);
       };
-      rec.onstop = async () => {
+      rec.onerror = () => {
         if (voiceTimerRef.current) {
           window.clearInterval(voiceTimerRef.current);
           voiceTimerRef.current = null;
@@ -325,18 +345,41 @@ export const SocialMessengerView: React.FC<SocialMessengerViewProps> = ({
         voiceStreamRef.current = null;
         setRecordingVoice(false);
         setRecordSeconds(0);
-        if (voiceDiscardRef.current || !activeThread) {
+        onStatusToast(
+          isBn ? 'ভয়েস রেকর্ড করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।' : 'Voice recording error. Please try again.'
+        );
+      };
+      rec.onstop = async () => {
+        await new Promise((r) => window.setTimeout(r, 90));
+        if (voiceTimerRef.current) {
+          window.clearInterval(voiceTimerRef.current);
+          voiceTimerRef.current = null;
+        }
+        voiceStreamRef.current?.getTracks().forEach((t) => t.stop());
+        voiceStreamRef.current = null;
+        setRecordingVoice(false);
+        setRecordSeconds(0);
+        const targetThread = voiceTargetThreadRef.current || activeThread;
+        voiceTargetThreadRef.current = null;
+        if (voiceDiscardRef.current || !targetThread) {
           voiceChunksRef.current = [];
           return;
         }
-        const blobType = rec.mimeType || mimeType || 'audio/webm';
+        const blobType = rec.mimeType || mimeType || voiceChunksRef.current[0]?.type || 'audio/webm';
         const blob = new Blob(voiceChunksRef.current, { type: blobType });
         voiceChunksRef.current = [];
-        if (blob.size < 400) return;
+        if (blob.size < 120) {
+          onStatusToast(
+            isBn
+              ? 'ভয়েস মেসেজটি খুব ছোট ছিল — অনুগ্রহ করে অন্তত ১ সেকেন্ড কথা বলুন।'
+              : 'Voice recording was too short — please record for at least 1 second.'
+          );
+          return;
+        }
         setUploadPct(12);
         try {
           const uploaded = await uploadChatVoiceNote(fbUser, blob, blobType, setUploadPct);
-          await sendChatMessage(fbUser, myProfile, activeThread, {
+          await sendChatMessage(fbUser, myProfile, targetThread, {
             text: '',
             mediaKind: 'audio',
             mediaUrl: uploaded.url,
@@ -347,8 +390,10 @@ export const SocialMessengerView: React.FC<SocialMessengerViewProps> = ({
           setUploadPct(null);
         }
       };
+
       voiceRecorderRef.current = rec;
-      rec.start(250);
+      // Record as a single complete container (no timeslice) so duration & seek metadata always work on Chrome/Safari/Android
+      rec.start();
       setRecordingVoice(true);
       setRecordSeconds(0);
       voiceTimerRef.current = window.setInterval(() => {
@@ -365,9 +410,17 @@ export const SocialMessengerView: React.FC<SocialMessengerViewProps> = ({
 
   const handleStopVoiceRecord = (discard = false) => {
     voiceDiscardRef.current = discard;
-    if (voiceRecorderRef.current && voiceRecorderRef.current.state !== 'inactive') {
+    const rec = voiceRecorderRef.current;
+    if (rec && rec.state !== 'inactive') {
       try {
-        voiceRecorderRef.current.stop();
+        if (typeof rec.requestData === 'function') {
+          rec.requestData();
+        }
+      } catch {
+        // ignore requestData error
+      }
+      try {
+        rec.stop();
       } catch {
         // ignore stop error
       }

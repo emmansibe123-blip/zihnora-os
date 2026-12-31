@@ -263,6 +263,8 @@ function throwIfAborted(signal?: AbortSignal) {
   }
 }
 
+let storageUnavailableUntil = 0;
+
 async function tryUploadToFirebaseStorage(
   user: User,
   blob: Blob,
@@ -277,6 +279,13 @@ async function tryUploadToFirebaseStorage(
     timeoutMs?: number;
   }
 ): Promise<{ url: string | null; cancelled?: boolean; errorCode?: string; errorMessage?: string }> {
+  if (Date.now() < storageUnavailableUntil && blob.size <= MAX_VIDEO_FIRESTORE_BYTES) {
+    return {
+      url: null,
+      errorCode: 'storage/cached-unavailable',
+      errorMessage: 'Using instant Cloud Firestore chunk upload.',
+    };
+  }
   const timeoutMs = opts?.timeoutMs ?? 240_000;
   try {
     throwIfAborted(opts?.signal);
@@ -357,6 +366,7 @@ async function tryUploadToFirebaseStorage(
     if (err instanceof UploadAbortedError || (err as { code?: string })?.code === 'storage/canceled') {
       return { url: null, cancelled: true, errorCode: 'storage/canceled', errorMessage: 'Upload cancelled.' };
     }
+    storageUnavailableUntil = Date.now() + 5 * 60_000;
     const e = err as { code?: string; message?: string };
     return {
       url: null,
@@ -1237,6 +1247,17 @@ export const SocialMediaVideo: React.FC<SocialMediaVideoProps> = ({
   });
 };
 
+function normalizeVoiceNoteMime(rawMimeType: string): 'audio/webm' | 'audio/ogg' | 'audio/mp4' | 'audio/mpeg' | 'audio/wav' {
+  const clean = (rawMimeType || '').split(';')[0].trim().toLowerCase();
+  if (clean === 'audio/mp4' || clean === 'audio/x-m4a' || clean === 'audio/m4a' || clean === 'audio/aac' || clean === 'video/mp4') {
+    return 'audio/mp4';
+  }
+  if (clean === 'audio/ogg' || clean === 'application/ogg') return 'audio/ogg';
+  if (clean === 'audio/mpeg' || clean === 'audio/mp3') return 'audio/mpeg';
+  if (clean === 'audio/wav' || clean === 'audio/x-wav') return 'audio/wav';
+  return 'audio/webm';
+}
+
 export async function uploadChatVoiceNote(
   user: User,
   blob: Blob,
@@ -1249,10 +1270,7 @@ export async function uploadChatVoiceNote(
   if (blob.size <= 0 || blob.size > 12 * 1024 * 1024) {
     throw new Error('Voice message must be under 12 MB.');
   }
-  const cleanMime = (rawMimeType || 'audio/webm').split(';')[0].trim().toLowerCase();
-  const safeAudioMime = ['audio/webm', 'audio/ogg', 'audio/mp4', 'audio/mpeg', 'audio/wav'].includes(cleanMime)
-    ? cleanMime
-    : 'audio/webm';
+  const safeAudioMime = normalizeVoiceNoteMime(rawMimeType || blob.type);
   const mediaId = makeMediaId();
   onProgress?.(12);
 
@@ -1262,7 +1280,7 @@ export async function uploadChatVoiceNote(
     safeAudioMime,
     'voice',
     mediaId,
-    { onProgress, timeoutMs: 12_000 }
+    { onProgress, timeoutMs: 3_500 }
   );
   if (storageRes.url) {
     onProgress?.(100);
@@ -1285,20 +1303,183 @@ interface SocialMediaAudioProps {
   className?: string;
 }
 
+function formatAudioClock(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return '0:00';
+  const total = Math.floor(sec);
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
 export const SocialMediaAudio: React.FC<SocialMediaAudioProps> = ({ src, className = '' }) => {
-  const resolved = useResolvedMediaUrl(src);
+  const [reloadTick, setReloadTick] = useState(0);
+  const resolved = useResolvedMediaUrl(src ? `${src}${reloadTick > 0 && /^media:/.test(src) ? '' : ''}` : null);
+  const [manualUrl, setManualUrl] = useState<string | null>(null);
+  const audioRef = React.useRef<HTMLAudioElement | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [failed, setFailed] = useState(false);
+
+  const effectiveSrc = manualUrl || resolved;
+
+  useEffect(() => {
+    setManualUrl(null);
+    setPlaying(false);
+    setCurrentTime(0);
+    setDuration(0);
+    setFailed(false);
+  }, [src]);
+
+  useEffect(() => {
+    const el = audioRef.current;
+    if (!el || !effectiveSrc) return;
+    el.load();
+  }, [effectiveSrc, reloadTick]);
+
   if (!src) return null;
-  if (!resolved) {
-    return React.createElement(
-      'div',
-      { className: `text-[11px] opacity-80 py-1 px-2 ${className}` },
-      'Loading voice note...'
-    );
-  }
-  return React.createElement('audio', {
-    src: resolved,
-    controls: true,
-    preload: 'metadata',
-    className: `w-full max-w-[240px] h-9 ${className}`,
-  });
+
+  const handleRetry = () => {
+    setFailed(false);
+    if (src && /^media:/.test(src)) {
+      resolvedUrlCache.delete(src);
+      resolvedBlobCache.delete(src);
+      void resolveSocialMediaUrl(src).then((url) => {
+        if (url) setManualUrl(url);
+        else setFailed(true);
+      });
+    }
+    setReloadTick((t) => t + 1);
+  };
+
+  const togglePlay = () => {
+    const el = audioRef.current;
+    if (!el || !effectiveSrc) return;
+    if (playing) {
+      el.pause();
+      return;
+    }
+    el.volume = 1;
+    el.muted = false;
+    el.play()
+      .then(() => {
+        setPlaying(true);
+        setFailed(false);
+      })
+      .catch(() => {
+        setFailed(true);
+      });
+  };
+
+  const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const el = audioRef.current;
+    const val = Number(e.target.value);
+    if (el && Number.isFinite(val)) {
+      el.currentTime = val;
+      setCurrentTime(val);
+    }
+  };
+
+  const safeDur = Number.isFinite(duration) && duration > 0 ? duration : Math.max(currentTime, 1);
+
+  return React.createElement(
+    'div',
+    {
+      className: `flex items-center gap-2.5 min-w-[205px] max-w-[260px] py-1 px-1.5 rounded-xl bg-black/20 ${className}`,
+    },
+    React.createElement('audio', {
+      ref: audioRef,
+      src: effectiveSrc || undefined,
+      preload: 'metadata',
+      playsInline: true,
+      className: 'sr-only',
+      onLoadedMetadata: (e: React.SyntheticEvent<HTMLAudioElement>) => {
+        const d = e.currentTarget.duration;
+        if (Number.isFinite(d) && d > 0) setDuration(d);
+      },
+      onDurationChange: (e: React.SyntheticEvent<HTMLAudioElement>) => {
+        const d = e.currentTarget.duration;
+        if (Number.isFinite(d) && d > 0) setDuration(d);
+      },
+      onTimeUpdate: (e: React.SyntheticEvent<HTMLAudioElement>) => {
+        setCurrentTime(e.currentTarget.currentTime || 0);
+      },
+      onEnded: () => {
+        setPlaying(false);
+        setCurrentTime(0);
+      },
+      onPause: () => setPlaying(false),
+      onPlay: () => setPlaying(true),
+      onError: () => {
+        setPlaying(false);
+        if (effectiveSrc) setFailed(true);
+      },
+    }),
+    !effectiveSrc
+      ? React.createElement(
+          'div',
+          { className: 'text-[11px] opacity-85 py-1 px-1.5 flex items-center gap-2' },
+          'Loading voice...'
+        )
+      : failed
+        ? React.createElement(
+            'button',
+            {
+              type: 'button',
+              onClick: handleRetry,
+              className: 'text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 cursor-pointer',
+            },
+            'Retry Voice'
+          )
+        : React.createElement(
+            React.Fragment,
+            null,
+            React.createElement(
+              'button',
+              {
+                type: 'button',
+                onClick: togglePlay,
+                'aria-label': playing ? 'Pause voice message' : 'Play voice message',
+                className:
+                  'w-8 h-8 rounded-full bg-white text-slate-900 flex items-center justify-center shrink-0 shadow cursor-pointer hover:scale-105 transition-transform',
+              },
+              playing
+                ? React.createElement(
+                    'svg',
+                    { viewBox: '0 0 24 24', className: 'w-3.5 h-3.5 fill-current' },
+                    React.createElement('rect', { x: '6', y: '5', width: '4', height: '14', rx: '1' }),
+                    React.createElement('rect', { x: '14', y: '5', width: '4', height: '14', rx: '1' })
+                  )
+                : React.createElement(
+                    'svg',
+                    { viewBox: '0 0 24 24', className: 'w-3.5 h-3.5 fill-current ml-0.5' },
+                    React.createElement('polygon', { points: '6,4 20,12 6,20' })
+                  )
+            ),
+            React.createElement(
+              'div',
+              { className: 'flex-1 min-w-0 flex flex-col gap-0.5' },
+              React.createElement('input', {
+                type: 'range',
+                min: 0,
+                max: safeDur,
+                step: 0.1,
+                value: Math.min(currentTime, safeDur),
+                onChange: handleSeek,
+                className: 'w-full accent-white h-1.5 cursor-pointer',
+                'aria-label': 'Voice progress',
+              }),
+              React.createElement(
+                'div',
+                { className: 'flex items-center justify-between text-[10px] opacity-85 font-mono leading-none' },
+                React.createElement('span', null, formatAudioClock(currentTime)),
+                React.createElement(
+                  'span',
+                  null,
+                  Number.isFinite(duration) && duration > 0 ? formatAudioClock(duration) : 'Voice'
+                )
+              )
+            )
+          )
+  );
 };

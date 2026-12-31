@@ -6,10 +6,14 @@ export const LIVE_RTC_CONFIG: RTCConfiguration = {
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
     { urls: 'stun:stun2.l.google.com:19302' },
+    { urls: 'stun:stun3.l.google.com:19302' },
+    { urls: 'stun:stun4.l.google.com:19302' },
     { urls: 'stun:stun.cloudflare.com:3478' },
+    { urls: 'stun:global.stun.twilio.com:3478' },
   ],
-  iceCandidatePoolSize: 8,
+  iceCandidatePoolSize: 10,
   bundlePolicy: 'max-bundle',
+  rtcpMuxPolicy: 'require',
 };
 
 let activeRtcConfig: RTCConfiguration = LIVE_RTC_CONFIG;
@@ -26,8 +30,9 @@ export async function refreshLiveRtcConfig(): Promise<RTCConfiguration> {
       if (Array.isArray(data.iceServers) && data.iceServers.length > 0) {
         activeRtcConfig = {
           iceServers: data.iceServers,
-          iceCandidatePoolSize: 8,
+          iceCandidatePoolSize: 10,
           bundlePolicy: 'max-bundle',
+          rtcpMuxPolicy: 'require',
         };
         iceConfigFetchedAt = Date.now();
       }
@@ -198,6 +203,7 @@ export class LiveRtcMeshManager {
   private onPeerStatesChange?: (states: Record<string, LivePeerConnState>) => void;
   private onKicked?: () => void;
   private onMuteControl?: (muted: boolean, scope: 'all' | 'one') => void;
+  private onRelayNeeded?: (peerUid: string) => void;
 
   private localStream: MediaStream | null = null;
   private localEpoch = 0;
@@ -219,6 +225,7 @@ export class LiveRtcMeshManager {
     onPeerStatesChange?: (states: Record<string, LivePeerConnState>) => void;
     onKicked?: () => void;
     onMuteControl?: (muted: boolean, scope: 'all' | 'one') => void;
+    onRelayNeeded?: (peerUid: string) => void;
   }) {
     this.liveId = opts.liveId;
     this.fbUser = opts.fbUser;
@@ -227,7 +234,18 @@ export class LiveRtcMeshManager {
     this.onPeerStatesChange = opts.onPeerStatesChange;
     this.onKicked = opts.onKicked;
     this.onMuteControl = opts.onMuteControl;
+    this.onRelayNeeded = opts.onRelayNeeded;
     void refreshLiveRtcConfig();
+  }
+
+  public requestMediaRelay(targetUid: string) {
+    if (this.disposed || !targetUid || targetUid === this.fbUser.uid) return;
+    void postLiveSignalRelay(this.liveId, this.fbUser.uid, {
+      toUid: targetUid,
+      sessionEpoch: this.viewerBootEpoch,
+      kind: 'candidate',
+      payload: JSON.stringify({ relayNeeded: true }),
+    });
   }
 
   public sendKick(targetUid: string) {
@@ -441,6 +459,11 @@ export class LiveRtcMeshManager {
     }
     if (!parsed) return;
 
+    if (sig.kind === 'candidate' && parsed.relayNeeded === true) {
+      this.onRelayNeeded?.(sig.fromUid);
+      return;
+    }
+
     // 1. Viewer Hello / Reconnect trigger received by Broadcaster
     if (sig.kind === 'candidate' && parsed.hello === true) {
       if (this.localStream && this.localEpoch > 0) {
@@ -586,6 +609,7 @@ export class LiveRtcMeshManager {
       const state = pc.connectionState;
       const iceState = pc.iceConnectionState;
       if (state === 'failed' || iceState === 'failed') {
+        this.onRelayNeeded?.(peerUid);
         if (this.outPeers.get(peerUid) === entry) {
           this.closeOutPeer(peerUid, entry);
         }
@@ -705,6 +729,7 @@ export class LiveRtcMeshManager {
         this.setPeerState(broadcasterUid, 'connected');
       } else if (state === 'failed' || iceState === 'failed' || state === 'closed') {
         this.setPeerState(broadcasterUid, 'failed');
+        this.onRelayNeeded?.(broadcasterUid);
         if (this.inPeers.get(broadcasterUid) === entry) {
           this.sentHelloEpochs.delete(broadcasterUid);
         }
