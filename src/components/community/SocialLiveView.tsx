@@ -1610,18 +1610,6 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
     };
   }, [activeLive?.id, activeLive?.status, activeLiveId, fbUser?.uid]);
 
-  // Attach any remote speaker audio tracks into host's composite MediaRecorder
-  useEffect(() => {
-    const rec = recorderRef.current;
-    if (!rec) return;
-    Object.values(remoteStreams).forEach((st) => {
-      rec.attachAudioStream(st);
-    });
-    liveKitTiles.forEach((tile) => {
-      if (tile.stream) rec.attachAudioStream(tile.stream);
-    });
-  }, [remoteStreams, liveKitTiles]);
-
   const activeViewers = useMemo(
     () => viewers.filter((v) => nowTick - v.lastHeartbeatAt < 8 * 60_000),
     [viewers, nowTick]
@@ -1631,6 +1619,87 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
     () => stageParticipants.filter((p) => nowTick - p.lastHeartbeatAt < 8 * 60_000),
     [stageParticipants, nowTick]
   );
+
+  // Sync ALL active stage speakers' VIDEO + AUDIO into host's composite MediaRecorder
+  useEffect(() => {
+    const rec = recorderRef.current;
+    if (!rec || !activeLive || !fbUser) return;
+    const entries: Array<{
+      id: string;
+      name: string;
+      stream: MediaStream | null;
+      camOff: boolean;
+      isHost: boolean;
+    }> = [];
+    const seen = new Set<string>();
+
+    for (const p of activeStageParticipants) {
+      seen.add(p.uid);
+      const isMe = p.uid === fbUser.uid;
+      const lkTile = !isMe && activeMediaEngine === 'livekit' ? liveKitTiles.get(p.uid) : undefined;
+      const stream = isMe
+        ? localStreamState
+        : activeMediaEngine === 'livekit'
+          ? lkTile?.stream || null
+          : remoteStreams[p.uid] || null;
+      entries.push({
+        id: p.uid,
+        name: p.displayName || (p.uid === activeLive.hostUid ? activeLive.hostName : 'Guest'),
+        stream,
+        camOff: isMe ? !camEnabled || stageMode === 'audio' : !p.camEnabled || p.mode === 'audio',
+        isHost: p.uid === activeLive.hostUid,
+      });
+    }
+
+    // Ensure host stays present in the grid even while stage list is refreshing
+    if (!seen.has(activeLive.hostUid) && activeLive.hostUid === fbUser.uid) {
+      entries.push({
+        id: fbUser.uid,
+        name: activeLive.hostName,
+        stream: localStreamState,
+        camOff: !camEnabled || stageMode === 'audio',
+        isHost: true,
+      });
+    }
+
+    // Attach any extra remote streams not yet listed in stageParticipants
+    Object.entries(remoteStreams).forEach(([uid, st]) => {
+      if (!seen.has(uid)) {
+        seen.add(uid);
+        entries.push({
+          id: uid,
+          name: 'Guest',
+          stream: st,
+          camOff: st.getVideoTracks().every((t) => t.readyState !== 'live'),
+          isHost: uid === activeLive.hostUid,
+        });
+      }
+    });
+    liveKitTiles.forEach((tile, uid) => {
+      if (!seen.has(uid) && tile.stream) {
+        seen.add(uid);
+        entries.push({
+          id: uid,
+          name: tile.displayName || 'Guest',
+          stream: tile.stream,
+          camOff: tile.stream.getVideoTracks().every((t) => t.readyState !== 'live'),
+          isHost: uid === activeLive.hostUid,
+        });
+      }
+    });
+
+    rec.syncVideoParticipants(entries);
+  }, [
+    activeLive,
+    activeMediaEngine,
+    activeStageParticipants,
+    camEnabled,
+    fbUser,
+    liveKitTiles,
+    localStreamState,
+    remoteStreams,
+    stageMode,
+  ]);
 
   // Sync WebRTC connections whenever active viewers, active stage speakers, or local broadcast changes (WebRTC fallback mode)
   useEffect(() => {
@@ -1947,18 +2016,45 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
           const rec = new LiveSessionRecorder();
           const ok = rec.start({
             hostStream: stream,
+            hostUid: fbUser.uid,
             title: targetLive.title,
             hostName: targetLive.hostName,
             topic: targetLive.topic,
             mode: actualMode,
+            quality: 'saver',
           });
           if (ok) {
             recorderRef.current = rec;
             recordedLiveIdRef.current = targetLive.id;
             setRecordingState('recording');
             setRecordingError(null);
-            // Attach any already-connected guest audio tracks
-            Object.values(remoteStreams).forEach((rs) => rec.attachAudioStream(rs));
+            // Attach any already-connected guest video & audio tracks immediately
+            const initialEntries: Array<{
+              id: string;
+              name: string;
+              stream: MediaStream | null;
+              camOff: boolean;
+              isHost: boolean;
+            }> = [
+              {
+                id: fbUser.uid,
+                name: targetLive.hostName,
+                stream,
+                camOff: actualMode === 'audio',
+                isHost: true,
+              },
+            ];
+            Object.entries(remoteStreams).forEach(([uid, rs]) => {
+              if (uid === fbUser.uid) return;
+              initialEntries.push({
+                id: uid,
+                name: activeStageParticipants.find((p) => p.uid === uid)?.displayName || 'Guest',
+                stream: rs,
+                camOff: rs.getVideoTracks().every((t) => t.readyState !== 'live'),
+                isHost: false,
+              });
+            });
+            rec.syncVideoParticipants(initialEntries);
           } else {
             recorderRef.current = null;
             recordedLiveIdRef.current = null;
@@ -3031,7 +3127,7 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
 
     return (
       <div
-        className="space-y-4"
+        className="space-y-3 pt-1 overflow-x-hidden"
         onPointerDown={() => {
           if (audioAutoplayBlocked && !viewerAudioMuted) {
             handleUnlockAudio();
@@ -3052,12 +3148,12 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
               void stopLocalMedia(activeLive.id, true);
               setActiveLiveId(null);
             }}
-            className="fm-btn-secondary px-3.5 py-2 text-xs font-semibold cursor-pointer"
+            className="fm-btn-secondary h-9 px-3.5 text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap"
           >
-            ← {isBn ? 'সব লাইভ রুমে ফিরে যান' : 'All Live Rooms'}
+            ← {isBn ? 'সব লাইভ রুম' : 'All Rooms'}
           </button>
 
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-1.5 flex-wrap justify-end">
             {isLiveNow && (
               <button
                 type="button"
@@ -3295,68 +3391,72 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
           </div>
         )}
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          {/* Broadcast Stage */}
-          <div className="lg:col-span-8 space-y-3">
-            <div className="relative rounded-3xl overflow-hidden bg-slate-950 border border-white/10 min-h-[380px] sm:min-h-[460px] flex flex-col justify-between">
-              {/* Top Bar Overlay */}
-              <div className="relative z-30 p-3.5 flex items-center justify-between gap-2 text-white bg-gradient-to-b from-black/75 to-transparent flex-wrap">
-                <div className="flex items-center gap-2 flex-wrap">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-4 items-start">
+          {/* Broadcast Stage — 3 Clean Non-Overlapping Bands */}
+          <div className="lg:col-span-8 space-y-2.5 min-w-0">
+            <div className="rounded-2xl overflow-hidden bg-[#0a0e17] border border-white/10 shadow-xl flex flex-col">
+              {/* BAND 1: Dedicated Status Header (Outside Video — Zero Overlap) */}
+              <div className="px-3 py-2.5 bg-[#0f1522] border-b border-white/10 flex items-center justify-between gap-2 flex-wrap text-white">
+                <div className="flex items-center gap-1.5 flex-wrap min-w-0">
                   <span
-                    className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold uppercase tracking-wider inline-flex items-center gap-1.5 ${
+                    className={`px-2.5 py-0.5 rounded-md text-[10.5px] font-extrabold uppercase tracking-wider inline-flex items-center gap-1.5 shrink-0 ${
                       isLiveNow ? 'bg-red-600' : 'bg-slate-700'
                     }`}
                   >
-                    <Radio className={`w-3.5 h-3.5 ${isLiveNow ? 'animate-pulse' : ''}`} />
+                    <Radio className={`w-3 h-3 ${isLiveNow ? 'animate-pulse' : ''}`} />
                     {isLiveNow ? 'LIVE' : isBn ? 'শেষ' : 'ENDED'}
                   </span>
-                  <span className="px-2.5 py-1 rounded-full bg-white/10 border border-white/15 text-[11px] font-semibold inline-flex items-center gap-1">
+                  <span className="px-2 py-0.5 rounded-md bg-white/8 border border-white/10 text-[10.5px] font-semibold inline-flex items-center gap-1 tabular-nums">
+                    <Eye className="w-3 h-3 text-slate-300" />
+                    {activeViewers.length}
+                  </span>
+                  {stageList.length > 0 && (
+                    <span className="px-2 py-0.5 rounded-md bg-indigo-500/20 border border-indigo-400/30 text-indigo-200 text-[10.5px] font-semibold inline-flex items-center gap-1 tabular-nums">
+                      <Users className="w-3 h-3" />
+                      {stageList.length}
+                    </span>
+                  )}
+                  {isLiveNow && isHost && recordingState === 'recording' && (
+                    <span
+                      className="px-2 py-0.5 rounded-md bg-red-950/90 border border-red-400/40 text-[10px] font-bold text-red-200 inline-flex items-center gap-1"
+                      title={
+                        isBn
+                          ? 'সব বক্তার ভিডিও ও অডিও সেভার মোডে রেকর্ড হচ্ছে'
+                          : 'Recording all speakers in grid (data-saver bitrate)'
+                      }
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full bg-red-400 animate-pulse" />
+                      REC{stageList.length > 1 ? ` · ${stageList.length} Grid` : ''}
+                    </span>
+                  )}
+                  <span className="hidden sm:inline-flex px-2 py-0.5 rounded-md bg-white/5 border border-white/10 text-[10px] font-medium text-slate-300">
                     {roomModeBadgeLabel}
                   </span>
                   {effectiveVisibility === 'private' && (
-                    <span className="px-2 py-1 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[10px] font-bold inline-flex items-center gap-1">
+                    <span className="px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-400/35 text-amber-200 text-[10px] font-bold inline-flex items-center gap-1">
                       <Lock className="w-3 h-3" />
                       {isBn ? 'প্রাইভেট' : 'Private'}
                     </span>
                   )}
-                  <span className="px-2.5 py-1 rounded-full bg-black/55 border border-white/15 text-[11px] font-semibold inline-flex items-center gap-1 tabular-nums">
-                    <Eye className="w-3.5 h-3.5" />
-                    {activeViewers.length}
-                  </span>
-                  {isLiveNow && isHost && recordingState === 'recording' && (
-                    <span
-                      className="px-2 py-1 rounded-full bg-red-950/85 border border-red-400/50 text-[10px] font-extrabold tracking-wider text-red-200 inline-flex items-center gap-1"
-                      title={isBn ? 'ভিডিও রেকর্ড হচ্ছে — লাইভ শেষে ফিডে আপলোড হবে' : 'Recording active — will post to Feed when live ends'}
-                    >
-                      <span className="w-1.5 h-1.5 rounded-full bg-red-400 animate-pulse" />
-                      REC
-                    </span>
-                  )}
-                  {stageList.length > 0 && (
-                    <span className="px-2.5 py-1 rounded-full bg-indigo-600/80 border border-white/15 text-[11px] font-semibold inline-flex items-center gap-1 tabular-nums">
-                      <Users className="w-3.5 h-3.5" />
-                      {stageList.length} {isBn ? 'জন যুক্ত' : 'active'}
-                    </span>
-                  )}
                 </div>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 shrink-0">
                   <span
-                    className={`px-2 py-1 rounded-full border text-[10px] font-bold inline-flex items-center gap-1 ${
+                    className={`hidden sm:inline-flex px-2 py-0.5 rounded-md border text-[10px] font-bold items-center gap-1 ${
                       activeMediaEngine === 'livekit'
                         ? liveKitConnState === ConnectionState.Connected
-                          ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300'
-                          : 'bg-amber-500/20 border-amber-400/40 text-amber-300'
+                          ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
+                          : 'bg-amber-500/15 border-amber-400/35 text-amber-300'
                         : 'bg-sky-500/15 border-sky-400/30 text-sky-200'
                     }`}
                   >
                     <Wifi className="w-3 h-3" />
                     <span>
                       {activeMediaEngine === 'livekit'
-                        ? 'SFU LiveKit'
+                        ? 'SFU'
                         : relayActive
-                          ? 'WebRTC + Relay'
-                          : 'Built-in WebRTC'}
+                          ? 'Relay'
+                          : 'WebRTC'}
                     </span>
                   </span>
 
@@ -3370,25 +3470,26 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
                           setViewerAudioMuted(true);
                         }
                       }}
-                      className="px-2.5 py-1 rounded-full bg-black/60 hover:bg-black/80 border border-white/15 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      className="px-2 py-0.5 rounded-md bg-white/10 hover:bg-white/20 border border-white/15 text-[10.5px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                     >
                       {viewerAudioMuted ? (
-                        <VolumeX className="w-3.5 h-3.5 text-red-400" />
+                        <VolumeX className="w-3 h-3 text-red-400" />
                       ) : (
-                        <Volume2 className="w-3.5 h-3.5 text-emerald-400" />
+                        <Volume2 className="w-3 h-3 text-emerald-400" />
                       )}
                       <span>{viewerAudioMuted ? (isBn ? 'মিউট' : 'Muted') : isBn ? 'সাউন্ড' : 'Sound'}</span>
                     </button>
                   )}
-                  <span className="px-2.5 py-1 rounded-full bg-black/55 border border-white/15 text-[11px] font-semibold inline-flex items-center gap-1 tabular-nums">
-                    <Heart className="w-3.5 h-3.5 text-pink-400" />
+
+                  <span className="px-2 py-0.5 rounded-md bg-white/8 border border-white/10 text-[10.5px] font-semibold inline-flex items-center gap-1 tabular-nums">
+                    <Heart className="w-3 h-3 text-pink-400" />
                     {activeLive.reactionsCount}
                   </span>
                 </div>
               </div>
 
-              {/* Center Stage: Three Mode Layouts (Coaching 2-Up, Group Responsive Multi-Grid, Solo+QA Spotlight) */}
-              <div className="relative z-10 flex-1 px-2.5 sm:px-3 py-2 flex flex-col justify-center gap-2.5">
+              {/* BAND 2: Pure Video Stage Grid (Zero Overlaid Buttons Blocking Faces) */}
+              <div className="relative bg-[#080b12] p-2.5 sm:p-3 min-h-[260px] sm:min-h-[370px] flex flex-col justify-center gap-2.5">
                 {!isLiveNow && activeLive.recordingUrl ? (
                   <div className="w-full rounded-2xl overflow-hidden bg-black">
                     <SocialMediaVideo
@@ -3504,27 +3605,41 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
                     <span>{isBn ? 'লাইভের সাউন্ড শুনতে ট্যাপ করুন' : 'Tap to Unmute Live Audio'}</span>
                   </button>
                 )}
+                {/* Floating Reaction Bursts inside stage corner */}
+                {floatingBursts.length > 0 && (
+                  <div className="absolute right-3 bottom-3 z-20 flex flex-col items-center gap-1 pointer-events-none">
+                    {floatingBursts.map((b) => (
+                      <span key={b.id} className="text-2xl animate-bounce drop-shadow-lg">
+                        {b.emoji}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
 
-              {/* Floating Reaction Bursts */}
-              <div className="absolute right-4 bottom-24 z-30 flex flex-col items-center gap-1 pointer-events-none">
-                {floatingBursts.map((b) => (
-                  <span key={b.id} className="text-3xl animate-bounce drop-shadow-lg">
-                    {b.emoji}
-                  </span>
-                ))}
-              </div>
-
-              {/* Bottom Controls */}
-              <div className="relative z-30 p-3.5 bg-gradient-to-t from-black/90 via-black/55 to-transparent text-white space-y-2.5">
-                <div>
-                  <div className="text-base font-extrabold">{activeLive.title}</div>
-                  {activeLive.description && (
-                    <p className="text-xs text-white/80 line-clamp-2">{activeLive.description}</p>
+              {/* BAND 3: Dedicated Control Dock (Outside Video — Clean Spacing, Zero Overlap) */}
+              <div className="px-3.5 py-3 bg-[#0f1522] border-t border-white/10 text-white space-y-2.5">
+                <div className="flex items-start justify-between gap-2 flex-wrap">
+                  <div className="min-w-0">
+                    <div className="text-sm sm:text-base font-extrabold leading-snug truncate">
+                      {activeLive.title}
+                    </div>
+                    {activeLive.description && (
+                      <p className="text-xs text-slate-300 line-clamp-2 mt-0.5">
+                        {activeLive.description}
+                      </p>
+                    )}
+                  </div>
+                  {isLiveNow && (
+                    <div className="flex items-center gap-1 shrink-0">
+                      <span className="text-[10px] text-slate-400 hidden sm:inline">
+                        {activeLive.hostName}
+                      </span>
+                    </div>
                   )}
                 </div>
 
-                <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center justify-between gap-2.5 flex-wrap pt-0.5">
                   {isLiveNow && (
                     <div className="flex items-center gap-1.5 flex-wrap">
                       {onStage ? (

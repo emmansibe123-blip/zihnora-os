@@ -2107,10 +2107,10 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     <div className="space-y-4 pb-24 lg:pb-6">
       {/* Clean ZIHNORA Social Top Bar */}
       <header
-        className="px-1 pt-1 pb-3 space-y-3 border-b"
+        className="px-1 pt-1 pb-3 space-y-2.5 border-b"
         style={{ borderColor: 'var(--fm-line)' }}
       >
-        <div className="flex items-center justify-between gap-2 min-w-0">
+        <div className="flex items-center justify-between gap-3 min-w-0">
           <button
             type="button"
             onClick={() => handleSelectNavTab('feed')}
@@ -2128,11 +2128,11 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                   if (firstLive) setInitialLiveRoomId(firstLive.id);
                   handleSelectNavTab('live');
                 }}
-                className="px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-full bg-red-600 hover:bg-red-500 text-white text-[10px] sm:text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer shadow-sm whitespace-nowrap"
+                className="px-2.5 py-1.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0"
                 title={isBn ? 'চলমান লাইভ দেখুন' : 'Watch active Live Stream'}
               >
-                <Radio className="w-3 h-3 sm:w-3.5 sm:h-3.5 animate-pulse" />
-                <span>LIVE ({liveActiveCount})</span>
+                <Radio className="w-3.5 h-3.5" />
+                <span className="tabular-nums">LIVE · {liveActiveCount}</span>
               </button>
             )}
 
@@ -2313,18 +2313,18 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
           <button
             type="button"
             onClick={() => handleSelectNavTab('profile')}
-            className="w-full fm-feed-card overflow-hidden text-left cursor-pointer hover:opacity-95 transition-all"
+            className="w-full fm-feed-card overflow-hidden text-left cursor-pointer transition-colors hover:border-[var(--fm-accent)]/40 group"
           >
             <div
-              className="h-10 w-full"
+              className="h-12 w-full"
               style={{
                 background:
-                  'linear-gradient(125deg, color-mix(in srgb, var(--fm-accent) 26%, transparent), color-mix(in srgb, var(--fm-cyan) 18%, transparent), var(--fm-surface-2))',
+                  'linear-gradient(125deg, color-mix(in srgb, var(--fm-accent) 28%, transparent), color-mix(in srgb, var(--fm-cyan) 20%, transparent), var(--fm-surface-2))',
               }}
             />
-            <div className="px-3.5 pb-3.5 -mt-5 flex items-end gap-3">
+            <div className="px-3.5 pb-3 -mt-6 flex items-end gap-3">
               <div
-                className="w-12 h-12 rounded-2xl overflow-hidden border-2 flex items-center justify-center font-social-display font-bold shrink-0 shadow-md"
+                className="w-12 h-12 rounded-2xl overflow-hidden border-2 flex items-center justify-center font-social-display font-bold shrink-0 shadow-sm"
                 style={{
                   background: 'var(--fm-surface-2)',
                   borderColor: 'var(--fm-surface)',
@@ -2341,8 +2341,8 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                   myProfile.username.charAt(0).toUpperCase()
                 )}
               </div>
-              <div className="min-w-0 flex-1 pt-5">
-                <div className="font-social-display text-sm font-bold truncate" style={{ color: 'var(--fm-text)' }}>
+              <div className="min-w-0 flex-1 pt-6">
+                <div className="font-social-display text-sm font-bold truncate group-hover:underline" style={{ color: 'var(--fm-text)' }}>
                   {myProfile.username}
                 </div>
                 <div className="text-[11px] truncate" style={{ color: 'var(--fm-muted)' }}>
@@ -2351,7 +2351,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
               </div>
             </div>
             <div
-              className="px-3.5 py-2 border-t flex items-center flex-wrap gap-x-2 gap-y-1 text-[11px] tabular-nums"
+              className="px-3.5 py-2.5 border-t flex items-center flex-wrap gap-x-2 gap-y-1 text-[11px] tabular-nums"
               style={{ borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}
             >
               <span>
@@ -2377,41 +2377,84 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
             </div>
           </button>
 
-          {/* Left Nav Items */}
+          {/* Left Nav Items — Organized into 3 clear scannable sections */}
           <nav
             aria-label="Desktop Social Navigation"
-            className="fm-card p-2 space-y-0.5"
+            className="fm-card p-2 space-y-2"
           >
-            {navItems.map((tab) => {
-              const active = !inspectedProfileObj && activeTab === tab.id;
+            {(
+              [
+                {
+                  key: 'media',
+                  labelEn: 'Feed & Media',
+                  labelBn: 'ফিড ও মিডিয়া',
+                  ids: ['feed', 'reels', 'live', 'nasheed'] as CommunitySectionTab[],
+                },
+                {
+                  key: 'connect',
+                  labelEn: 'Connect',
+                  labelBn: 'যোগাযোগ',
+                  ids: ['friends', 'messenger', 'groups', 'explore'] as CommunitySectionTab[],
+                },
+                {
+                  key: 'learn',
+                  labelEn: 'Learning & You',
+                  labelBn: 'শেখা ও প্রোফাইল',
+                  ids: ['qa', 'challenges', 'leaderboard', 'home', 'notifications', 'profile', 'moderation'] as CommunitySectionTab[],
+                },
+              ]
+            ).map((group, groupIdx) => {
+              const items = group.ids
+                .map((id) => navItems.find((item) => item.id === id))
+                .filter((item): item is (typeof navItems)[number] => Boolean(item));
+              if (items.length === 0) return null;
               return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => handleSelectNavTab(tab.id)}
-                  className="w-full px-3 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-between gap-2 cursor-pointer transition-all"
-                  style={{
-                    background: active ? 'var(--fm-accent-soft)' : 'transparent',
-                    color: active ? 'var(--fm-accent)' : 'var(--fm-text)',
-                  }}
+                <div
+                  key={group.key}
+                  className={groupIdx > 0 ? 'pt-2 border-t space-y-0.5' : 'space-y-0.5'}
+                  style={groupIdx > 0 ? { borderColor: 'var(--fm-line)' } : undefined}
                 >
-                  <span className="inline-flex items-center gap-2.5 min-w-0">
-                    {tab.icon}
-                    <span className="truncate">{isBn ? tab.labelBn : tab.labelEn}</span>
-                  </span>
-                  {typeof tab.badgeCount === 'number' && tab.badgeCount > 0 && (
-                    <span
-                      className="px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums shrink-0"
-                      style={{
-                        background:
-                          tab.id === 'moderation' ? 'rgba(255,107,107,0.18)' : 'var(--fm-accent)',
-                        color: tab.id === 'moderation' ? 'var(--fm-red)' : '#fff',
-                      }}
-                    >
-                      {tab.badgeCount}
-                    </span>
-                  )}
-                </button>
+                  <div
+                    className="px-3 pt-0.5 pb-1 text-[10px] font-bold uppercase tracking-wider"
+                    style={{ color: 'var(--fm-muted)' }}
+                  >
+                    {isBn ? group.labelBn : group.labelEn}
+                  </div>
+                  {items.map((tab) => {
+                    const active = !inspectedProfileObj && activeTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => handleSelectNavTab(tab.id)}
+                        className="relative w-full px-3 py-2 rounded-xl text-xs font-semibold flex items-center justify-between gap-2 cursor-pointer transition-colors hover:bg-[var(--fm-surface-2)]"
+                        style={{
+                          background: active ? 'var(--fm-accent-soft)' : undefined,
+                          color: active ? 'var(--fm-accent)' : 'var(--fm-text)',
+                        }}
+                      >
+                        <span className="inline-flex items-center gap-2.5 min-w-0">
+                          <span style={{ color: active ? 'var(--fm-accent)' : 'var(--fm-muted)' }}>
+                            {tab.icon}
+                          </span>
+                          <span className="truncate">{isBn ? tab.labelBn : tab.labelEn}</span>
+                        </span>
+                        {typeof tab.badgeCount === 'number' && tab.badgeCount > 0 && (
+                          <span
+                            className="px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums shrink-0"
+                            style={{
+                              background:
+                                tab.id === 'moderation' ? 'rgba(255,107,107,0.18)' : tab.id === 'live' ? '#dc2626' : 'var(--fm-accent)',
+                              color: tab.id === 'moderation' ? 'var(--fm-red)' : '#fff',
+                            }}
+                          >
+                            {tab.badgeCount}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
               );
             })}
           </nav>
@@ -2821,37 +2864,37 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
 
         {/* Right Sidebar (Desktop Widgets) */}
         {showRightSidebar && (
-          <aside className="hidden lg:block lg:col-span-3 space-y-4 lg:sticky lg:top-16 lg:max-h-[calc(100dvh-5.5rem)] lg:overflow-y-auto overscroll-contain pr-0.5">
+          <aside className="hidden lg:block lg:col-span-3 space-y-3.5 lg:sticky lg:top-16 lg:max-h-[calc(100dvh-5.5rem)] lg:overflow-y-auto overscroll-contain pr-0.5">
             {/* Online Friends */}
-            <div className="fm-feed-card p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="font-social-display text-xs font-extrabold" style={{ color: 'var(--fm-text)' }}>
+            <div className="fm-feed-card p-4 space-y-2.5">
+              <div className="flex items-center justify-between pb-1">
+                <h3 className="font-social-display text-xs font-extrabold tracking-wide" style={{ color: 'var(--fm-text)' }}>
                   {isBn ? 'অনলাইন বন্ধু' : 'Online Friends'}
                 </h3>
-                <span className="text-[11px] font-bold tabular-nums" style={{ color: 'var(--fm-green)' }}>
-                  {onlineFriends.length}
+                <span className="text-[11px] font-semibold tabular-nums" style={{ color: 'var(--fm-green)' }}>
+                  {onlineFriends.length} {isBn ? 'সক্রিয়' : 'online'}
                 </span>
               </div>
               {onlineFriends.length === 0 ? (
-                <p className="text-[11px]" style={{ color: 'var(--fm-muted)' }}>
+                <p className="text-[11px] leading-relaxed" style={{ color: 'var(--fm-muted)' }}>
                   {isBn
                     ? 'এই মুহূর্তে কোনো বন্ধু সক্রিয় নেই।'
                     : 'No friends active right now.'}
                 </p>
               ) : (
-                <div className="space-y-1.5">
+                <div className="divide-y" style={{ borderColor: 'var(--fm-line)' }}>
                   {onlineFriends.slice(0, 6).map((f) => (
                     <button
                       key={f.uid}
                       type="button"
                       onClick={() => handleOpenMessage(f.uid, f.username)}
-                      className="w-full p-2 rounded-xl flex items-center gap-2.5 text-left cursor-pointer hover:opacity-90"
-                      style={{ background: 'var(--fm-surface-2)' }}
+                      className="w-full py-2 first:pt-0.5 last:pb-0.5 px-1.5 -mx-1.5 rounded-lg flex items-center gap-2.5 text-left cursor-pointer transition-colors hover:bg-[var(--fm-surface-2)]"
+                      style={{ borderColor: 'var(--fm-line)' }}
                     >
                       <div className="relative shrink-0">
                         <div
-                          className="w-8 h-8 rounded-xl overflow-hidden border flex items-center justify-center text-[11px] font-bold"
-                          style={{ borderColor: 'var(--fm-line)' }}
+                          className="w-8 h-8 rounded-full overflow-hidden flex items-center justify-center text-[11px] font-bold"
+                          style={{ background: 'var(--fm-surface-2)', color: 'var(--fm-text)' }}
                         >
                           {f.avatarUrl ? (
                             <SocialMediaImage
@@ -2865,7 +2908,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                         </div>
                         <span
                           className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2"
-                          style={{ background: 'var(--fm-green)', borderColor: 'var(--fm-surface-2)' }}
+                          style={{ background: 'var(--fm-green)', borderColor: 'var(--fm-surface)' }}
                         />
                       </div>
                       <div className="min-w-0 flex-1">
@@ -2873,7 +2916,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                           {f.username}
                         </div>
                         <div className="text-[10px]" style={{ color: 'var(--fm-muted)' }}>
-                          {isBn ? 'মেসেজ পাঠান' : 'Tap to message'}
+                          {isBn ? 'মেসেজ পাঠান' : 'Message'}
                         </div>
                       </div>
                     </button>
@@ -2884,15 +2927,15 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
 
             {/* Suggested Friends */}
             {suggestedFriends.length > 0 && (
-              <div className="fm-feed-card p-4 space-y-3">
+              <div className="fm-feed-card p-4 space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <h3 className="font-social-display text-xs font-extrabold" style={{ color: 'var(--fm-text)' }}>
+                  <h3 className="font-social-display text-xs font-extrabold tracking-wide" style={{ color: 'var(--fm-text)' }}>
                     {isBn ? 'প্রস্তাবিত বন্ধু' : 'People You May Know'}
                   </h3>
                   <button
                     type="button"
                     onClick={() => handleSelectNavTab('friends')}
-                    className="text-[11px] font-semibold cursor-pointer hover:underline"
+                    className="text-[11px] font-semibold cursor-pointer hover:underline whitespace-nowrap"
                     style={{ color: 'var(--fm-accent)' }}
                   >
                     {isBn ? 'সব দেখুন' : 'See all'}
@@ -2902,13 +2945,13 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                   {suggestedFriends.map((p) => (
                     <div
                       key={p.uid}
-                      className="py-2 flex items-center justify-between gap-2"
+                      className="py-2.5 first:pt-1 last:pb-0.5 flex items-center justify-between gap-2"
                       style={{ borderColor: 'var(--fm-line)' }}
                     >
                       <button
                         type="button"
                         onClick={() => handleOpenAuthorProfile(p.uid, p.username)}
-                        className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer"
+                        className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer group"
                       >
                         <div
                           className="w-8 h-8 rounded-full overflow-hidden flex items-center justify-center text-[11px] font-bold shrink-0"
@@ -2925,7 +2968,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                           )}
                         </div>
                         <div className="min-w-0">
-                          <div className="text-xs font-semibold truncate" style={{ color: 'var(--fm-text)' }}>
+                          <div className="text-xs font-semibold truncate group-hover:underline" style={{ color: 'var(--fm-text)' }}>
                             {p.username}
                           </div>
                           <div className="text-[11px] truncate" style={{ color: 'var(--fm-muted)' }}>
@@ -2936,7 +2979,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                       <button
                         type="button"
                         onClick={() => handleSendFriendRequest(p.uid)}
-                        className="px-2.5 py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                        className="px-2.5 py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer transition-opacity hover:opacity-85"
                         style={{ background: 'var(--fm-accent-soft)', color: 'var(--fm-accent)' }}
                       >
                         <UserPlus className="w-3 h-3" />
@@ -2948,52 +2991,68 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
               </div>
             )}
 
-            {/* Trending Hashtags */}
+            {/* Trending Hashtags — Clean typographic list rows */}
             {trendingHashtags.length > 0 && (
-              <div className="fm-card p-4 space-y-2.5">
-                <h3 className="text-xs font-extrabold flex items-center gap-1.5" style={{ color: 'var(--fm-text)' }}>
-                  <Hash className="w-3.5 h-3.5" style={{ color: 'var(--fm-cyan)' }} />
-                  <span>{isBn ? 'ট্রেন্ডিং হ্যাশট্যাগ' : 'Trending Hashtags'}</span>
-                </h3>
-                <div className="flex flex-wrap gap-1.5">
-                  {trendingHashtags.map(([tag, count]) => (
+              <div className="fm-feed-card p-4 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-social-display text-xs font-extrabold tracking-wide flex items-center gap-1.5" style={{ color: 'var(--fm-text)' }}>
+                    <Hash className="w-3.5 h-3.5" style={{ color: 'var(--fm-cyan)' }} />
+                    <span>{isBn ? 'ট্রেন্ডিং টপিক' : 'Trending Topics'}</span>
+                  </h3>
+                  {feedHashtagFilter && (
                     <button
-                      key={tag}
                       type="button"
-                      onClick={() => {
-                        setFeedHashtagFilter(`#${tag}`);
-                        setActiveTab('feed');
-                      }}
-                      className="px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer"
-                      style={{
-                        background:
-                          feedHashtagFilter.replace(/^#/, '').toLowerCase() === tag
-                            ? 'var(--fm-accent-soft)'
-                            : 'var(--fm-surface-2)',
-                        borderColor:
-                          feedHashtagFilter.replace(/^#/, '').toLowerCase() === tag
-                            ? 'var(--fm-accent)'
-                            : 'var(--fm-line)',
-                        color: 'var(--fm-cyan)',
-                      }}
+                      onClick={() => setFeedHashtagFilter('')}
+                      className="text-[10px] font-semibold cursor-pointer hover:underline"
+                      style={{ color: 'var(--fm-muted)' }}
                     >
-                      #{tag} <span style={{ color: 'var(--fm-muted)' }}>({count})</span>
+                      {isBn ? 'ক্লিয়ার' : 'Clear'}
                     </button>
-                  ))}
+                  )}
+                </div>
+                <div className="divide-y" style={{ borderColor: 'var(--fm-line)' }}>
+                  {trendingHashtags.map(([tag, count]) => {
+                    const isActive = feedHashtagFilter.replace(/^#/, '').toLowerCase() === tag;
+                    return (
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={() => {
+                          setFeedHashtagFilter(isActive ? '' : `#${tag}`);
+                          setActiveTab('feed');
+                        }}
+                        className="w-full py-2 first:pt-1 last:pb-0.5 px-1.5 -mx-1.5 rounded-lg flex items-center justify-between gap-2 text-left cursor-pointer transition-colors hover:bg-[var(--fm-surface-2)]"
+                        style={{
+                          borderColor: 'var(--fm-line)',
+                          background: isActive ? 'var(--fm-accent-soft)' : undefined,
+                        }}
+                      >
+                        <span
+                          className="text-xs font-semibold truncate"
+                          style={{ color: isActive ? 'var(--fm-accent)' : 'var(--fm-cyan)' }}
+                        >
+                          #{tag}
+                        </span>
+                        <span className="text-[11px] tabular-nums shrink-0" style={{ color: 'var(--fm-muted)' }}>
+                          {count} {isBn ? 'টি' : ''}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}
 
             {/* Focus Mode & Guidelines */}
-            <div className="fm-card p-4 space-y-2.5">
+            <div className="fm-feed-card p-4 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="text-xs font-extrabold" style={{ color: 'var(--fm-text)' }}>
-                  {isBn ? 'কমিউনিটি গাইডলাইন' : 'Community Focus & Rules'}
+                <h3 className="font-social-display text-xs font-extrabold tracking-wide" style={{ color: 'var(--fm-text)' }}>
+                  {isBn ? 'কমিউনিটি গাইডলাইন' : 'Community Rules'}
                 </h3>
                 <button
                   type="button"
                   onClick={handleToggleQuietMode}
-                  className="text-[11px] font-semibold cursor-pointer"
+                  className="text-[11px] font-semibold cursor-pointer hover:underline whitespace-nowrap"
                   style={{ color: quietMode ? 'var(--fm-cyan)' : 'var(--fm-muted)' }}
                 >
                   {quietMode
@@ -3001,13 +3060,16 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                     : isBn ? 'কোয়ায়েট অফ' : 'Quiet Off'}
                 </button>
               </div>
-              <ul className="space-y-1.5 text-[11px]" style={{ color: 'var(--fm-muted)' }}>
+              <ol className="space-y-1.5 text-[11px] leading-relaxed" style={{ color: 'var(--fm-muted)' }}>
                 {(isBn ? guidelines.bn : guidelines.en).slice(0, 4).map((rule, idx) => (
-                  <li key={idx} className="leading-snug">
-                    • {rule}
+                  <li key={idx} className="flex items-start gap-2">
+                    <span className="tabular-nums font-bold shrink-0" style={{ color: 'var(--fm-accent)' }}>
+                      {idx + 1}.
+                    </span>
+                    <span>{rule}</span>
                   </li>
                 ))}
-              </ul>
+              </ol>
             </div>
           </aside>
         )}

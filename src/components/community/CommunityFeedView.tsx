@@ -9,6 +9,7 @@ import {
   Edit3,
   ExternalLink,
   Flag,
+  Flame,
   Globe,
   Hash,
   Heart,
@@ -23,6 +24,7 @@ import {
   Send,
   Share2,
   ShieldAlert,
+  Sparkles,
   ThumbsUp,
   Trash2,
   UserCheck,
@@ -65,7 +67,6 @@ import { AudioTrackBadge } from './AudioTrackBadge';
 import { MediaViewerModal } from './MediaViewerModal';
 import { SocialStoriesBar } from './SocialStoriesBar';
 import { SocialPostComposer } from './SocialPostComposer';
-import { ZihnoraSocialLogo } from './ZihnoraSocialLogo';
 
 interface CommunityFeedViewProps {
   language: Language;
@@ -744,30 +745,58 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* ZIHNORA Social Editorial Masthead with Logo & Stylish Typography */}
+      {/* Compact Community Pulse Strip (replaces duplicate logo masthead) */}
       {fixedGroupId === 'none' && (
         <section
-          className="fm-feed-card p-4 sm:p-5 overflow-hidden"
+          className="fm-feed-card px-4 py-3.5 sm:px-5"
           style={{
             background:
-              'radial-gradient(ellipse at 92% 10%, color-mix(in srgb, var(--fm-accent) 16%, transparent) 0%, transparent 58%), radial-gradient(ellipse at 8% 95%, color-mix(in srgb, var(--fm-cyan) 12%, transparent) 0%, transparent 52%), var(--fm-surface)',
+              'radial-gradient(ellipse at 95% 0%, color-mix(in srgb, var(--fm-accent) 14%, transparent) 0%, transparent 55%), radial-gradient(ellipse at 0% 100%, color-mix(in srgb, var(--fm-cyan) 10%, transparent) 0%, transparent 50%), var(--fm-surface)',
           }}
         >
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <ZihnoraSocialLogo size="lg" showTagline isBn={isBn} />
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="min-w-0 space-y-0.5">
+              <h2
+                className="font-social-display text-sm sm:text-base font-extrabold tracking-tight truncate"
+                style={{ color: 'var(--fm-text)' }}
+              >
+                {isBn
+                  ? `আসসালামু আলাইকুম, ${myProfile.username.split(' ')[0]}`
+                  : `Welcome back, ${myProfile.username.split(' ')[0]}`}
+              </h2>
+              <p className="text-[11px] sm:text-xs truncate" style={{ color: 'var(--fm-muted)' }}>
+                {isBn
+                  ? 'আজকের ফোকাস, নোটস ও সহপাঠীদের আপডেট এক জায়গায়'
+                  : 'Your focus, study notes & scholar updates in one clean stream'}
+              </p>
+            </div>
+
             <div
-              className="flex flex-wrap items-center gap-2 text-xs tabular-nums"
+              className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] sm:text-xs tabular-nums shrink-0"
               style={{ color: 'var(--fm-muted)' }}
             >
+              <span className="inline-flex items-center gap-1" style={{ color: 'var(--fm-gold)' }}>
+                <Flame className="w-3.5 h-3.5 shrink-0" />
+                <strong className="font-bold">{streakDays}d</strong>
+                <span style={{ color: 'var(--fm-muted)' }}>{isBn ? 'স্ট্রিক' : 'streak'}</span>
+              </span>
+              <span aria-hidden="true">·</span>
               <span>
-                <strong className="font-social-display font-bold" style={{ color: 'var(--fm-text)' }}>
+                <strong className="font-semibold" style={{ color: 'var(--fm-cyan)' }}>
+                  {todayFocusMinutes}m
+                </strong>{' '}
+                {isBn ? 'ফোকাস' : 'today'}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                <strong className="font-semibold" style={{ color: 'var(--fm-text)' }}>
                   {posts.length}
                 </strong>{' '}
                 {isBn ? 'পোস্ট' : 'posts'}
               </span>
               <span aria-hidden="true">·</span>
               <span>
-                <strong className="font-social-display font-bold" style={{ color: 'var(--fm-text)' }}>
+                <strong className="font-semibold" style={{ color: 'var(--fm-text)' }}>
                   {publicProfiles.length}
                 </strong>{' '}
                 {isBn ? 'শিক্ষার্থী' : 'scholars'}
@@ -780,7 +809,7 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
                     onClick={() => onOpenLiveRoom(liveNowSessions[0].id)}
                     className="font-social-display font-bold text-red-400 hover:underline cursor-pointer whitespace-nowrap"
                   >
-                    {liveNowSessions.length} {isBn ? 'টি লাইভ চলছে' : 'live now'}
+                    {liveNowSessions.length} {isBn ? 'টি লাইভ' : 'live'}
                   </button>
                 </>
               )}
@@ -789,32 +818,36 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
         </section>
       )}
 
-      {/* Live Now Strip visible to Admin and all users right on Feed */}
+      {/* Live Now Strip visible right on Feed */}
       {liveNowSessions.length > 0 && onOpenLiveRoom && fixedGroupId === 'none' && (
-        <div
-          className="fm-feed-card p-3.5 sm:p-4 space-y-2.5 border border-red-500/40"
-          style={{ background: 'linear-gradient(135deg, rgba(239,68,68,0.12), var(--fm-surface))' }}
+        <section
+          className="fm-feed-card p-3.5 sm:p-4 space-y-2.5"
+          style={{
+            background:
+              'linear-gradient(120deg, rgba(220,38,38,0.10), color-mix(in srgb, var(--fm-surface) 92%, transparent))',
+          }}
         >
           <div className="flex items-center justify-between gap-2">
             <span className="font-social-display text-xs font-extrabold tracking-wide inline-flex items-center gap-1.5 text-red-400">
-              <Radio className="w-4 h-4 animate-pulse" />
-              <span>{isBn ? 'এখন লাইভ চলছে' : 'Live Now'} ({liveNowSessions.length})</span>
+              <Radio className="w-3.5 h-3.5" />
+              <span>{isBn ? 'এখন লাইভ চলছে' : 'Live Now'} · {liveNowSessions.length}</span>
             </span>
             <span className="text-[11px]" style={{ color: 'var(--fm-muted)' }}>
-              {isBn ? 'ট্যাপ করে দেখুন ও লাইভে যোগ দিন' : 'Tap to watch or join on stage'}
+              {isBn ? 'ট্যাপ করে যোগ দিন' : 'Tap to join'}
             </span>
           </div>
 
-          <div className="flex gap-2.5 overflow-x-auto pb-1">
+          <div className="flex gap-2.5 overflow-x-auto pb-0.5">
             {liveNowSessions.map((live) => (
               <button
                 key={live.id}
                 type="button"
                 onClick={() => onOpenLiveRoom(live.id)}
-                className="min-w-[235px] max-w-[290px] shrink-0 p-3 rounded-2xl border border-red-500/35 hover:border-red-500 bg-black/25 text-left space-y-2 cursor-pointer transition-colors"
+                className="min-w-[230px] max-w-[280px] shrink-0 p-3 rounded-xl text-left space-y-2 cursor-pointer transition-colors hover:bg-[var(--fm-surface-2)]"
+                style={{ background: 'rgba(10, 12, 22, 0.55)' }}
               >
                 <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-xl overflow-hidden border border-red-400 bg-slate-800 flex items-center justify-center text-xs font-bold shrink-0 text-white">
+                  <div className="w-9 h-9 rounded-full overflow-hidden ring-2 ring-red-500/70 bg-slate-800 flex items-center justify-center text-xs font-bold shrink-0 text-white">
                     {live.hostAvatar ? (
                       <SocialMediaImage src={live.hostAvatar} alt={live.hostName} className="w-full h-full object-cover" />
                     ) : (
@@ -830,14 +863,16 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
                     </div>
                   </div>
                 </div>
-                <div className="flex items-center justify-between text-[11px] font-semibold text-red-400">
-                  <span className="font-social-display font-extrabold">LIVE</span>
-                  <span className="whitespace-nowrap">{isBn ? 'লাইভে যোগ দিন →' : 'Watch & Join →'}</span>
+                <div className="flex items-center justify-between text-[11px] font-semibold">
+                  <span className="font-social-display font-extrabold text-red-400">LIVE</span>
+                  <span className="whitespace-nowrap" style={{ color: 'var(--fm-text)' }}>
+                    {isBn ? 'যোগ দিন →' : 'Watch & Join →'}
+                  </span>
                 </div>
               </button>
             ))}
           </div>
-        </div>
+        </section>
       )}
 
       {/* 24h Stories Row */}
@@ -869,11 +904,11 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
       />
 
       {/* Clean Search & Segmented Filter Toolbar */}
-      <div className="fm-feed-card p-2.5 sm:p-3 space-y-2.5">
-        <div className="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center justify-between">
-          <div className="relative flex-1">
+      <div className="fm-feed-card p-2.5 space-y-2">
+        <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center justify-between">
+          <div className="relative flex-1 min-w-0">
             <Search
-              className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2"
+              className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2"
               style={{ color: 'var(--fm-muted)' }}
             />
             <input
@@ -883,13 +918,13 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
               placeholder={
                 isBn ? 'পোস্ট বা মানুষ খুঁজুন...' : 'Search posts or people...'
               }
-              className="fm-input w-full pl-9 pr-3 py-2.5 text-xs sm:text-sm rounded-xl min-h-[40px]"
+              className="fm-input w-full pl-9 pr-3 py-2 text-xs sm:text-sm rounded-xl h-10"
             />
           </div>
 
           <div
-            className="flex items-center gap-1 p-1 rounded-xl shrink-0 overflow-x-auto border"
-            style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}
+            className="flex items-center gap-0.5 p-1 rounded-xl shrink-0 overflow-x-auto h-10"
+            style={{ background: 'var(--fm-surface-2)' }}
           >
             {(
               [
@@ -904,7 +939,7 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
                   key={tab.id}
                   type="button"
                   onClick={() => setFeedFilter(tab.id)}
-                  className="font-social-display px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-colors min-h-[34px]"
+                  className="font-social-display px-3 h-8 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-colors"
                   style={{
                     background: active ? 'var(--fm-accent)' : 'transparent',
                     color: active ? 'var(--fm-accent-text)' : 'var(--fm-muted)',
@@ -915,6 +950,8 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
               );
             })}
 
+            <span className="h-4 w-px mx-1 shrink-0" style={{ background: 'var(--fm-line)' }} aria-hidden="true" />
+
             <select
               value={
                 feedFilter !== 'All' && feedFilter !== 'Connections' && feedFilter !== 'Bookmarked'
@@ -924,7 +961,7 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
               onChange={(e) =>
                 setFeedFilter((e.target.value as CommunityPostCategory) || 'All')
               }
-              className="bg-transparent px-2.5 py-1.5 text-xs font-medium outline-none cursor-pointer whitespace-nowrap"
+              className="bg-transparent px-2 h-8 text-xs font-medium outline-none cursor-pointer whitespace-nowrap"
               style={{ color: 'var(--fm-muted)' }}
               aria-label="Filter by category"
             >
@@ -946,7 +983,7 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
             <button
               type="button"
               onClick={() => setHashtagFilter('')}
-              className="px-2.5 py-1 rounded-full font-medium inline-flex items-center gap-1 cursor-pointer"
+              className="px-2.5 py-1 rounded-lg font-medium inline-flex items-center gap-1 cursor-pointer"
               style={{
                 background: 'var(--fm-accent-soft)',
                 color: 'var(--fm-accent)',
@@ -963,16 +1000,22 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
       {/* Feed Cards */}
       {visiblePosts.length === 0 ? (
         <div
-          className="fm-card p-8 text-center space-y-2"
-          style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
+          className="fm-feed-card px-6 py-10 text-center space-y-2.5"
+          style={{ background: 'var(--fm-surface)' }}
         >
-          <p className="text-sm font-semibold" style={{ color: 'var(--fm-text)' }}>
+          <div
+            className="w-11 h-11 rounded-2xl mx-auto flex items-center justify-center"
+            style={{ background: 'var(--fm-accent-soft)', color: 'var(--fm-accent)' }}
+          >
+            <Sparkles className="w-5 h-5" />
+          </div>
+          <p className="font-social-display text-sm font-bold" style={{ color: 'var(--fm-text)' }}>
             {isBn ? 'এখনও কোনো পোস্ট দেখাচ্ছে না' : 'No posts match this view yet'}
           </p>
-          <p className="text-xs" style={{ color: 'var(--fm-muted)' }}>
+          <p className="text-xs max-w-sm mx-auto leading-relaxed" style={{ color: 'var(--fm-muted)' }}>
             {isBn
-              ? 'উপরে প্রথম ছবি, ভিডিও, পোল বা স্টাডি আপডেট শেয়ার করুন!'
-              : 'Be the first to share a photo, video, poll, or study reflection above!'}
+              ? 'উপরে প্রথম ছবি, ভিডিও, পোল বা স্টাডি আপডেট শেয়ার করুন—সহপাঠীদের সাথে জ্ঞান ভাগাভাগি শুরু হোক!'
+              : 'Be the first to share a photo, video, poll, or study reflection above and start the conversation.'}
           </p>
         </div>
       ) : (

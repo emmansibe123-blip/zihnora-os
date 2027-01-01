@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   Atom,
-  ArrowLeft,
   ArrowUp,
   Binary,
   BookOpen,
@@ -22,6 +21,7 @@ import {
   History,
   Home,
   Keyboard,
+  LayoutGrid,
   Menu,
   MoreHorizontal,
   RefreshCw,
@@ -31,6 +31,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Language } from '../types';
+import { CwAppsPanel, type CwAppId } from './calculator/CwAppsPanel';
 
 interface ScientificCalculatorProps {
   language: Language;
@@ -46,8 +47,9 @@ interface CalcHistoryItem {
   timestamp: number;
 }
 
-type CalcTab = 'sci' | 'base' | 'solver' | 'ai' | 'constants';
-type DisplayFormat = 'dec' | 'frac' | 'sci';
+type CalcTab = CwAppId;
+type AngleMode = 'DEG' | 'RAD' | 'GRAD';
+type DisplayFormat = 'dec' | 'frac' | 'mix' | 'sci' | 'eng' | 'dms';
 type VarKey = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'x' | 'y' | 'z';
 
 const VAR_KEYS: VarKey[] = ['A', 'B', 'C', 'D', 'E', 'F', 'x', 'y', 'z'];
@@ -68,6 +70,7 @@ type Token =
   | { type: 'num'; value: number }
   | { type: 'ident'; value: string }
   | { type: 'op'; value: string }
+  | { type: 'comma' }
   | { type: 'paren'; value: '(' | ')' };
 
 function resolveVariableValue(
@@ -83,6 +86,24 @@ function resolveVariableValue(
   return undefined;
 }
 
+function gcdInt(a: number, b: number): number {
+  let x = Math.abs(Math.round(a));
+  let y = Math.abs(Math.round(b));
+  while (y !== 0) {
+    const t = y;
+    y = x % y;
+    x = t;
+  }
+  return x;
+}
+
+function lcmInt(a: number, b: number): number {
+  const x = Math.abs(Math.round(a));
+  const y = Math.abs(Math.round(b));
+  if (x === 0 || y === 0) return 0;
+  return (x / gcdInt(x, y)) * y;
+}
+
 const KNOWN_FUNCS = new Set([
   'sin',
   'cos',
@@ -93,6 +114,9 @@ const KNOWN_FUNCS = new Set([
   'sinh',
   'cosh',
   'tanh',
+  'asinh',
+  'acosh',
+  'atanh',
   'log',
   'ln',
   'sqrt',
@@ -101,9 +125,20 @@ const KNOWN_FUNCS = new Set([
   'sqr',
   'exp',
   'fact',
+  'floor',
+  'ceil',
+  'round',
+  'ncr',
+  'npr',
+  'gcd',
+  'lcm',
+  'ran',
   'f',
   'g',
 ]);
+
+const TWO_ARG_FUNCS = new Set(['ncr', 'npr', 'gcd', 'lcm']);
+const ZERO_ARG_FUNCS = new Set(['ran']);
 
 function tokenizeMath(
   expr: string,
@@ -179,6 +214,12 @@ function tokenizeMath(
           tokens.push({ type: 'ident', value: lower });
         }
       }
+      continue;
+    }
+
+    if (ch === ',') {
+      tokens.push({ type: 'comma' });
+      i++;
       continue;
     }
 
@@ -271,7 +312,7 @@ export interface CalcFnDefs {
 
 export function evaluateSafeMathExpression(
   expr: string,
-  angleMode: 'DEG' | 'RAD' = 'RAD',
+  angleMode: AngleMode = 'RAD',
   xVar?: number,
   extraVars?: Partial<Record<string, number>>,
   fnDefs?: CalcFnDefs,
@@ -309,14 +350,20 @@ export function evaluateSafeMathExpression(
         }
         ops.push(tok);
       }
+    } else if (tok.type === 'comma') {
+      while (ops.length > 0) {
+        const top = ops[ops.length - 1];
+        if (top.type === 'paren' && top.value === '(') break;
+        output.push(ops.pop()!);
+      }
+      if (ops.length === 0) throw new Error('SYNTAX_ERROR');
     } else if (tok.type === 'paren') {
       if (tok.value === '(') {
         ops.push(tok);
       } else {
-        while (
-          ops.length > 0 &&
-          !(ops[ops.length - 1].type === 'paren' && ops[ops.length - 1].value === '(')
-        ) {
+        while (ops.length > 0) {
+          const top = ops[ops.length - 1];
+          if (top.type === 'paren' && top.value === '(') break;
           output.push(ops.pop()!);
         }
         if (ops.length === 0) throw new Error('SYNTAX_ERROR');
@@ -334,8 +381,10 @@ export function evaluateSafeMathExpression(
     output.push(top);
   }
 
-  const degToRad = (v: number) => (angleMode === 'DEG' ? (v * Math.PI) / 180 : v);
-  const radToDeg = (v: number) => (angleMode === 'DEG' ? (v * 180) / Math.PI : v);
+  const degToRad = (v: number) =>
+    angleMode === 'DEG' ? (v * Math.PI) / 180 : angleMode === 'GRAD' ? (v * Math.PI) / 200 : v;
+  const radToDeg = (v: number) =>
+    angleMode === 'DEG' ? (v * 180) / Math.PI : angleMode === 'GRAD' ? (v * 200) / Math.PI : v;
 
   const stack: number[] = [];
   for (const tok of output) {
@@ -373,6 +422,31 @@ export function evaluateSafeMathExpression(
         }
       }
     } else if (tok.type === 'ident') {
+      if (ZERO_ARG_FUNCS.has(tok.value)) {
+        if (tok.value === 'ran') stack.push(Math.random());
+        continue;
+      }
+      if (TWO_ARG_FUNCS.has(tok.value)) {
+        if (stack.length < 2) throw new Error('SYNTAX_ERROR');
+        const b = stack.pop()!;
+        const a = stack.pop()!;
+        if (tok.value === 'ncr') {
+          if (a < 0 || b < 0 || b > a || !Number.isInteger(a) || !Number.isInteger(b)) {
+            throw new Error('DOMAIN_ERROR');
+          }
+          stack.push(factorial(a) / (factorial(b) * factorial(a - b)));
+        } else if (tok.value === 'npr') {
+          if (a < 0 || b < 0 || b > a || !Number.isInteger(a) || !Number.isInteger(b)) {
+            throw new Error('DOMAIN_ERROR');
+          }
+          stack.push(factorial(a) / factorial(a - b));
+        } else if (tok.value === 'gcd') {
+          stack.push(gcdInt(a, b));
+        } else if (tok.value === 'lcm') {
+          stack.push(lcmInt(a, b));
+        }
+        continue;
+      }
       if (stack.length < 1) throw new Error('SYNTAX_ERROR');
       const v = stack.pop()!;
       switch (tok.value) {
@@ -397,6 +471,18 @@ export function evaluateSafeMathExpression(
         case 'sinh': stack.push(Math.sinh(v)); break;
         case 'cosh': stack.push(Math.cosh(v)); break;
         case 'tanh': stack.push(Math.tanh(v)); break;
+        case 'asinh': stack.push(Math.asinh(v)); break;
+        case 'acosh':
+          if (v < 1) throw new Error('DOMAIN_ERROR');
+          stack.push(Math.acosh(v));
+          break;
+        case 'atanh':
+          if (v <= -1 || v >= 1) throw new Error('DOMAIN_ERROR');
+          stack.push(Math.atanh(v));
+          break;
+        case 'floor': stack.push(Math.floor(v)); break;
+        case 'ceil': stack.push(Math.ceil(v)); break;
+        case 'round': stack.push(Math.round(v)); break;
         case 'log':
           if (v <= 0) throw new Error('DOMAIN_ERROR');
           stack.push(Math.log10(v));
@@ -490,10 +576,50 @@ function formatScientific(val: number): string {
   return `${Number(mant.toPrecision(7))} ×10^${exp}`;
 }
 
-function formatByMode(val: number, fmt: DisplayFormat): string {
+function formatEngineering(val: number): string {
+  if (!Number.isFinite(val)) return 'Error';
+  if (val === 0) return '0';
+  const exp = Math.floor(Math.log10(Math.abs(val)) / 3) * 3;
+  const mant = val / Math.pow(10, exp);
+  return `${Number(mant.toPrecision(7))} ×10^${exp}`;
+}
+
+function toMixedFractionString(val: number): string {
+  const frac = toFractionString(val);
+  if (!frac.includes('/')) return frac;
+  const neg = frac.startsWith('-');
+  const [nStr, dStr] = (neg ? frac.slice(1) : frac).split('/');
+  const n = Number(nStr);
+  const d = Number(dStr);
+  if (!d || n < d) return frac;
+  const whole = Math.floor(n / d);
+  const rem = n % d;
+  if (rem === 0) return `${neg ? '-' : ''}${whole}`;
+  return `${neg ? '-' : ''}${whole} ${rem}/${d}`;
+}
+
+function toDmsString(val: number): string {
+  if (!Number.isFinite(val)) return 'Error';
+  const sign = val < 0 ? '-' : '';
+  const absVal = Math.abs(val);
+  const deg = Math.floor(absVal);
+  const minFloat = (absVal - deg) * 60;
+  const min = Math.floor(minFloat);
+  const sec = Number(((minFloat - min) * 60).toFixed(2));
+  return `${sign}${deg}°${min}'${sec}"`;
+}
+
+function formatByMode(val: number, fmt: DisplayFormat, fixDecimals: number | null): string {
   if (!Number.isFinite(val)) return 'Error';
   if (fmt === 'frac') return toFractionString(val);
+  if (fmt === 'mix') return toMixedFractionString(val);
   if (fmt === 'sci') return formatScientific(val);
+  if (fmt === 'eng') return formatEngineering(val);
+  if (fmt === 'dms') return toDmsString(val);
+  if (fixDecimals !== null) {
+    if (Math.abs(val) < 1e-12) return (0).toFixed(fixDecimals);
+    return val.toFixed(fixDecimals);
+  }
   return formatNumResult(val);
 }
 
@@ -528,19 +654,21 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
   onClose,
 }) => {
   const isBn = language === 'bn';
-  const [tab, setTab] = useState<CalcTab>('sci');
+  const [tab, setTab] = useState<CalcTab>('calculate');
   const [mobilePanel, setMobilePanel] = useState<'calc' | 'history' | 'vars'>('calc');
   const [exprInput, setExprInput] = useState('');
   const [cursorPos, setCursorPos] = useState(0);
   const [lastNumeric, setLastNumeric] = useState<number>(0);
   const [displayFormat, setDisplayFormat] = useState<DisplayFormat>('dec');
+  const [fixDecimals, setFixDecimals] = useState<number | null>(null);
   const [hasEvaluated, setHasEvaluated] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [angleMode, setAngleMode] = useState<'DEG' | 'RAD'>('DEG');
+  const [angleMode, setAngleMode] = useState<AngleMode>('DEG');
   const [isShift, setIsShift] = useState(false);
   const [isStandby, setIsStandby] = useState(false);
   const [storeMode, setStoreMode] = useState(false);
-  const [popover, setPopover] = useState<'none' | 'catalog' | 'tools' | 'settings'>('none');
+  const [popover, setPopover] = useState<'none' | 'catalog' | 'tools' | 'settings' | 'fn'>('none');
+  const [catalogCat, setCatalogCat] = useState<'func' | 'prob' | 'hyper' | 'apps'>('func');
   const [copied, setCopied] = useState(false);
   const [historyCursor, setHistoryCursor] = useState<number>(-1);
   const [lastAns, setLastAns] = useState<string>('0');
@@ -665,8 +793,8 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
 
   const formattedResult = useMemo(() => {
     if (errorMsg) return 'Error';
-    return formatByMode(lastNumeric, displayFormat);
-  }, [lastNumeric, displayFormat, errorMsg]);
+    return formatByMode(lastNumeric, displayFormat, fixDecimals);
+  }, [lastNumeric, displayFormat, fixDecimals, errorMsg]);
 
   const insertAtCursor = (tok: string, cursorOffset = tok.length) => {
     setIsStandby(false);
@@ -782,7 +910,8 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
 
   const handleCycleFormat = () => {
     setIsStandby(false);
-    setDisplayFormat((prev) => (prev === 'dec' ? 'frac' : prev === 'frac' ? 'sci' : 'dec'));
+    const order: DisplayFormat[] = ['dec', 'frac', 'mix', 'sci', 'eng', 'dms'];
+    setDisplayFormat((prev) => order[(order.indexOf(prev) + 1) % order.length]);
   };
 
   const handleMoveCursor = (dir: -1 | 1) => {
@@ -893,7 +1022,7 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
   };
 
   useEffect(() => {
-    if (!isOpen || tab !== 'sci') return;
+    if (!isOpen || tab !== 'calculate') return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const st = keyStateRef.current;
@@ -1098,7 +1227,7 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
         transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
         className={
           'w-full max-h-[95dvh] overflow-y-auto rounded-2xl border shadow-2xl flex flex-col ' +
-          (tab === 'sci' ? 'max-w-[1040px]' : 'max-w-[600px]')
+          (tab === 'calculate' ? 'max-w-[1040px]' : tab === 'home' ? 'max-w-[760px]' : 'max-w-[640px]')
         }
         style={{
           background: '#0b0e14',
@@ -1117,18 +1246,24 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
             >
               <CalcIcon className="w-4 h-4" />
             </div>
-            <span className="font-display text-xs sm:text-sm font-bold text-slate-100 whitespace-nowrap">
-              {isBn ? 'ZIHNORA ক্লাসরুম ক্যালকুলেটর' : 'ZIHNORA Classroom Calculator'}
-            </span>
+            <div className="flex items-center gap-1.5 whitespace-nowrap">
+              <span className="font-display text-xs sm:text-sm font-bold text-slate-100">
+                ZIHNORA
+              </span>
+              <span className="text-[11px] font-mono-num font-extrabold text-[#65d6c4] tracking-wide">
+                fx-991CW
+              </span>
+            </div>
           </div>
 
           {/* Mode Tabs */}
           <div className="flex items-center gap-1 bg-[#151a24] p-1 rounded-xl border border-[#232a36] overflow-x-auto max-w-full">
             {(
               [
-                { id: 'sci' as const, label: isBn ? 'CLASSROOM' : 'Classroom', icon: <CalcIcon className="w-3 h-3" /> },
+                { id: 'calculate' as const, label: 'fx-991CW', icon: <CalcIcon className="w-3 h-3" /> },
+                { id: 'home' as const, label: isBn ? 'HOME (১২)' : 'HOME (12)', icon: <LayoutGrid className="w-3 h-3" /> },
                 { id: 'base' as const, label: isBn ? 'বেস-N' : 'Base-N', icon: <Binary className="w-3 h-3" /> },
-                { id: 'solver' as const, label: isBn ? 'সলভার' : 'Solver / ∫', icon: <Sigma className="w-3 h-3" /> },
+                { id: 'solver' as const, label: isBn ? 'সলভার / ∫' : 'Solver / ∫', icon: <Sigma className="w-3 h-3" /> },
                 { id: 'ai' as const, label: isBn ? 'এআই সলভার' : 'AI Solver', icon: <Sparkles className="w-3 h-3" /> },
                 { id: 'constants' as const, label: isBn ? 'ধ্রুবক' : 'Const', icon: <Atom className="w-3 h-3" /> },
               ]
@@ -1163,7 +1298,7 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
         </div>
 
         {/* Main View */}
-        {tab === 'sci' ? (
+        {tab === 'calculate' ? (
           <div className="p-3 sm:p-4">
             {/* Mobile panel switcher */}
             <div className="flex lg:hidden items-center justify-center gap-1.5 mb-3">
@@ -1294,6 +1429,32 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
                       'inset 0 1px 0 rgba(255,255,255,0.14), inset 0 -2px 6px rgba(0,0,0,0.6), 0 24px 60px rgba(0,0,0,0.65)',
                   }}
                 >
+                  {/* Authentic fx-991CW Header & Solar Window */}
+                  <div className="flex items-center justify-between px-1.5 pb-2">
+                    <div className="flex flex-col leading-none">
+                      <span className="text-[11px] font-extrabold tracking-[0.22em] text-slate-200 uppercase">
+                        ZIHNORA
+                      </span>
+                      <span className="text-[9.5px] font-mono-num font-bold tracking-wider text-[#65d6c4] mt-0.5">
+                        fx-991CW
+                      </span>
+                    </div>
+                    <div
+                      className="h-5 w-20 rounded-[4px] border overflow-hidden grid grid-cols-4"
+                      style={{
+                        background: 'linear-gradient(180deg, #2b221e 0%, #1d1715 100%)',
+                        borderColor: '#3a3330',
+                        boxShadow: 'inset 0 1px 3px rgba(0,0,0,0.8)',
+                      }}
+                      title="Solar Cell"
+                    >
+                      <div className="border-r border-[#4c3e38]/40" />
+                      <div className="border-r border-[#4c3e38]/40" />
+                      <div className="border-r border-[#4c3e38]/40" />
+                      <div />
+                    </div>
+                  </div>
+
                   {/* Olive/Sage LCD Screen Frame */}
                   <div
                     className="rounded-xl p-2 border"
@@ -1318,11 +1479,13 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
                         <div className="flex items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() => setAngleMode((m) => (m === 'DEG' ? 'RAD' : 'DEG'))}
+                            onClick={() =>
+                              setAngleMode((m) => (m === 'DEG' ? 'RAD' : m === 'RAD' ? 'GRAD' : 'DEG'))
+                            }
                             className="px-1 py-[1px] rounded-[2px] border border-[#171c14]/70 bg-[#171c14] text-[#cad3bf] cursor-pointer leading-tight"
-                            title={isBn ? 'DEG / RAD পরিবর্তন করুন' : 'Toggle DEG / RAD'}
+                            title={isBn ? 'DEG / RAD / GRAD পরিবর্তন করুন' : 'Toggle DEG / RAD / GRAD'}
                           >
-                            {angleMode === 'DEG' ? 'D' : 'R'}
+                            {angleMode === 'DEG' ? 'D' : angleMode === 'RAD' ? 'R' : 'G'}
                           </button>
                           {isShift && (
                             <span className="px-1 py-[1px] rounded-[2px] bg-[#171c14] text-[#f4d57c] leading-tight">
@@ -1336,12 +1499,23 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
                           )}
                           {displayFormat !== 'dec' && (
                             <span className="text-[9px] uppercase tracking-wide opacity-80">
-                              {displayFormat === 'frac' ? 'a/b' : 'SCI'}
+                              {displayFormat === 'frac'
+                                ? 'a/b'
+                                : displayFormat === 'mix'
+                                  ? 'a b/c'
+                                  : displayFormat === 'sci'
+                                    ? 'SCI'
+                                    : displayFormat === 'eng'
+                                      ? 'ENG'
+                                      : 'DMS'}
                             </span>
+                          )}
+                          {fixDecimals !== null && (
+                            <span className="text-[9px] opacity-80">FIX{fixDecimals}</span>
                           )}
                         </div>
                         <span className="text-[10px] font-semibold opacity-85 tracking-tight">
-                          {isStandby ? 'Standby' : 'Calculate'}
+                          {isStandby ? 'Standby' : 'Calculate · CW'}
                         </span>
                       </div>
 
@@ -1406,33 +1580,40 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
                       )}
                     </div>
 
-                    {/* Bottom Bezel CLASSROOM Logo */}
-                    <div className="flex items-center justify-end pt-1.5 pr-1">
-                      <span className="text-[9px] font-bold tracking-[0.28em] text-slate-200/80 uppercase">
-                        CLASSROOM
+                    {/* Bottom Bezel CLASSWIZ / fx-991CW Label */}
+                    <div className="flex items-center justify-between pt-1.5 px-1">
+                      <span className="text-[8.5px] font-bold tracking-[0.22em] text-slate-400 uppercase">
+                        CLASSWIZ
+                      </span>
+                      <span className="text-[8.5px] font-mono-num font-bold tracking-[0.18em] text-[#65d6c4]/90">
+                        fx-991CW · Natural-VPAM
                       </span>
                     </div>
                   </div>
 
-                  {/* Popover Menus (Catalog / Tools / Settings) */}
+                  {/* Popover Menus (Catalog / Tools / Settings / Function) */}
                   {popover !== 'none' && (
                     <div
-                      className="absolute left-4 right-4 top-[156px] z-30 rounded-2xl border p-3 shadow-2xl space-y-2"
+                      className="absolute left-4 right-4 top-[176px] z-30 rounded-2xl border p-3 shadow-2xl space-y-2.5"
                       style={{ background: '#141923', borderColor: '#374151' }}
                     >
                       <div className="flex items-center justify-between border-b border-slate-800 pb-1.5">
                         <span className="text-xs font-bold text-slate-100 uppercase tracking-wide">
                           {popover === 'catalog'
                             ? isBn
-                              ? 'ফাংশন ক্যাটালগ'
-                              : 'Function Catalog'
-                            : popover === 'tools'
+                              ? 'fx-991CW ক্যাটালগ'
+                              : 'fx-991CW Catalog'
+                            : popover === 'fn'
                               ? isBn
-                                ? 'টুলস'
-                                : 'Tools'
-                              : isBn
-                                ? 'সেটিংস'
-                                : 'Settings'}
+                                ? 'ফাংশন (f / g)'
+                                : 'Functions f(x) / g(x)'
+                              : popover === 'tools'
+                                ? isBn
+                                  ? 'টুলস'
+                                  : 'Tools'
+                                : isBn
+                                  ? 'সেটিংস'
+                                  : 'Settings'}
                         </span>
                         <button
                           type="button"
@@ -1444,31 +1625,140 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
                         </button>
                       </div>
 
+                      {popover === 'fn' && (
+                        <div className="space-y-1.5 text-xs">
+                          <button
+                            type="button"
+                            onClick={() => insertAtCursor('f(')}
+                            className="w-full py-2 px-3 rounded-lg bg-[#1d2432] hover:bg-[#2a3447] text-slate-100 text-left flex items-center justify-between cursor-pointer font-mono-num"
+                          >
+                            <span className="font-bold text-[#65d6c4]">f(x)</span>
+                            <span className="text-[10px] text-slate-400 truncate max-w-[160px]">
+                              {fnDefs.f || (isBn ? 'মান লিখুন' : 'Define on right')}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => insertAtCursor('g(')}
+                            className="w-full py-2 px-3 rounded-lg bg-[#1d2432] hover:bg-[#2a3447] text-slate-100 text-left flex items-center justify-between cursor-pointer font-mono-num"
+                          >
+                            <span className="font-bold text-[#7ba4ff]">g(x)</span>
+                            <span className="text-[10px] text-slate-400 truncate max-w-[160px]">
+                              {fnDefs.g || (isBn ? 'মান লিখুন' : 'Define on right')}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPopover('none');
+                              setTab('table');
+                            }}
+                            className="w-full py-2 px-3 rounded-lg bg-[#1c2c33] hover:bg-[#243942] text-[#65d6c4] font-bold text-center cursor-pointer"
+                          >
+                            {isBn ? 'f(x) / g(x) টেবিল খুলুন' : 'Open f(x) / g(x) Table'}
+                          </button>
+                        </div>
+                      )}
+
                       {popover === 'catalog' && (
-                        <div className="grid grid-cols-3 gap-1.5 text-[11px] font-mono-num">
-                          {[
-                            { lbl: 'sinh', tok: 'sinh(' },
-                            { lbl: 'cosh', tok: 'cosh(' },
-                            { lbl: 'tanh', tok: 'tanh(' },
-                            { lbl: 'abs', tok: 'abs(' },
-                            { lbl: '∛', tok: 'cbrt(' },
-                            { lbl: 'n!', tok: '!' },
-                            { lbl: 'e^x', tok: 'exp(' },
-                            { lbl: 'mod', tok: ' mod ' },
-                            { lbl: '%', tok: '%' },
-                            { lbl: 'π', tok: 'π' },
-                            { lbl: 'e', tok: 'e' },
-                            { lbl: 'g(x)', tok: 'g(' },
-                          ].map((item) => (
-                            <button
-                              key={item.lbl}
-                              type="button"
-                              onClick={() => insertAtCursor(item.tok)}
-                              className="py-1.5 px-2 rounded-lg bg-[#1d2432] hover:bg-[#2a3447] text-slate-100 font-bold cursor-pointer border border-slate-700/60"
-                            >
-                              {item.lbl}
-                            </button>
-                          ))}
+                        <div className="space-y-2">
+                          <div className="flex gap-1 bg-[#0e121a] p-0.5 rounded-lg border border-slate-800">
+                            {(
+                              [
+                                { id: 'func', lbl: 'Func' },
+                                { id: 'prob', lbl: 'Prob' },
+                                { id: 'hyper', lbl: 'Hyper' },
+                                { id: 'apps', lbl: 'CW Apps' },
+                              ] as const
+                            ).map((c) => (
+                              <button
+                                key={c.id}
+                                type="button"
+                                onClick={() => setCatalogCat(c.id)}
+                                className="flex-1 py-1 rounded-md text-[10px] font-bold cursor-pointer"
+                                style={{
+                                  background: catalogCat === c.id ? '#253042' : 'transparent',
+                                  color: catalogCat === c.id ? '#65d6c4' : '#94a3b8',
+                                }}
+                              >
+                                {c.lbl}
+                              </button>
+                            ))}
+                          </div>
+
+                          {catalogCat === 'apps' ? (
+                            <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                              {(
+                                [
+                                  { id: 'equation', lbl: 'Equation' },
+                                  { id: 'table', lbl: 'Table' },
+                                  { id: 'complex', lbl: 'Complex' },
+                                  { id: 'matrix', lbl: 'Matrix' },
+                                  { id: 'vector', lbl: 'Vector' },
+                                  { id: 'ratio', lbl: 'Ratio' },
+                                  { id: 'verify', lbl: 'Verify' },
+                                  { id: 'base', lbl: 'Base-N' },
+                                ] as const
+                              ).map((a) => (
+                                <button
+                                  key={a.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setPopover('none');
+                                    setTab(a.id);
+                                  }}
+                                  className="py-1.5 px-2 rounded-lg bg-[#1d2432] hover:bg-[#2a3447] text-[#65d6c4] font-bold cursor-pointer border border-slate-700/60"
+                                >
+                                  {a.lbl}
+                                </button>
+                              ))}
+                            </div>
+                          ) : (
+                            <div className="grid grid-cols-3 gap-1.5 text-[11px] font-mono-num">
+                              {(catalogCat === 'func'
+                                ? [
+                                    { lbl: 'abs', tok: 'abs(' },
+                                    { lbl: '∛', tok: 'cbrt(' },
+                                    { lbl: 'e^x', tok: 'exp(' },
+                                    { lbl: 'mod', tok: ' mod ' },
+                                    { lbl: 'gcd(,)', tok: 'gcd(' },
+                                    { lbl: 'lcm(,)', tok: 'lcm(' },
+                                    { lbl: 'floor', tok: 'floor(' },
+                                    { lbl: 'ceil', tok: 'ceil(' },
+                                    { lbl: 'round', tok: 'round(' },
+                                    { lbl: 'π', tok: 'π' },
+                                    { lbl: 'e', tok: 'e' },
+                                    { lbl: ',', tok: ',' },
+                                  ]
+                                : catalogCat === 'prob'
+                                  ? [
+                                      { lbl: 'nCr(,)', tok: 'nCr(' },
+                                      { lbl: 'nPr(,)', tok: 'nPr(' },
+                                      { lbl: 'n!', tok: '!' },
+                                      { lbl: 'Ran#', tok: 'ran()' },
+                                      { lbl: '%', tok: '%' },
+                                      { lbl: ',', tok: ',' },
+                                    ]
+                                  : [
+                                      { lbl: 'sinh', tok: 'sinh(' },
+                                      { lbl: 'cosh', tok: 'cosh(' },
+                                      { lbl: 'tanh', tok: 'tanh(' },
+                                      { lbl: 'asinh', tok: 'asinh(' },
+                                      { lbl: 'acosh', tok: 'acosh(' },
+                                      { lbl: 'atanh', tok: 'atanh(' },
+                                    ]
+                              ).map((item) => (
+                                <button
+                                  key={item.lbl}
+                                  type="button"
+                                  onClick={() => insertAtCursor(item.tok)}
+                                  className="py-1.5 px-2 rounded-lg bg-[#1d2432] hover:bg-[#2a3447] text-slate-100 font-bold cursor-pointer border border-slate-700/60"
+                                >
+                                  {item.lbl}
+                                </button>
+                              ))}
+                            </div>
+                          )}
                         </div>
                       )}
 
@@ -1499,6 +1789,17 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
                           </button>
                           <button
                             type="button"
+                            onClick={() => {
+                              setPopover('none');
+                              setTab('verify');
+                            }}
+                            className="w-full py-2 px-3 rounded-lg bg-[#1d2432] hover:bg-[#2a3447] text-slate-100 text-left flex items-center gap-2 cursor-pointer"
+                          >
+                            <Check className="w-3.5 h-3.5 text-emerald-400" />
+                            <span>{isBn ? 'সমীকরণ যাচাই (Verify)' : 'Open Verify Mode'}</span>
+                          </button>
+                          <button
+                            type="button"
                             onClick={handleSendToAi}
                             className="w-full py-2 px-3 rounded-lg bg-[#1d2432] hover:bg-[#2a3447] text-slate-100 text-left flex items-center gap-2 cursor-pointer"
                           >
@@ -1509,49 +1810,75 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
                       )}
 
                       {popover === 'settings' && (
-                        <div className="space-y-2 text-xs">
-                          <div className="flex items-center justify-between text-slate-200">
-                            <span>{isBn ? 'কোণ একক (Angle Unit)' : 'Angle Unit'}</span>
+                        <div className="space-y-2.5 text-xs">
+                          <div className="flex items-center justify-between text-slate-200 gap-2">
+                            <span>{isBn ? 'কোণ একক' : 'Angle Unit'}</span>
                             <div className="inline-flex bg-[#0f131b] rounded-lg p-0.5 border border-slate-700">
-                              <button
-                                type="button"
-                                onClick={() => setAngleMode('DEG')}
-                                className="px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer"
-                                style={{
-                                  background: angleMode === 'DEG' ? '#65d6c4' : 'transparent',
-                                  color: angleMode === 'DEG' ? '#071519' : '#94a3b8',
-                                }}
-                              >
-                                DEG
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setAngleMode('RAD')}
-                                className="px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer"
-                                style={{
-                                  background: angleMode === 'RAD' ? '#65d6c4' : 'transparent',
-                                  color: angleMode === 'RAD' ? '#071519' : '#94a3b8',
-                                }}
-                              >
-                                RAD
-                              </button>
-                            </div>
-                          </div>
-                          <div className="flex items-center justify-between text-slate-200">
-                            <span>{isBn ? 'ফলাফল ফরম্যাট' : 'Output Format'}</span>
-                            <div className="inline-flex bg-[#0f131b] rounded-lg p-0.5 border border-slate-700">
-                              {(['dec', 'frac', 'sci'] as DisplayFormat[]).map((f) => (
+                              {(['DEG', 'RAD', 'GRAD'] as AngleMode[]).map((m) => (
                                 <button
-                                  key={f}
+                                  key={m}
                                   type="button"
-                                  onClick={() => setDisplayFormat(f)}
-                                  className="px-2 py-1 rounded-md text-[10px] font-bold uppercase cursor-pointer"
+                                  onClick={() => setAngleMode(m)}
+                                  className="px-2 py-1 rounded-md text-[10px] font-bold cursor-pointer"
                                   style={{
-                                    background: displayFormat === f ? '#65d6c4' : 'transparent',
-                                    color: displayFormat === f ? '#071519' : '#94a3b8',
+                                    background: angleMode === m ? '#65d6c4' : 'transparent',
+                                    color: angleMode === m ? '#071519' : '#94a3b8',
                                   }}
                                 >
-                                  {f === 'dec' ? 'DEC' : f === 'frac' ? 'a/b' : 'SCI'}
+                                  {m}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                          <div className="space-y-1 text-slate-200">
+                            <span>{isBn ? 'ফলাফল ফরম্যাট (FORMAT)' : 'Output Format'}</span>
+                            <div className="grid grid-cols-6 gap-0.5 bg-[#0f131b] rounded-lg p-0.5 border border-slate-700">
+                              {(
+                                [
+                                  { id: 'dec', lbl: 'DEC' },
+                                  { id: 'frac', lbl: 'a/b' },
+                                  { id: 'mix', lbl: 'a b/c' },
+                                  { id: 'sci', lbl: 'SCI' },
+                                  { id: 'eng', lbl: 'ENG' },
+                                  { id: 'dms', lbl: 'DMS' },
+                                ] as const
+                              ).map((f) => (
+                                <button
+                                  key={f.id}
+                                  type="button"
+                                  onClick={() => setDisplayFormat(f.id)}
+                                  className="py-1 rounded-md text-[9.5px] font-bold cursor-pointer"
+                                  style={{
+                                    background: displayFormat === f.id ? '#65d6c4' : 'transparent',
+                                    color: displayFormat === f.id ? '#071519' : '#94a3b8',
+                                  }}
+                                >
+                                  {f.lbl}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                          <div className="flex items-center justify-between text-slate-200 gap-2">
+                            <span>{isBn ? 'দশমিক ঘর (Fix)' : 'Rounding (Fix)'}</span>
+                            <div className="inline-flex bg-[#0f131b] rounded-lg p-0.5 border border-slate-700">
+                              {(
+                                [
+                                  { v: null, lbl: 'Norm' },
+                                  { v: 2, lbl: 'Fix 2' },
+                                  { v: 4, lbl: 'Fix 4' },
+                                ] as const
+                              ).map((opt) => (
+                                <button
+                                  key={opt.lbl}
+                                  type="button"
+                                  onClick={() => setFixDecimals(opt.v)}
+                                  className="px-2 py-1 rounded-md text-[10px] font-bold cursor-pointer"
+                                  style={{
+                                    background: fixDecimals === opt.v ? '#65d6c4' : 'transparent',
+                                    color: fixDecimals === opt.v ? '#071519' : '#94a3b8',
+                                  }}
+                                >
+                                  {opt.lbl}
                                 </button>
                               ))}
                             </div>
@@ -1597,10 +1924,13 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
                         <span className="text-[8px] font-bold tracking-wide text-slate-300">HOME</span>
                         <button
                           type="button"
-                          onClick={() => setTab('solver')}
+                          onClick={() => {
+                            setPopover('none');
+                            setTab('home');
+                          }}
                           className="w-9 h-9 rounded-full flex items-center justify-center cursor-pointer active:scale-95 transition-transform border"
                           style={sciKeyStyle}
-                          title={isBn ? 'সলভার / মোড মেনু' : 'Open Solver / Mode menu'}
+                          title={isBn ? 'fx-991CW HOME অ্যাপ মেনু' : 'Open fx-991CW HOME menu'}
                           aria-label="Home modes"
                         >
                           <Home className="w-4 h-4 text-slate-200" />
@@ -1752,11 +2082,11 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
                       <span className="text-[7px] font-bold tracking-wide text-slate-300">FUNCTION</span>
                       <button
                         type="button"
-                        onClick={() => insertAtCursor('f(')}
+                        onClick={() => setPopover((p) => (p === 'fn' ? 'none' : 'fn'))}
                         className="w-10 h-10 rounded-full flex items-center justify-center cursor-pointer active:scale-95 border"
                         style={sciKeyStyle}
-                        title={isBn ? 'f(x) কল করুন' : 'Insert f('}
-                        aria-label="Insert function f(x)"
+                        title={isBn ? 'f(x), g(x) ও টেবিল মেনু' : 'Functions f(x), g(x) & Table'}
+                        aria-label="Open function menu"
                       >
                         <FunctionSquare className="w-4 h-4" />
                       </button>
@@ -2206,6 +2536,28 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
               </div>
             </div>
           </div>
+        ) : tab === 'home' ||
+          tab === 'equation' ||
+          tab === 'table' ||
+          tab === 'complex' ||
+          tab === 'matrix' ||
+          tab === 'vector' ||
+          tab === 'ratio' ||
+          tab === 'verify' ? (
+          <CwAppsPanel
+            app={tab}
+            language={language}
+            angleMode={angleMode}
+            fnDefs={fnDefs}
+            onUpdateFnDefs={setFnDefs}
+            onSelectApp={(next) => {
+              setTab(next);
+              setPopover('none');
+            }}
+            evalSafe={(expr, xVar) =>
+              evaluateSafeMathExpression(expr, angleMode, xVar, evalVarsMap, fnDefs)
+            }
+          />
         ) : tab === 'base' ? (
           <div className="p-5 space-y-3 text-slate-100">
             <p className="text-xs text-slate-400">
@@ -2428,7 +2780,7 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
                   type="button"
                   onClick={() => {
                     insertAtCursor(c.value);
-                    setTab('sci');
+                    setTab('calculate');
                   }}
                   className="px-2.5 py-1 rounded-lg bg-[#1d2432] hover:bg-[#2a3447] border border-slate-700 text-[11px] font-bold text-[#65d6c4] cursor-pointer shrink-0"
                 >

@@ -1138,9 +1138,73 @@ export class LiveRtcMeshManager {
   }
 }
 
+export interface RecorderParticipantInput {
+  id: string;
+  name: string;
+  stream: MediaStream | null;
+  camOff?: boolean;
+  isHost?: boolean;
+}
+
+interface CompositorTile {
+  id: string;
+  name: string;
+  camOff: boolean;
+  isHost: boolean;
+  streamId: string;
+  trackId: string;
+  video: HTMLVideoElement | null;
+}
+
+function drawRoundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+) {
+  const rad = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rad);
+  ctx.arcTo(x + w, y + h, x, y + h, rad);
+  ctx.arcTo(x, y + h, x, y, rad);
+  ctx.arcTo(x, y, x + w, y, rad);
+  ctx.closePath();
+}
+
+function drawVideoCover(
+  ctx: CanvasRenderingContext2D,
+  video: HTMLVideoElement,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number
+) {
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  if (!vw || !vh) return;
+  const srcRatio = vw / vh;
+  const dstRatio = dw / dh;
+  let sx = 0;
+  let sy = 0;
+  let sw = vw;
+  let sh = vh;
+  if (srcRatio > dstRatio) {
+    sw = vh * dstRatio;
+    sx = (vw - sw) / 2;
+  } else {
+    sh = vw / dstRatio;
+    sy = (vh - sh) / 2;
+  }
+  ctx.drawImage(video, sx, sy, sw, sh, dx, dy, dw, dh);
+}
+
 /**
- * Mixes host video (or synthesized canvas visual in audio-only mode) + local mic +
- * any remote co-broadcaster audio tracks into a single downloadable/uploadable WebM/MP4 File.
+ * Composites ALL active stage speakers' video (host + remote guests in a clean grid)
+ * plus mixed host & guest audio into a single compact WebM/MP4 File suitable for
+ * longer live sessions within the built-in ~16 MB feed upload limit.
  */
 export class LiveSessionRecorder {
   private recorder: MediaRecorder | null = null;
@@ -1153,6 +1217,14 @@ export class LiveSessionRecorder {
   private canvasTimer: number | null = null;
   private canvasStream: MediaStream | null = null;
   private mixedStream: MediaStream | null = null;
+  private participants = new Map<string, CompositorTile>();
+  private hostId = 'host';
+  private hostName = 'Host';
+  private sessionTitle = 'ZIHNORA Live';
+  private sessionTopic = '';
+  private sessionMode: 'camera' | 'audio' | 'screen' = 'camera';
+  private frameCount = 0;
+  private quality: 'saver' | 'standard' = 'saver';
   private stopped = false;
   private active = false;
   private lastError: string | null = null;
@@ -1166,12 +1238,14 @@ export class LiveSessionRecorder {
   }
 
   private buildRecorder(stream: MediaStream, preferredMime: string): MediaRecorder {
+    const videoBps = this.quality === 'standard' ? 380_000 : 210_000;
+    const audioBps = this.quality === 'standard' ? 56_000 : 40_000;
     const attempts: Array<MediaRecorderOptions | undefined> = [];
     if (preferredMime) {
       attempts.push({
         mimeType: preferredMime,
-        videoBitsPerSecond: 450_000,
-        audioBitsPerSecond: 64_000,
+        videoBitsPerSecond: videoBps,
+        audioBitsPerSecond: audioBps,
       });
       attempts.push({ mimeType: preferredMime });
     }
@@ -1188,12 +1262,266 @@ export class LiveSessionRecorder {
     throw lastErr || new Error('MediaRecorder initialization failed');
   }
 
+  private createHiddenVideo(stream: MediaStream): HTMLVideoElement | null {
+    if (typeof document === 'undefined') return null;
+    const v = document.createElement('video');
+    v.muted = true;
+    v.playsInline = true;
+    v.autoplay = true;
+    v.setAttribute('playsinline', 'true');
+    v.style.position = 'fixed';
+    v.style.left = '-9999px';
+    v.style.top = '-9999px';
+    v.style.width = '2px';
+    v.style.height = '2px';
+    v.style.opacity = '0.01';
+    v.style.pointerEvents = 'none';
+    v.srcObject = stream;
+    try {
+      document.body.appendChild(v);
+      void v.play().catch(() => {});
+    } catch {
+      // ignore autoplay quirks
+    }
+    return v;
+  }
+
+  private disposeVideo(video: HTMLVideoElement | null) {
+    if (!video) return;
+    try {
+      video.pause();
+      video.srcObject = null;
+      video.remove();
+    } catch {
+      // ignore
+    }
+  }
+
+  public syncVideoParticipants(entries: RecorderParticipantInput[]) {
+    if (this.stopped) return;
+    const incomingIds = new Set<string>();
+
+    // Always put host first in the recorded grid so layout stays stable
+    const ordered = [...entries].sort((a, b) => {
+      if (a.isHost && !b.isHost) return -1;
+      if (!a.isHost && b.isHost) return 1;
+      return a.id.localeCompare(b.id);
+    });
+
+    for (const entry of ordered) {
+      incomingIds.add(entry.id);
+      const liveTrack =
+        entry.stream?.getVideoTracks().find((t) => t.readyState === 'live') || null;
+      const trackId = liveTrack?.id || '';
+      const streamId = entry.stream?.id || '';
+      const existing = this.participants.get(entry.id);
+
+      if (existing) {
+        existing.name = entry.name || existing.name;
+        existing.camOff = Boolean(entry.camOff || !liveTrack);
+        existing.isHost = Boolean(entry.isHost);
+        if (existing.trackId !== trackId || existing.streamId !== streamId) {
+          this.disposeVideo(existing.video);
+          existing.video = liveTrack && entry.stream ? this.createHiddenVideo(entry.stream) : null;
+          existing.trackId = trackId;
+          existing.streamId = streamId;
+        }
+      } else {
+        this.participants.set(entry.id, {
+          id: entry.id,
+          name: entry.name || 'Guest',
+          camOff: Boolean(entry.camOff || !liveTrack),
+          isHost: Boolean(entry.isHost),
+          streamId,
+          trackId,
+          video: liveTrack && entry.stream ? this.createHiddenVideo(entry.stream) : null,
+        });
+      }
+
+      if (entry.stream) {
+        this.attachAudioStream(entry.stream);
+      }
+    }
+
+    // Remove participants who left the stage
+    for (const [id, tile] of this.participants.entries()) {
+      if (!incomingIds.has(id)) {
+        this.disposeVideo(tile.video);
+        this.participants.delete(id);
+      }
+    }
+  }
+
+  private computeGridRects(count: number, w: number, h: number): Array<{ x: number; y: number; w: number; h: number }> {
+    const pad = count <= 1 ? 0 : 6;
+    if (count <= 1) return [{ x: 0, y: 0, w, h }];
+    if (count === 2) {
+      const tw = (w - pad * 3) / 2;
+      const th = h - pad * 2;
+      return [
+        { x: pad, y: pad, w: tw, h: th },
+        { x: pad * 2 + tw, y: pad, w: tw, h: th },
+      ];
+    }
+    if (count === 3) {
+      const topW = (w - pad * 3) / 2;
+      const rowH = (h - pad * 3) / 2;
+      const botW = (w - pad * 2) * 0.56;
+      const botX = (w - botW) / 2;
+      return [
+        { x: pad, y: pad, w: topW, h: rowH },
+        { x: pad * 2 + topW, y: pad, w: topW, h: rowH },
+        { x: botX, y: pad * 2 + rowH, w: botW, h: rowH },
+      ];
+    }
+    const cols = count <= 4 ? 2 : 3;
+    const rows = Math.ceil(count / cols);
+    const tw = (w - pad * (cols + 1)) / cols;
+    const th = (h - pad * (rows + 1)) / rows;
+    const rects: Array<{ x: number; y: number; w: number; h: number }> = [];
+    for (let i = 0; i < count; i++) {
+      const r = Math.floor(i / cols);
+      const c = i % cols;
+      rects.push({
+        x: pad + c * (tw + pad),
+        y: pad + r * (th + pad),
+        w: tw,
+        h: th,
+      });
+    }
+    return rects;
+  }
+
+  private drawCompositeFrame(ctx: CanvasRenderingContext2D, w: number, h: number) {
+    this.frameCount += 1;
+    // Deep studio background
+    const bgGrad = ctx.createLinearGradient(0, 0, w, h);
+    bgGrad.addColorStop(0, '#090d16');
+    bgGrad.addColorStop(1, '#111827');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    const list = Array.from(this.participants.values()).sort((a, b) => {
+      if (a.isHost && !b.isHost) return -1;
+      if (!a.isHost && b.isHost) return 1;
+      return a.id.localeCompare(b.id);
+    });
+
+    const anyLiveVideo = list.some(
+      (p) => !p.camOff && p.video && p.video.readyState >= 2 && p.video.videoWidth > 0
+    );
+
+    if (list.length === 0 || (!anyLiveVideo && this.sessionMode === 'audio' && list.length === 1)) {
+      const pulse = 44 + Math.sin(this.frameCount * 0.25) * 6;
+      ctx.beginPath();
+      ctx.arc(w / 2, h * 0.4, pulse, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(239, 68, 68, 0.55)';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+
+      ctx.fillStyle = '#ef4444';
+      drawRoundedRectPath(ctx, w / 2 - 44, 24, 88, 22, 6);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('ZIHNORA LIVE', w / 2, 39);
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = 'bold 18px sans-serif';
+      ctx.fillText(this.sessionTitle.slice(0, 40), w / 2, h * 0.68);
+      ctx.fillStyle = '#cbd5e1';
+      ctx.font = '13px sans-serif';
+      ctx.fillText(`${this.hostName}${this.sessionTopic ? ` • ${this.sessionTopic}` : ''}`, w / 2, h * 0.77);
+      return;
+    }
+
+    const visible = list.slice(0, 6);
+    const rects = this.computeGridRects(visible.length, w, h);
+
+    visible.forEach((p, idx) => {
+      const r = rects[idx];
+      ctx.save();
+      drawRoundedRectPath(ctx, r.x, r.y, r.w, r.h, visible.length === 1 ? 0 : 10);
+      ctx.clip();
+
+      const canDrawVideo =
+        !p.camOff && p.video && p.video.readyState >= 2 && p.video.videoWidth > 0;
+
+      if (canDrawVideo && p.video) {
+        ctx.fillStyle = '#05070c';
+        ctx.fillRect(r.x, r.y, r.w, r.h);
+        drawVideoCover(ctx, p.video, r.x, r.y, r.w, r.h);
+      } else {
+        const tg = ctx.createLinearGradient(r.x, r.y, r.x + r.w, r.y + r.h);
+        tg.addColorStop(0, '#162033');
+        tg.addColorStop(1, '#1e1b3a');
+        ctx.fillStyle = tg;
+        ctx.fillRect(r.x, r.y, r.w, r.h);
+
+        const avatarR = Math.max(18, Math.min(38, Math.min(r.w, r.h) * 0.22));
+        ctx.beginPath();
+        ctx.arc(r.x + r.w / 2, r.y + r.h / 2 - 8, avatarR, 0, Math.PI * 2);
+        ctx.fillStyle = p.isHost ? 'rgba(99, 102, 241, 0.35)' : 'rgba(101, 214, 196, 0.25)';
+        ctx.fill();
+        ctx.strokeStyle = p.isHost ? '#818cf8' : '#65d6c4';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = `bold ${Math.round(avatarR * 0.85)}px sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText((p.name || 'U').trim().charAt(0).toUpperCase(), r.x + r.w / 2, r.y + r.h / 2 - 7);
+        ctx.textBaseline = 'alphabetic';
+      }
+
+      // Subtle bottom-left name pill
+      const labelText = p.isHost ? `★ ${p.name}` : p.name;
+      const clipped = labelText.length > 20 ? `${labelText.slice(0, 19)}…` : labelText;
+      ctx.font = 'bold 11px sans-serif';
+      const tw = ctx.measureText(clipped).width + 16;
+      const bx = r.x + 8;
+      const by = r.y + r.h - 26;
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.65)';
+      drawRoundedRectPath(ctx, bx, by, Math.min(tw, r.w - 16), 19, 6);
+      ctx.fill();
+      ctx.fillStyle = '#f8fafc';
+      ctx.textAlign = 'left';
+      ctx.fillText(clipped, bx + 8, by + 13);
+
+      ctx.restore();
+
+      if (visible.length > 1) {
+        ctx.save();
+        drawRoundedRectPath(ctx, r.x, r.y, r.w, r.h, 10);
+        ctx.strokeStyle = p.isHost ? 'rgba(248, 113, 113, 0.55)' : 'rgba(255, 255, 255, 0.16)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.restore();
+      }
+    });
+
+    // Minimal top-left LIVE watermark in recorded replay
+    ctx.save();
+    ctx.fillStyle = 'rgba(220, 38, 38, 0.88)';
+    drawRoundedRectPath(ctx, 10, 10, 48, 18, 5);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 10px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('LIVE', 34, 22);
+    ctx.restore();
+  }
+
   public start(opts: {
     hostStream: MediaStream | null;
+    hostUid?: string;
     title: string;
     hostName: string;
     topic: string;
     mode: 'camera' | 'audio' | 'screen';
+    quality?: 'saver' | 'standard';
   }): boolean {
     if (typeof MediaRecorder === 'undefined') {
       this.lastError = 'MediaRecorder is not supported in this browser.';
@@ -1204,69 +1532,60 @@ export class LiveSessionRecorder {
     this.stopped = false;
     this.active = false;
     this.lastError = null;
+    this.hostId = opts.hostUid || 'host';
+    this.hostName = opts.hostName || 'Host';
+    this.sessionTitle = opts.title || 'ZIHNORA Live';
+    this.sessionTopic = opts.topic || '';
+    this.sessionMode = opts.mode;
+    this.quality = opts.quality || 'saver';
+    this.frameCount = 0;
 
     const mixed = new MediaStream();
     this.mixedStream = mixed;
 
-    const liveVideoTrack =
-      opts.mode !== 'audio'
-        ? opts.hostStream?.getVideoTracks().find((t) => t.readyState === 'live')
-        : undefined;
+    // Seed host tile immediately into the multi-speaker compositor
+    this.syncVideoParticipants([
+      {
+        id: this.hostId,
+        name: this.hostName,
+        stream: opts.hostStream,
+        camOff: opts.mode === 'audio',
+        isHost: true,
+      },
+    ]);
 
-    if (liveVideoTrack) {
-      try {
-        // Clone so preview camera flips/stops cannot kill the recording track prematurely
-        const cloned = liveVideoTrack.clone();
-        this.clonedTracks.push(cloned);
-        mixed.addTrack(cloned);
-      } catch {
-        mixed.addTrack(liveVideoTrack);
-      }
-    } else if (typeof document !== 'undefined') {
+    if (typeof document !== 'undefined') {
       const canvas = document.createElement('canvas');
-      canvas.width = 640;
-      canvas.height = 360;
+      canvas.width = this.quality === 'standard' ? 640 : 576;
+      canvas.height = this.quality === 'standard' ? 360 : 324;
       const ctx = canvas.getContext('2d');
-      let frame = 0;
-      const drawFrame = () => {
-        if (!ctx) return;
-        frame += 1;
-        const grad = ctx.createLinearGradient(0, 0, 640, 360);
-        grad.addColorStop(0, '#0f172a');
-        grad.addColorStop(0.55, '#1e1b4b');
-        grad.addColorStop(1, '#3b0764');
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, 640, 360);
+      if (ctx) {
+        this.drawCompositeFrame(ctx, canvas.width, canvas.height);
+        const fps = this.quality === 'standard' ? 15 : 10;
+        this.canvasTimer = window.setInterval(
+          () => this.drawCompositeFrame(ctx, canvas.width, canvas.height),
+          Math.round(1000 / fps)
+        );
+        if (typeof canvas.captureStream === 'function') {
+          const cs = canvas.captureStream(fps);
+          this.canvasStream = cs;
+          const ct = cs.getVideoTracks()[0];
+          if (ct) mixed.addTrack(ct);
+        }
+      }
+    }
 
-        const pulse = 52 + Math.sin(frame * 0.25) * 8;
-        ctx.beginPath();
-        ctx.arc(320, 145, pulse, 0, Math.PI * 2);
-        ctx.strokeStyle = 'rgba(239, 68, 68, 0.55)';
-        ctx.lineWidth = 4;
-        ctx.stroke();
-
-        ctx.fillStyle = '#ef4444';
-        ctx.fillRect(278, 36, 84, 24);
-        ctx.fillStyle = '#ffffff';
-        ctx.font = 'bold 12px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('ZIHNORA LIVE', 320, 52);
-
-        ctx.fillStyle = '#f8fafc';
-        ctx.font = 'bold 20px sans-serif';
-        ctx.fillText(opts.title.slice(0, 42), 320, 240);
-
-        ctx.fillStyle = '#cbd5e1';
-        ctx.font = '14px sans-serif';
-        ctx.fillText(`${opts.hostName} • ${opts.topic}`, 320, 272);
-      };
-      drawFrame();
-      this.canvasTimer = window.setInterval(drawFrame, 250);
-      if (typeof canvas.captureStream === 'function') {
-        const cs = canvas.captureStream(8);
-        this.canvasStream = cs;
-        const ct = cs.getVideoTracks()[0];
-        if (ct) mixed.addTrack(ct);
+    // Fallback to raw host video only if canvas.captureStream is unavailable
+    if (mixed.getVideoTracks().length === 0 && opts.mode !== 'audio') {
+      const liveVideoTrack = opts.hostStream?.getVideoTracks().find((t) => t.readyState === 'live');
+      if (liveVideoTrack) {
+        try {
+          const cloned = liveVideoTrack.clone();
+          this.clonedTracks.push(cloned);
+          mixed.addTrack(cloned);
+        } catch {
+          mixed.addTrack(liveVideoTrack);
+        }
       }
     }
 
@@ -1341,7 +1660,7 @@ export class LiveSessionRecorder {
         console.warn('Live MediaRecorder runtime error:', ev);
       };
       try {
-        rec.start(500);
+        rec.start(1000);
       } catch {
         rec.start();
       }
@@ -1352,7 +1671,6 @@ export class LiveSessionRecorder {
     try {
       return tryAttachAndStart(mixed, chosen);
     } catch (err) {
-      // Fallback: if audio destination caused MediaRecorder failure, retry video-only
       const videoOnlyTracks = mixed.getVideoTracks().filter((t) => t.readyState === 'live');
       if (videoOnlyTracks.length > 0) {
         try {
@@ -1417,7 +1735,6 @@ export class LiveSessionRecorder {
         if (settled) return;
         settled = true;
         window.clearTimeout(fallbackTimer);
-        // Allow any trailing dataavailable event queued right after onstop to flush
         window.setTimeout(resolve, 90);
       };
       const fallbackTimer = window.setTimeout(done, 2200);
@@ -1473,6 +1790,12 @@ export class LiveSessionRecorder {
     if (this.canvasStream) {
       this.canvasStream.getTracks().forEach((t) => t.stop());
       this.canvasStream = null;
+    }
+    if (this.participants.size > 0) {
+      for (const tile of this.participants.values()) {
+        this.disposeVideo(tile.video);
+      }
+      this.participants.clear();
     }
     if (this.clonedTracks.length > 0) {
       this.clonedTracks.forEach((t) => {

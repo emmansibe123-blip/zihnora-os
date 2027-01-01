@@ -132,14 +132,12 @@ export const CommunityHomeView: React.FC<CommunityHomeViewProps> = ({
             </div>
           </div>
 
-          {/* 4-metric discipline summary strip */}
+          {/* 4-metric discipline summary — crisp hairline-divided grid */}
           <div
-            className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-2 gap-3 shrink-0 lg:w-80"
+            className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-2 rounded-2xl overflow-hidden border shrink-0 lg:w-80"
+            style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}
           >
-            <div
-              className="p-3.5 rounded-xl border"
-              style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}
-            >
+            <div className="p-3.5 border-b border-r sm:border-b-0 lg:border-b" style={{ borderColor: 'var(--fm-line)' }}>
               <div className="text-[11px] font-medium" style={{ color: 'var(--fm-muted)' }}>
                 {isBn ? 'আজকের ফোকাস' : 'Today Focus'}
               </div>
@@ -151,10 +149,7 @@ export const CommunityHomeView: React.FC<CommunityHomeViewProps> = ({
               </div>
             </div>
 
-            <div
-              className="p-3.5 rounded-xl border"
-              style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}
-            >
+            <div className="p-3.5 border-b sm:border-b-0 sm:border-r lg:border-b lg:border-r-0" style={{ borderColor: 'var(--fm-line)' }}>
               <div className="text-[11px] font-medium" style={{ color: 'var(--fm-muted)' }}>
                 {isBn ? 'অবদান স্কোর' : 'Contribution'}
               </div>
@@ -166,10 +161,7 @@ export const CommunityHomeView: React.FC<CommunityHomeViewProps> = ({
               </div>
             </div>
 
-            <div
-              className="p-3.5 rounded-xl border"
-              style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}
-            >
+            <div className="p-3.5 border-r" style={{ borderColor: 'var(--fm-line)' }}>
               <div className="text-[11px] font-medium" style={{ color: 'var(--fm-muted)' }}>
                 {isBn ? 'অমীমাংসিত প্রশ্ন' : 'Open Q&A'}
               </div>
@@ -181,10 +173,7 @@ export const CommunityHomeView: React.FC<CommunityHomeViewProps> = ({
               </div>
             </div>
 
-            <div
-              className="p-3.5 rounded-xl border"
-              style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}
-            >
+            <div className="p-3.5">
               <div className="text-[11px] font-medium" style={{ color: 'var(--fm-muted)' }}>
                 {isBn ? 'সক্রিয় চ্যালেঞ্জ' : 'Active Challenges'}
               </div>
@@ -373,14 +362,14 @@ export const CommunityHomeView: React.FC<CommunityHomeViewProps> = ({
                 {isBn ? 'সক্রিয় অংশগ্রহণের মাধ্যমে তালিকা তৈরি হচ্ছে।' : 'Contributors will appear here as scholars answer and share.'}
               </p>
             ) : (
-              <div className="space-y-2.5">
+              <div className="divide-y" style={{ borderColor: 'var(--fm-line)' }}>
                 {topHelpers.map((scholar, idx) => (
                   <button
                     key={scholar.uid}
                     type="button"
                     onClick={() => onOpenUserProfile(scholar)}
-                    className="w-full flex items-center justify-between gap-3 p-2.5 rounded-xl border text-left cursor-pointer transition-colors hover:opacity-90"
-                    style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}
+                    className="w-full flex items-center justify-between gap-3 py-2.5 first:pt-0.5 last:pb-0.5 px-1.5 -mx-1.5 rounded-lg text-left cursor-pointer transition-colors hover:bg-[var(--fm-surface-2)]"
+                    style={{ borderColor: 'var(--fm-line)' }}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span
@@ -424,7 +413,7 @@ export const CommunityHomeView: React.FC<CommunityHomeViewProps> = ({
                 {isBn ? 'সব দেখুন' : 'Explore'}
               </button>
             </div>
-            <div className="space-y-2">
+            <div className="divide-y" style={{ borderColor: 'var(--fm-line)' }}>
               {COMMUNITY_CHALLENGES.slice(0, 3).map((ch) => {
                 const prog = myProfile.challengeProgress?.[ch.id];
                 const pct = prog?.joined
@@ -435,14 +424,14 @@ export const CommunityHomeView: React.FC<CommunityHomeViewProps> = ({
                     key={ch.id}
                     type="button"
                     onClick={() => onNavigateSection('challenges')}
-                    className="w-full p-3 rounded-xl border text-left space-y-1.5 cursor-pointer hover:opacity-90"
-                    style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}
+                    className="w-full py-3 first:pt-1 last:pb-0.5 px-1.5 -mx-1.5 rounded-lg text-left space-y-2 cursor-pointer transition-colors hover:bg-[var(--fm-surface-2)]"
+                    style={{ borderColor: 'var(--fm-line)' }}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-bold truncate" style={{ color: 'var(--fm-text)' }}>
                         {isBn ? ch.titleBn : ch.titleEn}
                       </span>
-                      <span className="text-[11px] tabular-nums shrink-0" style={{ color: prog?.completed ? 'var(--fm-green)' : 'var(--fm-cyan)' }}>
+                      <span className="text-[11px] font-semibold tabular-nums shrink-0" style={{ color: prog?.completed ? 'var(--fm-green)' : 'var(--fm-cyan)' }}>
                         {prog?.completed
                           ? isBn ? 'সম্পন্ন' : 'Completed'
                           : prog?.joined
