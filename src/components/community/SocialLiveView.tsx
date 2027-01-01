@@ -932,6 +932,22 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
   const [justPostedToFeed, setJustPostedToFeed] = useState(false);
   const [recordingState, setRecordingState] = useState<'idle' | 'recording' | 'unavailable'>('idle');
   const [recordingError, setRecordingError] = useState<string | null>(null);
+  const [recordingBytes, setRecordingBytes] = useState(0);
+
+  // Poll live recorded byte size so host can confirm ultra-saver compression in real time
+  useEffect(() => {
+    if (recordingState !== 'recording') {
+      setRecordingBytes(0);
+      return;
+    }
+    const tick = () => {
+      const b = recorderRef.current?.getRecordedBytes() || 0;
+      setRecordingBytes(b);
+    };
+    tick();
+    const timer = window.setInterval(tick, 2000);
+    return () => window.clearInterval(timer);
+  }, [recordingState]);
 
   const activeLive = useMemo(
     () => lives.find((l) => l.id === activeLiveId) || null,
@@ -2021,7 +2037,7 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
             hostName: targetLive.hostName,
             topic: targetLive.topic,
             mode: actualMode,
-            quality: 'saver',
+            quality: 'ultra',
           });
           if (ok) {
             recorderRef.current = rec;
@@ -3418,15 +3434,16 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
                   )}
                   {isLiveNow && isHost && recordingState === 'recording' && (
                     <span
-                      className="px-2 py-0.5 rounded-md bg-red-950/90 border border-red-400/40 text-[10px] font-bold text-red-200 inline-flex items-center gap-1"
+                      className="px-2 py-0.5 rounded-md bg-red-950/90 border border-red-400/40 text-[10px] font-bold text-red-200 inline-flex items-center gap-1 tabular-nums"
                       title={
                         isBn
-                          ? 'সব বক্তার ভিডিও ও অডিও সেভার মোডে রেকর্ড হচ্ছে'
-                          : 'Recording all speakers in grid (data-saver bitrate)'
+                          ? 'আল্ট্রা সেভার মোডে (~০.৮ MB/মিনিট) সব বক্তার ভিডিও ও অডিও রেকর্ড হচ্ছে'
+                          : 'Recording all speakers in ultra-saver mode (~0.8 MB/min, 480x270 @ 8fps, VP9/mono Opus)'
                       }
                     >
                       <span className="w-1.5 h-1.5 rounded-full bg-red-400 animate-pulse" />
-                      REC{stageList.length > 1 ? ` · ${stageList.length} Grid` : ''}
+                      REC{stageList.length > 1 ? ` · ${stageList.length}` : ''}
+                      {recordingBytes > 0 ? ` · ${formatBytesCompact(recordingBytes)}` : ' · Ultra'}
                     </span>
                   )}
                   <span className="hidden sm:inline-flex px-2 py-0.5 rounded-md bg-white/5 border border-white/10 text-[10px] font-medium text-slate-300">

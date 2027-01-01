@@ -1224,7 +1224,8 @@ export class LiveSessionRecorder {
   private sessionTopic = '';
   private sessionMode: 'camera' | 'audio' | 'screen' = 'camera';
   private frameCount = 0;
-  private quality: 'saver' | 'standard' = 'saver';
+  private quality: 'ultra' | 'saver' | 'standard' = 'ultra';
+  private recordedBytes = 0;
   private stopped = false;
   private active = false;
   private lastError: string | null = null;
@@ -1233,22 +1234,55 @@ export class LiveSessionRecorder {
     return this.active && !this.stopped && this.recorder !== null && this.recorder.state !== 'inactive';
   }
 
+  public getRecordedBytes(): number {
+    return this.recordedBytes;
+  }
+
+  public getActiveMimeType(): string {
+    return this.mimeType;
+  }
+
   public getLastError(): string | null {
     return this.lastError;
   }
 
+  private getBitrateTarget(): { videoBps: number; audioBps: number; width: number; height: number; fps: number } {
+    if (this.quality === 'standard') {
+      return { videoBps: 280_000, audioBps: 40_000, width: 640, height: 360, fps: 15 };
+    }
+    if (this.quality === 'saver') {
+      return { videoBps: 140_000, audioBps: 24_000, width: 512, height: 288, fps: 10 };
+    }
+    // ultra (~0.8 MB/min: crisp 480x270 widescreen video + clear mono Opus voice)
+    return { videoBps: 90_000, audioBps: 20_000, width: 480, height: 270, fps: 8 };
+  }
+
   private buildRecorder(stream: MediaStream, preferredMime: string): MediaRecorder {
-    const videoBps = this.quality === 'standard' ? 380_000 : 210_000;
-    const audioBps = this.quality === 'standard' ? 56_000 : 40_000;
+    const { videoBps, audioBps } = this.getBitrateTarget();
+    const totalBps = videoBps + audioBps;
     const attempts: Array<MediaRecorderOptions | undefined> = [];
     if (preferredMime) {
       attempts.push({
         mimeType: preferredMime,
         videoBitsPerSecond: videoBps,
         audioBitsPerSecond: audioBps,
+        bitsPerSecond: totalBps,
+      });
+      attempts.push({
+        mimeType: preferredMime,
+        videoBitsPerSecond: videoBps,
+        audioBitsPerSecond: audioBps,
+      });
+      attempts.push({
+        mimeType: preferredMime,
+        bitsPerSecond: totalBps,
       });
       attempts.push({ mimeType: preferredMime });
     }
+    attempts.push({
+      videoBitsPerSecond: videoBps,
+      audioBitsPerSecond: audioBps,
+    });
     attempts.push(undefined);
 
     let lastErr: unknown = null;
@@ -1521,7 +1555,7 @@ export class LiveSessionRecorder {
     hostName: string;
     topic: string;
     mode: 'camera' | 'audio' | 'screen';
-    quality?: 'saver' | 'standard';
+    quality?: 'ultra' | 'saver' | 'standard';
   }): boolean {
     if (typeof MediaRecorder === 'undefined') {
       this.lastError = 'MediaRecorder is not supported in this browser.';
@@ -1529,6 +1563,7 @@ export class LiveSessionRecorder {
     }
     this.cleanupResources();
     this.chunks = [];
+    this.recordedBytes = 0;
     this.stopped = false;
     this.active = false;
     this.lastError = null;
@@ -1537,9 +1572,10 @@ export class LiveSessionRecorder {
     this.sessionTitle = opts.title || 'ZIHNORA Live';
     this.sessionTopic = opts.topic || '';
     this.sessionMode = opts.mode;
-    this.quality = opts.quality || 'saver';
+    this.quality = opts.quality || 'ultra';
     this.frameCount = 0;
 
+    const target = this.getBitrateTarget();
     const mixed = new MediaStream();
     this.mixedStream = mixed;
 
@@ -1556,12 +1592,12 @@ export class LiveSessionRecorder {
 
     if (typeof document !== 'undefined') {
       const canvas = document.createElement('canvas');
-      canvas.width = this.quality === 'standard' ? 640 : 576;
-      canvas.height = this.quality === 'standard' ? 360 : 324;
+      canvas.width = target.width;
+      canvas.height = target.height;
       const ctx = canvas.getContext('2d');
       if (ctx) {
         this.drawCompositeFrame(ctx, canvas.width, canvas.height);
-        const fps = this.quality === 'standard' ? 15 : 10;
+        const fps = target.fps;
         this.canvasTimer = window.setInterval(
           () => this.drawCompositeFrame(ctx, canvas.width, canvas.height),
           Math.round(1000 / fps)
@@ -1600,6 +1636,13 @@ export class LiveSessionRecorder {
           void actx.resume().catch(() => {});
         }
         const dest = actx.createMediaStreamDestination();
+        // Mono speech cuts audio payload in half with zero loss in voice clarity
+        try {
+          dest.channelCount = 1;
+          dest.channelCountMode = 'explicit';
+        } catch {
+          // ignore browsers with read-only channelCount
+        }
         this.audioDest = dest;
         if (opts.hostStream) {
           this.attachAudioStream(opts.hostStream);
@@ -1626,9 +1669,11 @@ export class LiveSessionRecorder {
       return false;
     }
 
+    // Prefer VP9 first (30-45% smaller than VP8 at identical bitrate/sharpness)
     const candidates = [
-      'video/webm;codecs=vp8,opus',
       'video/webm;codecs=vp9,opus',
+      'video/webm;codecs=vp8,opus',
+      'video/webm;codecs=vp9',
       'video/webm;codecs=vp8',
       'video/webm',
       'video/mp4',
@@ -1651,16 +1696,19 @@ export class LiveSessionRecorder {
       this.recorder = rec;
       this.mimeType = rec.mimeType || mimeHint || 'video/webm';
       this.chunks = [];
+      this.recordedBytes = 0;
       rec.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) {
           this.chunks.push(ev.data);
+          this.recordedBytes += ev.data.size;
         }
       };
       rec.onerror = (ev) => {
         console.warn('Live MediaRecorder runtime error:', ev);
       };
       try {
-        rec.start(1000);
+        // 4s timeslice cuts WebM cluster header overhead for longer compact recordings
+        rec.start(4000);
       } catch {
         rec.start();
       }
