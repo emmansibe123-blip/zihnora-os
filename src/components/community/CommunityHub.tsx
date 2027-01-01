@@ -520,7 +520,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
       if (document.visibilityState === 'visible') {
         void updateSocialPresence(fbUser);
       }
-    }, 300_000);
+    }, 900_000);
 
     return () => {
       window.clearInterval(hb);

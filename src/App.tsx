@@ -845,7 +845,7 @@ export default function App() {
     if (!isStudying) return;
     const hbId = window.setInterval(() => {
       if (document.visibilityState === 'visible') pushPresence(true);
-    }, 300_000);
+    }, 900_000);
     return () => window.clearInterval(hbId);
   }, [
     fbAuthReady,

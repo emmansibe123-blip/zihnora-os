@@ -56,6 +56,104 @@ const resolvedBlobCache = new Map<string, Blob>();
 const inFlightResolutions = new Map<string, Promise<string>>();
 const inFlightBlobResolutions = new Map<string, Promise<Blob | null>>();
 
+// Persistent browser-local IndexedDB cache so downloaded/uploaded media NEVER burns Firestore reads twice!
+const MEDIA_IDB_NAME = 'zihnora_media_cache_v1';
+const MEDIA_IDB_STORE = 'blobs';
+const MEDIA_IDB_MAX_ITEMS = 80;
+const MEDIA_IDB_MAX_SINGLE_BYTES = 20 * 1024 * 1024;
+let mediaIdbPromise: Promise<IDBDatabase | null> | null = null;
+
+function openMediaIdb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  if (mediaIdbPromise) return mediaIdbPromise;
+  mediaIdbPromise = new Promise<IDBDatabase | null>((resolve) => {
+    try {
+      const req = indexedDB.open(MEDIA_IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const dbInst = req.result;
+        if (!dbInst.objectStoreNames.contains(MEDIA_IDB_STORE)) {
+          const store = dbInst.createObjectStore(MEDIA_IDB_STORE, { keyPath: 'key' });
+          store.createIndex('savedAt', 'savedAt', { unique: false });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+      req.onblocked = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+  return mediaIdbPromise;
+}
+
+async function readMediaBlobFromIdb(key: string): Promise<Blob | null> {
+  const idb = await openMediaIdb();
+  if (!idb) return null;
+  return new Promise<Blob | null>((resolve) => {
+    try {
+      const tx = idb.transaction(MEDIA_IDB_STORE, 'readonly');
+      const store = tx.objectStore(MEDIA_IDB_STORE);
+      const req = store.get(key);
+      req.onsuccess = () => {
+        const rec = req.result as { blob?: Blob } | undefined;
+        resolve(rec?.blob instanceof Blob ? rec.blob : null);
+      };
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function writeMediaBlobToIdb(key: string, blob: Blob): Promise<void> {
+  if (blob.size <= 0 || blob.size > MEDIA_IDB_MAX_SINGLE_BYTES) return;
+  const idb = await openMediaIdb();
+  if (!idb) return;
+  try {
+    await new Promise<void>((resolve) => {
+      const tx = idb.transaction(MEDIA_IDB_STORE, 'readwrite');
+      const store = tx.objectStore(MEDIA_IDB_STORE);
+      store.put({ key, blob, size: blob.size, savedAt: Date.now() });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    });
+    // Trim oldest entries asynchronously to keep browser storage tidy
+    const tx2 = idb.transaction(MEDIA_IDB_STORE, 'readwrite');
+    const store2 = tx2.objectStore(MEDIA_IDB_STORE);
+    const countReq = store2.count();
+    countReq.onsuccess = () => {
+      const total = countReq.result || 0;
+      if (total <= MEDIA_IDB_MAX_ITEMS) return;
+      let toDelete = total - MEDIA_IDB_MAX_ITEMS;
+      const idx = store2.index('savedAt');
+      const cursorReq = idx.openCursor();
+      cursorReq.onsuccess = () => {
+        const cursor = cursorReq.result;
+        if (!cursor || toDelete <= 0) return;
+        cursor.delete();
+        toDelete -= 1;
+        cursor.continue();
+      };
+    };
+  } catch {
+    // Quota/private-mode safe no-op
+  }
+}
+
+async function hasMediaBlobInIdb(key: string): Promise<boolean> {
+  if (resolvedBlobCache.has(key) || resolvedUrlCache.has(key)) return true;
+  const b = await readMediaBlobFromIdb(key);
+  if (b) {
+    resolvedBlobCache.set(key, b);
+    if (!resolvedUrlCache.has(key)) {
+      resolvedUrlCache.set(key, URL.createObjectURL(b));
+    }
+    return true;
+  }
+  return false;
+}
+
 export interface UploadProgressDetail {
   pct: number;
   loadedBytes: number;
@@ -516,6 +614,7 @@ export async function uploadToChunkedFirestoreMedia(
   const mediaRef = `media:${cp.mediaId}`;
   resolvedUrlCache.set(mediaRef, localBlobUrl);
   resolvedBlobCache.set(mediaRef, blob);
+  void writeMediaBlobToIdb(mediaRef, blob);
   opts?.onProgress?.(100);
   opts?.onProgressDetail?.({
     pct: 100,
@@ -1055,6 +1154,16 @@ export async function resolveSocialMediaBlob(urlOrRef: string | undefined | null
     const mediaId = trimmed.slice('media:'.length);
     const work = (async () => {
       try {
+        // 1. Check persistent IndexedDB cache first -> ZERO Firestore reads on page refresh!
+        const idbBlob = await readMediaBlobFromIdb(trimmed);
+        if (idbBlob) {
+          resolvedBlobCache.set(trimmed, idbBlob);
+          if (!resolvedUrlCache.has(trimmed)) {
+            resolvedUrlCache.set(trimmed, URL.createObjectURL(idbBlob));
+          }
+          return idbBlob;
+        }
+
         const metaSnap = await getDoc(doc(db, 'socialMedia', mediaId));
         if (!metaSnap.exists()) return null;
         const meta = metaSnap.data();
@@ -1078,6 +1187,8 @@ export async function resolveSocialMediaBlob(urlOrRef: string | undefined | null
         if (!resolvedUrlCache.has(trimmed)) {
           resolvedUrlCache.set(trimmed, URL.createObjectURL(blob));
         }
+        // Save to IndexedDB so future loads cost 0 Firestore reads
+        void writeMediaBlobToIdb(trimmed, blob);
         return blob;
       } catch (err) {
         console.warn('Could not resolve social media blob:', mediaId, err);
@@ -1216,23 +1327,110 @@ export const SocialMediaVideo: React.FC<SocialMediaVideoProps> = ({
   loop = false,
   muted = false,
 }) => {
-  const resolved = useResolvedMediaUrl(src);
+  const isChunkedMedia = Boolean(src && /^media:[a-zA-Z0-9_-]+$/.test(src.trim()));
+  const alreadyCached = Boolean(src && (resolvedUrlCache.has(src.trim()) || !isChunkedMedia));
+  // Tap-to-load Firestore chunked videos when not autoPlay -> stops Feed from downloading 5-16 MB per video on mount!
+  const [activated, setActivated] = useState<boolean>(autoPlay || alreadyCached);
+  const [userClicked, setUserClicked] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!src) {
+      setActivated(false);
+      setUserClicked(false);
+      return;
+    }
+    const key = src.trim();
+    if (autoPlay || !/^media:[a-zA-Z0-9_-]+$/.test(key) || resolvedUrlCache.has(key)) {
+      setActivated(true);
+      return;
+    }
+    setActivated(false);
+    setUserClicked(false);
+    // Warm from local IndexedDB (0 Firestore reads!) if already watched before
+    void hasMediaBlobInIdb(key).then((found) => {
+      if (!cancelled && found) {
+        setActivated(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [src, autoPlay]);
+
+  const resolved = useResolvedMediaUrl(activated ? src : null);
   const resolvedThumb = useResolvedMediaUrl(thumbSrc);
   if (!src) return null;
+
+  if (!activated) {
+    return React.createElement(
+      'button',
+      {
+        type: 'button',
+        onClick: (e: React.MouseEvent) => {
+          e.stopPropagation();
+          setUserClicked(true);
+          setActivated(true);
+        },
+        className: `relative flex items-center justify-center overflow-hidden bg-slate-950 cursor-pointer group ${className}`,
+        'aria-label': 'Play video',
+      },
+      resolvedThumb
+        ? React.createElement('img', {
+            src: resolvedThumb,
+            alt: 'Video thumbnail',
+            loading: 'lazy',
+            className: 'w-full h-full object-cover opacity-90 group-hover:opacity-100 transition-opacity',
+          })
+        : React.createElement('div', {
+            className: 'w-full h-full min-h-[180px] bg-slate-900',
+          }),
+      React.createElement(
+        'div',
+        {
+          className:
+            'absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-black/30 group-hover:bg-black/20 transition-colors',
+        },
+        React.createElement(
+          'span',
+          {
+            className:
+              'w-12 h-12 rounded-full bg-indigo-600/95 text-white flex items-center justify-center shadow-lg text-lg pl-0.5',
+          },
+          '▶'
+        ),
+        React.createElement(
+          'span',
+          {
+            className:
+              'px-2 py-0.5 rounded-md bg-black/70 text-[11px] font-semibold text-white',
+          },
+          'Tap to load & play'
+        )
+      )
+    );
+  }
 
   if (!resolved) {
     return React.createElement(
       'div',
       {
-        className: `flex items-center justify-center bg-[var(--fm-surface-2)] text-xs text-[var(--fm-text-3)] ${className}`,
+        className: `relative flex items-center justify-center overflow-hidden bg-[var(--fm-surface-2)] text-xs text-[var(--fm-muted)] ${className}`,
       },
       resolvedThumb
         ? React.createElement('img', {
             src: resolvedThumb,
             alt: 'Video preview',
-            className: 'w-full h-full object-cover opacity-70',
+            className: 'w-full h-full object-cover opacity-50',
           })
-        : 'Loading video...'
+        : null,
+      React.createElement(
+        'span',
+        {
+          className: 'absolute px-2.5 py-1 rounded-lg bg-black/75 text-white text-xs font-semibold',
+        },
+        'Loading video...'
+      )
     );
   }
 
@@ -1240,7 +1438,7 @@ export const SocialMediaVideo: React.FC<SocialMediaVideoProps> = ({
     src: resolved,
     poster: resolvedThumb || undefined,
     controls,
-    autoPlay,
+    autoPlay: autoPlay || userClicked,
     loop,
     muted,
     playsInline: true,
