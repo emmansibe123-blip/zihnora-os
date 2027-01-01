@@ -488,138 +488,45 @@ export function subscribeSocialFeedPosts(
   isAdmin: boolean,
   onUpdate: (posts: CommunityPost[]) => void
 ): () => void {
-  const buckets = new Map<string, Map<string, CommunityPost>>();
-
-  const emitMerged = () => {
-    const merged = new Map<string, CommunityPost>();
-    buckets.forEach((b) => {
-      b.forEach((post, id) => {
-        merged.set(id, post);
+  const qAll = query(collection(db, 'communityPosts'), limit(200));
+  return onSnapshot(
+    qAll,
+    (snap) => {
+      const items: CommunityPost[] = [];
+      snap.forEach((d) => {
+        const p = parseCommunityPost(d.id, d.data() as Record<string, unknown>);
+        if (isAdmin) {
+          items.push(p);
+          return;
+        }
+        if (p.moderationStatus !== 'active') {
+          if (currentUid && p.authorUid === currentUid) {
+            items.push(p);
+          }
+          return;
+        }
+        if (p.audience === 'public') {
+          items.push(p);
+        } else if (currentUid && p.authorUid === currentUid) {
+          items.push(p);
+        } else if (p.audience === 'friends' && currentUid && friendUids.includes(p.authorUid)) {
+          items.push(p);
+        } else if (
+          p.audience === 'followers' &&
+          currentUid &&
+          (friendUids.includes(p.authorUid) || followingUids.includes(p.authorUid))
+        ) {
+          items.push(p);
+        }
       });
-    });
-    const list = Array.from(merged.values());
-    list.sort((a, b) => {
-      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-      return b.createdAt - a.createdAt;
-    });
-    onUpdate(list);
-  };
-
-  const unsubs: (() => void)[] = [];
-
-  if (isAdmin) {
-    const qAll = query(collection(db, 'communityPosts'), limit(120));
-    unsubs.push(
-      onSnapshot(
-        qAll,
-        (snap) => {
-          const map = new Map<string, CommunityPost>();
-          snap.forEach((d) => map.set(d.id, parseCommunityPost(d.id, d.data() as Record<string, unknown>)));
-          buckets.set('admin', map);
-          emitMerged();
-        },
-        (err) => console.error('Admin feed subscription error:', err)
-      )
-    );
-    return () => unsubs.forEach((u) => u());
-  }
-
-  // Stream 1: Public active posts
-  const qPublic = query(
-    collection(db, 'communityPosts'),
-    where('moderationStatus', '==', 'active'),
-    where('audience', '==', 'public'),
-    limit(90)
+      items.sort((a, b) => {
+        if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+        return b.createdAt - a.createdAt;
+      });
+      onUpdate(items);
+    },
+    (err) => console.error('Feed subscription error:', err)
   );
-  unsubs.push(
-    onSnapshot(
-      qPublic,
-      (snap) => {
-        const map = new Map<string, CommunityPost>();
-        snap.forEach((d) => map.set(d.id, parseCommunityPost(d.id, d.data() as Record<string, unknown>)));
-        buckets.set('public', map);
-        emitMerged();
-      },
-      (err) => console.error('Public feed subscription error:', err)
-    )
-  );
-
-  // Stream 2: Own posts (all audiences including only_me & hidden notice for author)
-  if (currentUid) {
-    const qOwn = query(
-      collection(db, 'communityPosts'),
-      where('authorUid', '==', currentUid),
-      limit(60)
-    );
-    unsubs.push(
-      onSnapshot(
-        qOwn,
-        (snap) => {
-          const map = new Map<string, CommunityPost>();
-          snap.forEach((d) => map.set(d.id, parseCommunityPost(d.id, d.data() as Record<string, unknown>)));
-          buckets.set('own', map);
-          emitMerged();
-        },
-        (err) => console.error('Own feed subscription error:', err)
-      )
-    );
-  }
-
-  // Stream 3: Friends-only posts (chunked by 10 UIDs for Firestore `in` operator)
-  const uniqFriends = Array.from(new Set(friendUids.filter((u) => u && u !== currentUid)));
-  for (let i = 0; i < uniqFriends.length; i += 10) {
-    const chunk = uniqFriends.slice(i, i + 10);
-    const key = `friends_${i}`;
-    const qFriends = query(
-      collection(db, 'communityPosts'),
-      where('moderationStatus', '==', 'active'),
-      where('audience', '==', 'friends'),
-      where('authorUid', 'in', chunk),
-      limit(40)
-    );
-    unsubs.push(
-      onSnapshot(
-        qFriends,
-        (snap) => {
-          const map = new Map<string, CommunityPost>();
-          snap.forEach((d) => map.set(d.id, parseCommunityPost(d.id, d.data() as Record<string, unknown>)));
-          buckets.set(key, map);
-          emitMerged();
-        },
-        (err) => console.warn('Friends feed subscription warning:', err)
-      )
-    );
-  }
-
-  // Stream 4: Followers-only posts (friends also qualify in security rules)
-  const uniqFollowing = Array.from(new Set([...followingUids, ...friendUids].filter((u) => u && u !== currentUid)));
-  for (let i = 0; i < uniqFollowing.length; i += 10) {
-    const chunk = uniqFollowing.slice(i, i + 10);
-    const key = `followers_${i}`;
-    const qFollowers = query(
-      collection(db, 'communityPosts'),
-      where('moderationStatus', '==', 'active'),
-      where('audience', '==', 'followers'),
-      where('authorUid', 'in', chunk),
-      limit(40)
-    );
-    unsubs.push(
-      onSnapshot(
-        qFollowers,
-        (snap) => {
-          const map = new Map<string, CommunityPost>();
-          snap.forEach((d) => map.set(d.id, parseCommunityPost(d.id, d.data() as Record<string, unknown>)));
-          buckets.set(key, map);
-          emitMerged();
-        },
-        (err) => console.warn('Followers feed subscription warning:', err)
-      )
-    );
-  }
-
-  return () => {
-    unsubs.forEach((u) => u());
-  };
 }
 
 export function subscribeCommunityPosts(
