@@ -11,15 +11,30 @@ export const FloatingScroller: React.FC<FloatingScrollerProps> = ({ language }) 
   const isBn = language === 'bn';
 
   useEffect(() => {
+    const getMainEl = () => document.getElementById('zihnora-main-scroll');
     const handleScroll = () => {
-      setVisible(window.scrollY > 220);
+      const mainEl = getMainEl();
+      const top = Math.max(window.scrollY || 0, mainEl ? mainEl.scrollTop : 0);
+      setVisible(top > 220);
     };
+    const mainEl = getMainEl();
     window.addEventListener('scroll', handleScroll, { passive: true });
-    return () => window.removeEventListener('scroll', handleScroll);
+    mainEl?.addEventListener('scroll', handleScroll, { passive: true });
+    handleScroll();
+    return () => {
+      window.removeEventListener('scroll', handleScroll);
+      mainEl?.removeEventListener('scroll', handleScroll);
+    };
   }, []);
 
   const scrollToTop = () => {
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    const mainEl = document.getElementById('zihnora-main-scroll');
+    if (mainEl && mainEl.scrollTop > 0) {
+      mainEl.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    if (window.scrollY > 0) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
   };
 
   if (!visible) return null;

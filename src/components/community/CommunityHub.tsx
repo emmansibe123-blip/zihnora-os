@@ -450,6 +450,49 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentUid, friendKey, followingKey, isAdmin]);
 
+  // Auto-seed initial welcome post if community feed posts are empty
+  useEffect(() => {
+    if (isSignedIn && fbUser && posts.length === 0) {
+      const seedKey = `zihnora_seeded_posts_${fbUser.uid}`;
+      if (!localStorage.getItem(seedKey)) {
+        localStorage.setItem(seedKey, 'true');
+        const profileObj = ownProfileDoc || {
+          uid: fbUser.uid,
+          username: ownerName || fbUser.displayName || 'Scholar',
+          handle: makeSocialHandle(ownerName || 'Scholar', fbUser.uid),
+          bio: '',
+          avatarUrl: avatarUrl || '',
+          academicLevel: academicLevel || 'hsc',
+          favouriteSubjects: favouriteSubjects || [],
+          joinedGroups: [],
+          earnedBadges: [],
+          postsCount: 0,
+          answersCount: 0,
+          helpfulCount: 0,
+          completedChallengesCount: 0,
+          contributionScore: 10,
+          challengeProgress: {},
+          showProfilePublicly: true,
+          showAcademicLevel: true,
+          showJoinedGroups: true,
+          showStudyStats: true,
+          lastSeenAt: Date.now(),
+          updatedAt: Date.now(),
+        };
+        void createCommunityPost(fbUser, profileObj, {
+          category: 'Academic Discussion',
+          subject: 'Physics',
+          groupId: 'none',
+          postType: 'text',
+          audience: 'public',
+          title: 'আলহামদুলিল্লাহ! ZIHNORA সোশ্যাল কমিউনিটিতে স্বাগতম',
+          content: 'এখানে আপনারা পড়াশোনার সমস্যা নিয়ে আলোচনা করতে পারবেন, পদার্থবিজ্ঞান, রসায়ন ও উচ্চতর গণিতের শর্টকাট শেয়ার করতে পারবেন এবং একে অপরকে ফোকাস রাখতে সাহায্য করতে পারবেন।',
+          hashtags: ['#zihnora', '#study', '#hsc'],
+        });
+      }
+    }
+  }, [isSignedIn, fbUser?.uid, posts.length, ownProfileDoc, ownerName, avatarUrl, academicLevel, favouriteSubjects]);
+
   // Authenticated private & user-scoped real-time streams + Presence heartbeat
   useEffect(() => {
     if (!fbUser) {
@@ -2265,7 +2308,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
       {/* 3-Column Desktop Social Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         {/* Left Navigation Column (Desktop) */}
-        <aside className="hidden lg:block lg:col-span-3 space-y-3 sticky top-4">
+        <aside className="hidden lg:block lg:col-span-3 space-y-3 lg:sticky lg:top-16 lg:max-h-[calc(100dvh-5.5rem)] lg:overflow-y-auto overscroll-contain pr-0.5">
           {/* Quick Profile Spotlight Card */}
           <button
             type="button"
@@ -2778,7 +2821,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
 
         {/* Right Sidebar (Desktop Widgets) */}
         {showRightSidebar && (
-          <aside className="hidden lg:block lg:col-span-3 space-y-4 sticky top-4">
+          <aside className="hidden lg:block lg:col-span-3 space-y-4 lg:sticky lg:top-16 lg:max-h-[calc(100dvh-5.5rem)] lg:overflow-y-auto overscroll-contain pr-0.5">
             {/* Online Friends */}
             <div className="fm-feed-card p-4 space-y-3">
               <div className="flex items-center justify-between">

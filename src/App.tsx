@@ -230,6 +230,16 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
   const [remainingSeconds, setRemainingSeconds] = useState<number>(0);
+
+  useEffect(() => {
+    const mainEl = document.getElementById('zihnora-main-scroll');
+    if (mainEl) {
+      mainEl.scrollTo({ top: 0 });
+    }
+    if (window.scrollY > 0) {
+      window.scrollTo({ top: 0 });
+    }
+  }, [activeNav]);
   const [adhanBanner, setAdhanBanner] = useState<string | null>(null);
   const [salahDeepTarget, setSalahDeepTarget] = useState<{
     tab: SalahTab;
@@ -1993,7 +2003,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col md:flex-row relative">
+    <div className="min-h-screen md:h-dvh flex flex-col md:flex-row relative md:overflow-hidden">
       <BackgroundEffects
         themeId={state.settings.theme}
         enabled={state.settings.bgAnimationEnabled !== false && state.settings.animationsEnabled !== false}
@@ -2230,7 +2240,10 @@ export default function App() {
         onCloseDesktop={() => setDesktopSidebarOpen(false)}
       />
 
-      <div className="relative z-10 flex-1 min-w-0 flex flex-col">
+      <div
+        id="zihnora-main-scroll"
+        className="relative z-10 flex-1 min-w-0 flex flex-col md:h-dvh md:overflow-y-auto md:overflow-x-hidden md:overscroll-contain"
+      >
         {/* Desktop Top Utility Bar (always accessible for Sidebar toggle, Calculator, Theme Studio & Notifications) */}
         <div
           className="no-print hidden md:flex items-center justify-between gap-3 px-6 py-2.5 border-b backdrop-blur-md sticky top-0 z-20"

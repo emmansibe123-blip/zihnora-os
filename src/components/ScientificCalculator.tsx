@@ -1,13 +1,32 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   Atom,
+  ArrowLeft,
+  ArrowUp,
   Binary,
+  BookOpen,
+  Braces,
   Calculator as CalcIcon,
   Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  ChevronsDown,
+  ChevronsUp,
   Copy,
+  CornerDownLeft,
+  Delete,
+  FunctionSquare,
   History,
+  Home,
+  Keyboard,
+  Menu,
+  MoreHorizontal,
+  RefreshCw,
   Sigma,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -23,10 +42,18 @@ interface CalcHistoryItem {
   id: string;
   expression: string;
   result: string;
+  numericValue?: number;
   timestamp: number;
 }
 
-type CalcTab = 'sci' | 'base' | 'solver' | 'constants';
+type CalcTab = 'sci' | 'base' | 'solver' | 'ai' | 'constants';
+type DisplayFormat = 'dec' | 'frac' | 'sci';
+type VarKey = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'x' | 'y' | 'z';
+
+const VAR_KEYS: VarKey[] = ['A', 'B', 'C', 'D', 'E', 'F', 'x', 'y', 'z'];
+const VARS_STORAGE_KEY = 'zihnora_calc_vars_v2';
+const FNS_STORAGE_KEY = 'zihnora_calc_fns_v2';
+const HISTORY_STORAGE_KEY = 'zihnora_calc_history';
 
 // Safe zero-eval Shunting-Yard + RPN math expression evaluator
 function factorial(n: number): number {
@@ -43,12 +70,56 @@ type Token =
   | { type: 'op'; value: string }
   | { type: 'paren'; value: '(' | ')' };
 
-function tokenizeMath(expr: string, xVar?: number): Token[] {
+function resolveVariableValue(
+  lower: string,
+  xVar?: number,
+  extraVars?: Partial<Record<string, number>>
+): number | undefined {
+  if (lower === 'x' && typeof xVar === 'number') return xVar;
+  if (!extraVars) return undefined;
+  if (lower in extraVars && typeof extraVars[lower] === 'number') return extraVars[lower];
+  const upper = lower.toUpperCase();
+  if (upper in extraVars && typeof extraVars[upper] === 'number') return extraVars[upper];
+  return undefined;
+}
+
+const KNOWN_FUNCS = new Set([
+  'sin',
+  'cos',
+  'tan',
+  'asin',
+  'acos',
+  'atan',
+  'sinh',
+  'cosh',
+  'tanh',
+  'log',
+  'ln',
+  'sqrt',
+  'cbrt',
+  'abs',
+  'sqr',
+  'exp',
+  'fact',
+  'f',
+  'g',
+]);
+
+function tokenizeMath(
+  expr: string,
+  xVar?: number,
+  extraVars?: Partial<Record<string, number>>
+): Token[] {
   const s = expr
+    .replace(/×10\^/g, '*10^')
+    .replace(/×10ⁿ/g, '*10^')
     .replace(/×/g, '*')
     .replace(/÷/g, '/')
     .replace(/−/g, '-')
     .replace(/π/g, 'pi')
+    .replace(/√/g, 'sqrt')
+    .replace(/∛/g, 'cbrt')
+    .replace(/Ans/gi, 'ans')
     .trim();
 
   const tokens: Token[] = [];
@@ -79,23 +150,34 @@ function tokenizeMath(expr: string, xVar?: number): Token[] {
       continue;
     }
 
-    // Identifiers (functions / constants / x / mod)
+    // Identifiers (functions / constants / variables / mod)
     if (/[a-zA-Z_]/.test(ch)) {
       let id = '';
       while (i < s.length && /[a-zA-Z0-9_]/.test(s[i])) {
         id += s[i++];
       }
       const lower = id.toLowerCase();
+      // Peek next non-space char to see if this is a function call f(...) or g(...)
+      let j = i;
+      while (j < s.length && /\s/.test(s[j])) j++;
+      const followedByParen = s[j] === '(';
+
       if (lower === 'pi') {
         tokens.push({ type: 'num', value: Math.PI });
-      } else if (lower === 'e') {
-        tokens.push({ type: 'num', value: Math.E });
+      } else if (lower === 'e' && !followedByParen) {
+        const varE = resolveVariableValue('e', xVar, extraVars);
+        tokens.push({ type: 'num', value: typeof varE === 'number' ? varE : Math.E });
       } else if (lower === 'mod') {
         tokens.push({ type: 'op', value: '%' });
-      } else if (lower === 'x' && typeof xVar === 'number') {
-        tokens.push({ type: 'num', value: xVar });
-      } else {
+      } else if (KNOWN_FUNCS.has(lower) && (followedByParen || (lower !== 'f' && lower !== 'g'))) {
         tokens.push({ type: 'ident', value: lower });
+      } else {
+        const varVal = resolveVariableValue(lower, xVar, extraVars);
+        if (typeof varVal === 'number' && Number.isFinite(varVal)) {
+          tokens.push({ type: 'num', value: varVal });
+        } else {
+          tokens.push({ type: 'ident', value: lower });
+        }
       }
       continue;
     }
@@ -109,7 +191,6 @@ function tokenizeMath(expr: string, xVar?: number): Token[] {
     if ('+-*/^%!'.includes(ch)) {
       const prev = tokens[tokens.length - 1];
       if (ch === '%') {
-        // Peek next non-space char to decide postfix percentage (x/100) vs binary modulo
         let j = i + 1;
         while (j < s.length && /\s/.test(s[j])) j++;
         const nextCh = s[j];
@@ -118,7 +199,7 @@ function tokenizeMath(expr: string, xVar?: number): Token[] {
           (prev.type === 'num' ||
             (prev.type === 'paren' && prev.value === ')') ||
             (prev.type === 'op' && (prev.value === '!' || prev.value === 'pct')));
-        const nextStartsVal = nextCh && (/[0-9.a-zA-Z_(π]/.test(nextCh));
+        const nextStartsVal = nextCh && /[0-9.a-zA-Z_(π]/.test(nextCh);
         if (prevIsVal && !nextStartsVal) {
           tokens.push({ type: 'op', value: 'pct' });
           i++;
@@ -126,7 +207,6 @@ function tokenizeMath(expr: string, xVar?: number): Token[] {
         }
       }
 
-      // Handle unary + / -
       const isUnary =
         (ch === '-' || ch === '+') &&
         (!prev ||
@@ -147,7 +227,7 @@ function tokenizeMath(expr: string, xVar?: number): Token[] {
     throw new Error('SYNTAX_ERROR');
   }
 
-  // Insert implicit multiplication (e.g., 2pi, 2(x), (2)(3), 3sin(x))
+  // Insert implicit multiplication (e.g., 2pi, 2(x), 3sin(30), 2A)
   const out: Token[] = [];
   for (let idx = 0; idx < tokens.length; idx++) {
     const cur = tokens[idx];
@@ -184,12 +264,21 @@ const PRECEDENCE: Record<string, number> = {
 
 const RIGHT_ASSOC = new Set(['^', 'neg']);
 
+export interface CalcFnDefs {
+  f?: string;
+  g?: string;
+}
+
 export function evaluateSafeMathExpression(
   expr: string,
   angleMode: 'DEG' | 'RAD' = 'RAD',
-  xVar?: number
+  xVar?: number,
+  extraVars?: Partial<Record<string, number>>,
+  fnDefs?: CalcFnDefs,
+  depth = 0
 ): number {
-  const tokens = tokenizeMath(expr, xVar);
+  if (depth > 4) throw new Error('DOMAIN_ERROR');
+  const tokens = tokenizeMath(expr, xVar, extraVars);
   if (tokens.length === 0) return 0;
 
   const output: Array<Token> = [];
@@ -224,7 +313,10 @@ export function evaluateSafeMathExpression(
       if (tok.value === '(') {
         ops.push(tok);
       } else {
-        while (ops.length > 0 && !(ops[ops.length - 1].type === 'paren' && ops[ops.length - 1].value === '(')) {
+        while (
+          ops.length > 0 &&
+          !(ops[ops.length - 1].type === 'paren' && ops[ops.length - 1].value === '(')
+        ) {
           output.push(ops.pop()!);
         }
         if (ops.length === 0) throw new Error('SYNTAX_ERROR');
@@ -327,6 +419,20 @@ export function evaluateSafeMathExpression(
           stack.push(val);
           break;
         }
+        case 'f': {
+          if (!fnDefs?.f?.trim()) throw new Error('SYNTAX_ERROR');
+          stack.push(
+            evaluateSafeMathExpression(fnDefs.f.trim(), angleMode, v, extraVars, fnDefs, depth + 1)
+          );
+          break;
+        }
+        case 'g': {
+          if (!fnDefs?.g?.trim()) throw new Error('SYNTAX_ERROR');
+          stack.push(
+            evaluateSafeMathExpression(fnDefs.g.trim(), angleMode, v, extraVars, fnDefs, depth + 1)
+          );
+          break;
+        }
         default: throw new Error('SYNTAX_ERROR');
       }
     }
@@ -343,6 +449,65 @@ function formatNumResult(n: number): string {
   if (Math.abs(n) < 1e-12) return '0';
   return Number.isInteger(n) ? String(n) : Number(n.toPrecision(10)).toString();
 }
+
+function toFractionString(val: number): string {
+  if (!Number.isFinite(val)) return 'Error';
+  if (Number.isInteger(val)) return String(val);
+  const sign = val < 0 ? '-' : '';
+  const absVal = Math.abs(val);
+  if (absVal > 1e6 || absVal < 1e-6) return formatScientific(val);
+
+  const tol = 1e-9;
+  let h1 = 1;
+  let h2 = 0;
+  let k1 = 0;
+  let k2 = 1;
+  let b = absVal;
+  let iter = 0;
+  do {
+    const a = Math.floor(b);
+    let aux = h1;
+    h1 = a * h1 + h2;
+    h2 = aux;
+    aux = k1;
+    k1 = a * k1 + k2;
+    k2 = aux;
+    if (Math.abs(b - a) < 1e-12) break;
+    b = 1 / (b - a);
+    iter++;
+  } while (iter < 24 && Math.abs(absVal - h1 / k1) > absVal * tol && k1 <= 10000);
+
+  if (k1 > 10000 || k1 === 0) return formatNumResult(val);
+  if (k1 === 1) return `${sign}${h1}`;
+  return `${sign}${h1}/${k1}`;
+}
+
+function formatScientific(val: number): string {
+  if (!Number.isFinite(val)) return 'Error';
+  if (val === 0) return '0';
+  const exp = Math.floor(Math.log10(Math.abs(val)));
+  const mant = val / Math.pow(10, exp);
+  return `${Number(mant.toPrecision(7))} ×10^${exp}`;
+}
+
+function formatByMode(val: number, fmt: DisplayFormat): string {
+  if (!Number.isFinite(val)) return 'Error';
+  if (fmt === 'frac') return toFractionString(val);
+  if (fmt === 'sci') return formatScientific(val);
+  return formatNumResult(val);
+}
+
+const DEFAULT_VARS: Record<VarKey, number> = {
+  A: 0,
+  B: 0,
+  C: 0,
+  D: 0,
+  E: 0,
+  F: 0,
+  x: 0,
+  y: 0,
+  z: 0,
+};
 
 const SCIENCE_CONSTANTS = [
   { symbol: 'c', nameEn: 'Speed of light', nameBn: 'আলোর বেগ', value: '2.99792458e8', unit: 'm/s' },
@@ -364,22 +529,54 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
 }) => {
   const isBn = language === 'bn';
   const [tab, setTab] = useState<CalcTab>('sci');
-  const [calcMode, setCalcMode] = useState<'standard' | 'sci'>('sci');
+  const [mobilePanel, setMobilePanel] = useState<'calc' | 'history' | 'vars'>('calc');
   const [exprInput, setExprInput] = useState('');
-  const [display, setDisplay] = useState('0');
+  const [cursorPos, setCursorPos] = useState(0);
+  const [lastNumeric, setLastNumeric] = useState<number>(0);
+  const [displayFormat, setDisplayFormat] = useState<DisplayFormat>('dec');
+  const [hasEvaluated, setHasEvaluated] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [angleMode, setAngleMode] = useState<'DEG' | 'RAD'>('DEG');
-  const [memory, setMemory] = useState<number>(0);
-  const [hasMemory, setHasMemory] = useState(false);
-  const [lastAns, setLastAns] = useState<string>('0');
-  const [showHistory, setShowHistory] = useState(false);
+  const [isShift, setIsShift] = useState(false);
+  const [isStandby, setIsStandby] = useState(false);
+  const [storeMode, setStoreMode] = useState(false);
+  const [popover, setPopover] = useState<'none' | 'catalog' | 'tools' | 'settings'>('none');
   const [copied, setCopied] = useState(false);
-  const [isSecond, setIsSecond] = useState(false);
   const [historyCursor, setHistoryCursor] = useState<number>(-1);
+  const [lastAns, setLastAns] = useState<string>('0');
+  const exprInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [variables, setVariables] = useState<Record<VarKey, number>>(() => {
+    try {
+      const raw = localStorage.getItem(VARS_STORAGE_KEY);
+      if (!raw) return { ...DEFAULT_VARS };
+      const parsed = JSON.parse(raw) as Partial<Record<VarKey, number>>;
+      const merged = { ...DEFAULT_VARS };
+      for (const k of VAR_KEYS) {
+        if (typeof parsed[k] === 'number' && Number.isFinite(parsed[k])) {
+          merged[k] = parsed[k] as number;
+        }
+      }
+      return merged;
+    } catch {
+      return { ...DEFAULT_VARS };
+    }
+  });
+
+  const [fnDefs, setFnDefs] = useState<{ f: string; g: string }>(() => {
+    try {
+      const raw = localStorage.getItem(FNS_STORAGE_KEY);
+      if (!raw) return { f: '', g: '' };
+      const parsed = JSON.parse(raw) as { f?: string; g?: string };
+      return { f: String(parsed.f || ''), g: String(parsed.g || '') };
+    } catch {
+      return { f: '', g: '' };
+    }
+  });
 
   const [history, setHistory] = useState<CalcHistoryItem[]>(() => {
     try {
-      const raw = localStorage.getItem('zihnora_calc_history');
+      const raw = localStorage.getItem(HISTORY_STORAGE_KEY);
       if (!raw) return [];
       const parsed = JSON.parse(raw);
       if (!Array.isArray(parsed)) return [];
@@ -394,7 +591,7 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
                 typeof item.result === 'string'
             )
         )
-        .slice(0, 30);
+        .slice(0, 40);
     } catch {
       return [];
     }
@@ -416,139 +613,282 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
   const [integB, setIntegB] = useState('3');
   const [statsInput, setStatsInput] = useState('82, 88, 91, 76, 94');
 
+  // AI Solver state
+  const [aiQuery, setAiQuery] = useState('');
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiResult, setAiResult] = useState('');
+
   useEffect(() => {
     try {
-      localStorage.setItem('zihnora_calc_history', JSON.stringify(history.slice(0, 30)));
+      localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(history.slice(0, 40)));
     } catch {
       // ignore
     }
   }, [history]);
 
-  const mapEvalError = (err: unknown): string => {
-    const code = err instanceof Error ? err.message : '';
-    if (code === 'DIV_ZERO') {
-      return isBn ? '০ দিয়ে ভাগ করা যায় না' : 'Cannot divide by zero';
+  useEffect(() => {
+    try {
+      localStorage.setItem(VARS_STORAGE_KEY, JSON.stringify(variables));
+    } catch {
+      // ignore
     }
-    if (code === 'DOMAIN_ERROR') {
-      return isBn ? 'গাণিতিক ডোমেইন ত্রুটি' : 'Math domain error';
+  }, [variables]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(FNS_STORAGE_KEY, JSON.stringify(fnDefs));
+    } catch {
+      // ignore
     }
-    return isBn ? 'ভুল গাণিতিক প্রকাশ' : 'Invalid syntax';
+  }, [fnDefs]);
+
+  const evalVarsMap = useMemo<Record<string, number>>(
+    () => ({
+      A: variables.A,
+      B: variables.B,
+      C: variables.C,
+      D: variables.D,
+      E: variables.E,
+      F: variables.F,
+      x: variables.x,
+      y: variables.y,
+      z: variables.z,
+      a: variables.A,
+      b: variables.B,
+      c: variables.C,
+      d: variables.D,
+      f: variables.F,
+      ans: Number.isFinite(Number(lastAns)) ? Number(lastAns) : 0,
+    }),
+    [variables, lastAns]
+  );
+
+  const formattedResult = useMemo(() => {
+    if (errorMsg) return 'Error';
+    return formatByMode(lastNumeric, displayFormat);
+  }, [lastNumeric, displayFormat, errorMsg]);
+
+  const insertAtCursor = (tok: string, cursorOffset = tok.length) => {
+    setIsStandby(false);
+    setErrorMsg(null);
+    setPopover('none');
+    if (storeMode && VAR_KEYS.includes(tok as VarKey)) {
+      const k = tok as VarKey;
+      const valToStore = Number.isFinite(lastNumeric) ? lastNumeric : 0;
+      setVariables((prev) => ({ ...prev, [k]: valToStore }));
+      setStoreMode(false);
+      setIsShift(false);
+      return;
+    }
+    setExprInput((prev) => {
+      const base = prev === 'Error' ? '' : prev;
+      const pos = Math.max(0, Math.min(cursorPos, base.length));
+      const next = base.slice(0, pos) + tok + base.slice(pos);
+      setCursorPos(pos + cursorOffset);
+      return next;
+    });
+    setHasEvaluated(false);
+    setIsShift(false);
   };
 
-  const appendToken = (tok: string) => {
+  const handleBackspace = () => {
+    setIsStandby(false);
     setErrorMsg(null);
-    setExprInput((prev) => (prev === 'Error' ? tok : prev + tok));
+    if (isShift) {
+      // SHIFT + Backspace (INS) focuses input for direct mid-expression insertion
+      exprInputRef.current?.focus();
+      setIsShift(false);
+      return;
+    }
+    setExprInput((prev) => {
+      if (!prev) return prev;
+      const pos = Math.max(0, Math.min(cursorPos, prev.length));
+      if (pos === 0) return prev;
+      const next = prev.slice(0, pos - 1) + prev.slice(pos);
+      setCursorPos(pos - 1);
+      return next;
+    });
+    setHasEvaluated(false);
   };
 
   const handleClearAll = () => {
-    setExprInput('');
-    setDisplay('0');
-    setErrorMsg(null);
-    setHistoryCursor(-1);
-  };
-
-  const handleToggleSign = () => {
-    setErrorMsg(null);
-    const cur = exprInput.trim();
-    if (!cur) {
-      if (display !== '0' && display !== 'Error') {
-        const flipped = display.startsWith('-') ? display.slice(1) : `-${display}`;
-        setExprInput(flipped);
-        setDisplay(flipped);
-      } else {
-        setExprInput('-');
-      }
+    if (isShift) {
+      setIsStandby(true);
+      setIsShift(false);
+      setPopover('none');
       return;
     }
-    if (cur.startsWith('-(') && cur.endsWith(')')) {
-      setExprInput(cur.slice(2, -1));
-    } else if (/^-?[0-9.]+$/.test(cur)) {
-      setExprInput(cur.startsWith('-') ? cur.slice(1) : `-${cur}`);
+    setIsStandby(false);
+    setExprInput('');
+    setCursorPos(0);
+    setErrorMsg(null);
+    setHasEvaluated(false);
+    setDisplayFormat('dec');
+    setHistoryCursor(-1);
+    setStoreMode(false);
+    setPopover('none');
+  };
+
+  const handlePowerOn = () => {
+    setIsStandby(false);
+    setErrorMsg(null);
+    setIsShift(false);
+    setStoreMode(false);
+    setPopover('none');
+    setExprInput('');
+    setCursorPos(0);
+    setHasEvaluated(false);
+  };
+
+  const mapEvalError = (err: unknown): string => {
+    const code = err instanceof Error ? err.message : '';
+    if (code === 'DIV_ZERO') return isBn ? 'Math ERROR (÷0)' : 'Math ERROR (÷0)';
+    if (code === 'DOMAIN_ERROR') return isBn ? 'Math ERROR' : 'Math ERROR';
+    return isBn ? 'Syntax ERROR' : 'Syntax ERROR';
+  };
+
+  const handleCompute = (forceApprox = false) => {
+    setIsStandby(false);
+    setPopover('none');
+    const source = exprInput.trim() || lastAns;
+    if (!source || source === 'Error') return;
+    try {
+      const val = evaluateSafeMathExpression(source, angleMode, undefined, evalVarsMap, fnDefs);
+      if (!Number.isFinite(val)) throw new Error('DOMAIN_ERROR');
+      const formatted = formatNumResult(val);
+      setErrorMsg(null);
+      setLastNumeric(val);
+      setLastAns(formatted);
+      setHasEvaluated(true);
+      if (forceApprox) setDisplayFormat('dec');
+      setHistoryCursor(-1);
+      setHistory((prev) => [
+        {
+          id: `calc-${Date.now()}`,
+          expression: source,
+          result: formatted,
+          numericValue: val,
+          timestamp: Date.now(),
+        },
+        ...prev.slice(0, 39),
+      ]);
+      setIsShift(false);
+    } catch (err) {
+      setErrorMsg(mapEvalError(err));
+      setHasEvaluated(true);
+      setIsShift(false);
+    }
+  };
+
+  const handleCycleFormat = () => {
+    setIsStandby(false);
+    setDisplayFormat((prev) => (prev === 'dec' ? 'frac' : prev === 'frac' ? 'sci' : 'dec'));
+  };
+
+  const handleMoveCursor = (dir: -1 | 1) => {
+    setIsStandby(false);
+    setCursorPos((p) => Math.max(0, Math.min(exprInput.length, p + dir)));
+  };
+
+  const handleHistoryStep = (dir: 1 | -1) => {
+    if (history.length === 0) return;
+    setIsStandby(false);
+    setErrorMsg(null);
+    if (dir === 1) {
+      const nextIdx = Math.min(history.length - 1, historyCursor + 1);
+      setHistoryCursor(nextIdx);
+      const item = history[nextIdx];
+      setExprInput(item.expression);
+      setCursorPos(item.expression.length);
+      if (typeof item.numericValue === 'number') setLastNumeric(item.numericValue);
+      setHasEvaluated(true);
     } else {
-      setExprInput(`-(${cur})`);
+      if (historyCursor <= 0) {
+        setHistoryCursor(-1);
+        setExprInput('');
+        setCursorPos(0);
+        setHasEvaluated(false);
+      } else {
+        const nextIdx = historyCursor - 1;
+        setHistoryCursor(nextIdx);
+        const item = history[nextIdx];
+        setExprInput(item.expression);
+        setCursorPos(item.expression.length);
+        if (typeof item.numericValue === 'number') setLastNumeric(item.numericValue);
+        setHasEvaluated(true);
+      }
     }
   };
 
-  const handleCompute = () => {
-    const source = exprInput.trim() || display;
-    if (!source || source === 'Error') return;
+  const handleStoreToVar = (k: VarKey) => {
+    const valToStore = Number.isFinite(lastNumeric) ? lastNumeric : 0;
+    setVariables((prev) => ({ ...prev, [k]: valToStore }));
+    setStoreMode(false);
+  };
+
+  const handleCopyResult = () => {
+    const text = formattedResult;
+    if (!text || text === 'Error') return;
+    navigator.clipboard?.writeText(text).catch(() => {});
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1500);
+  };
+
+  const handleSendToAi = () => {
+    const q = exprInput.trim();
+    if (q) setAiQuery(q);
+    setPopover('none');
+    setTab('ai');
+  };
+
+  const handleAskAi = async () => {
+    const q = aiQuery.trim();
+    if (!q || aiLoading) return;
+    setAiLoading(true);
+    setAiResult('');
     try {
-      const val = evaluateSafeMathExpression(source, angleMode);
-      const formatted = formatNumResult(val);
-      if (formatted === 'Error') {
-        setErrorMsg(isBn ? 'অবৈধ ফলাফল' : 'Invalid result');
-        setDisplay('Error');
-        return;
+      const resp = await fetch('/api/ai/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          language,
+          subject: 'Mathematics',
+          academicLevel: 'hsc',
+          message: `Solve this mathematical, algebraic, calculus or physics problem step-by-step in detail, showing formulas, working and final answer clearly in ${isBn ? 'Bengali' : 'English'}: ${q}`,
+          history: [],
+          stream: false,
+        }),
+      });
+      const data = (await resp.json()) as { text?: string; error?: string };
+      if (data.text) {
+        setAiResult(data.text);
+      } else {
+        setAiResult(data.error || (isBn ? 'এআই থেকে উত্তর পাওয়া যায়নি।' : 'No response from AI solver.'));
       }
-      setErrorMsg(null);
-      setHistory((prev) => [
-        { id: `calc-${Date.now()}`, expression: source, result: formatted, timestamp: Date.now() },
-        ...prev.slice(0, 29),
-      ]);
-      setDisplay(formatted);
-      setLastAns(formatted);
-      setExprInput(formatted);
-    } catch (err) {
-      setErrorMsg(mapEvalError(err));
-      setDisplay('Error');
+    } catch {
+      setAiResult(isBn ? 'সার্ভার সংযোগে ত্রুটি।' : 'Server connection error.');
+    } finally {
+      setAiLoading(false);
     }
   };
 
-  const applyImmediateFn = (fnName: string) => {
-    const source = exprInput.trim() || display;
-    if (!source || source === 'Error') return;
-    const wrapped = `${fnName}(${source})`;
-    try {
-      const val = evaluateSafeMathExpression(wrapped, angleMode);
-      const formatted = formatNumResult(val);
-      if (formatted === 'Error') {
-        setErrorMsg(isBn ? 'গাণিতিক ডোমেইন ত্রুটি' : 'Math domain error');
-        setDisplay('Error');
-        return;
-      }
-      setErrorMsg(null);
-      setHistory((prev) => [
-        { id: `calc-${Date.now()}`, expression: wrapped, result: formatted, timestamp: Date.now() },
-        ...prev.slice(0, 29),
-      ]);
-      setDisplay(formatted);
-      setLastAns(formatted);
-      setExprInput(formatted);
-    } catch (err) {
-      setErrorMsg(mapEvalError(err));
-      setDisplay('Error');
-    }
-  };
-
-  const handleMemoryAdd = (sign: 1 | -1) => {
-    let val = Number(display);
-    if ((!Number.isFinite(val) || display === 'Error') && exprInput.trim()) {
-      try {
-        val = evaluateSafeMathExpression(exprInput.trim(), angleMode);
-      } catch {
-        return;
-      }
-    }
-    if (!Number.isFinite(val)) return;
-    setMemory((m) => m + sign * val);
-    setHasMemory(true);
-  };
-
-  // Keyboard shortcuts when calculator tab is active (stable listener via refs)
-  const keyStateRef = React.useRef({
-    history,
-    historyCursor,
-    appendToken,
+  // Stable keyboard listener when calculator tab is active
+  const keyStateRef = useRef({
+    insertAtCursor,
     handleCompute,
     handleClearAll,
+    handleBackspace,
+    handleHistoryStep,
+    handleMoveCursor,
     onClose,
   });
   keyStateRef.current = {
-    history,
-    historyCursor,
-    appendToken,
+    insertAtCursor,
     handleCompute,
     handleClearAll,
+    handleBackspace,
+    handleHistoryStep,
+    handleMoveCursor,
     onClose,
   };
 
@@ -559,41 +899,39 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
       const st = keyStateRef.current;
       if (e.key === 'Escape') {
         e.preventDefault();
-        st.onClose();
+        if (popover !== 'none') {
+          setPopover('none');
+        } else {
+          st.onClose();
+        }
         return;
       }
       const target = e.target as HTMLElement | null;
-      const inInput = Boolean(target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA'));
-      if (e.key === 'ArrowUp' && st.history.length > 0) {
-        e.preventDefault();
-        const nextIdx = Math.min(st.history.length - 1, st.historyCursor + 1);
-        setHistoryCursor(nextIdx);
-        setExprInput(st.history[nextIdx].expression);
-        setErrorMsg(null);
-        return;
-      }
-      if (e.key === 'ArrowDown' && st.history.length > 0) {
-        e.preventDefault();
-        if (st.historyCursor <= 0) {
-          setHistoryCursor(-1);
-          setExprInput('');
-        } else {
-          const nextIdx = st.historyCursor - 1;
-          setHistoryCursor(nextIdx);
-          setExprInput(st.history[nextIdx].expression);
-        }
-        setErrorMsg(null);
-        return;
-      }
+      const inInput = Boolean(
+        target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')
+      );
       if (inInput) return;
-      if ((e.key >= '0' && e.key <= '9') || '+-*/().^%!'.includes(e.key)) {
-        st.appendToken(e.key === '*' ? '×' : e.key === '/' ? '÷' : e.key);
+
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        st.handleHistoryStep(1);
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        st.handleHistoryStep(-1);
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        st.handleMoveCursor(-1);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        st.handleMoveCursor(1);
+      } else if ((e.key >= '0' && e.key <= '9') || '+-*/().^%!'.includes(e.key)) {
+        st.insertAtCursor(e.key === '*' ? '×' : e.key === '/' ? '÷' : e.key);
       } else if (e.key === 'Enter' || e.key === '=') {
         e.preventDefault();
         st.handleCompute();
       } else if (e.key === 'Backspace') {
-        setErrorMsg(null);
-        setExprInput((p) => p.slice(0, -1));
+        e.preventDefault();
+        st.handleBackspace();
       } else if (e.key === 'Delete') {
         e.preventDefault();
         st.handleClearAll();
@@ -601,18 +939,20 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, tab]);
+  }, [isOpen, tab, popover]);
 
-  // Base converter sync (safe integer range check)
+  // Base converter sync
   const syncFromInt = (n: number | null) => {
     if (n === null || !Number.isFinite(n) || !Number.isSafeInteger(n)) return;
     setDecInput(String(n));
     setBinInput(n < 0 ? `-${Math.abs(n).toString(2)}` : n.toString(2));
     setOctInput(n < 0 ? `-${Math.abs(n).toString(8)}` : n.toString(8));
-    setHexInput(n < 0 ? `-${Math.abs(n).toString(16).toUpperCase()}` : n.toString(16).toUpperCase());
+    setHexInput(
+      n < 0 ? `-${Math.abs(n).toString(16).toUpperCase()}` : n.toString(16).toUpperCase()
+    );
   };
 
-  // Quadratic solver output
+  // Quadratic solver
   const solveQuadratic = () => {
     if (!quadA.trim() || !quadB.trim() || !quadC.trim()) {
       return isBn ? 'a, b ও c-এর মান লিখুন' : 'Enter values for a, b, and c';
@@ -637,19 +977,17 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
     return `x = ${realPart} ± ${imagPart}i  (Complex)`;
   };
 
-  // Numerical Derivative & Definite Integral
   const computeDerivative = () => {
     try {
       if (!derivX0.trim()) return 'Invalid x₀';
       const x0 = Number(derivX0);
       if (!Number.isFinite(x0)) return 'Invalid x₀';
       const h = 1e-5;
-      const fPlus = evaluateSafeMathExpression(calcFx, 'RAD', x0 + h);
-      const fMinus = evaluateSafeMathExpression(calcFx, 'RAD', x0 - h);
+      const fPlus = evaluateSafeMathExpression(calcFx, 'RAD', x0 + h, evalVarsMap, fnDefs);
+      const fMinus = evaluateSafeMathExpression(calcFx, 'RAD', x0 - h, evalVarsMap, fnDefs);
       return formatNumResult((fPlus - fMinus) / (2 * h));
-    } catch (err) {
-      const code = err instanceof Error ? err.message : '';
-      return code === 'DIV_ZERO' || code === 'DOMAIN_ERROR' ? 'Undefined / Domain Error' : 'Syntax Error';
+    } catch {
+      return 'Undefined / Syntax Error';
     }
   };
 
@@ -659,17 +997,18 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
       const a = Number(integA);
       const b = Number(integB);
       if (!Number.isFinite(a) || !Number.isFinite(b)) return 'Invalid limits';
-      const n = 200; // Simpson's rule even steps
+      const n = 200;
       const h = (b - a) / n;
-      let sum = evaluateSafeMathExpression(calcFx, 'RAD', a) + evaluateSafeMathExpression(calcFx, 'RAD', b);
+      let sum =
+        evaluateSafeMathExpression(calcFx, 'RAD', a, evalVarsMap, fnDefs) +
+        evaluateSafeMathExpression(calcFx, 'RAD', b, evalVarsMap, fnDefs);
       for (let i = 1; i < n; i++) {
         const coeff = i % 2 === 0 ? 2 : 4;
-        sum += coeff * evaluateSafeMathExpression(calcFx, 'RAD', a + i * h);
+        sum += coeff * evaluateSafeMathExpression(calcFx, 'RAD', a + i * h, evalVarsMap, fnDefs);
       }
       return formatNumResult((h / 3) * sum);
-    } catch (err) {
-      const code = err instanceof Error ? err.message : '';
-      return code === 'DIV_ZERO' || code === 'DOMAIN_ERROR' ? 'Undefined / Domain Error' : 'Syntax Error';
+    } catch {
+      return 'Undefined / Syntax Error';
     }
   };
 
@@ -683,373 +1022,1200 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
     const mean = sum / nums.length;
     const variance = nums.reduce((a, b) => a + (b - mean) ** 2, 0) / nums.length;
     const sd = Math.sqrt(variance);
-    return { count: nums.length, sum: formatNumResult(sum), mean: formatNumResult(mean), sd: formatNumResult(sd) };
+    return {
+      count: nums.length,
+      sum: formatNumResult(sum),
+      mean: formatNumResult(mean),
+      sd: formatNumResult(sd),
+    };
   };
 
   if (!isOpen) return null;
   const stats = computeStats();
 
+  // Expression rendered with blinking cursor inside LCD
+  const exprBefore = exprInput.slice(0, Math.min(cursorPos, exprInput.length));
+  const exprAfter = exprInput.slice(Math.min(cursorPos, exprInput.length));
+
+  const keyBaseClass =
+    'relative select-none flex items-center justify-center font-semibold cursor-pointer active:translate-y-[1px] transition-all border';
+  const mainKeyStyle: React.CSSProperties = {
+    background: 'linear-gradient(180deg, #525760 0%, #3d4148 100%)',
+    borderColor: '#25282e',
+    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.18), 0 2px 4px rgba(0,0,0,0.45)',
+    color: '#f8fafc',
+  };
+  const opKeyStyle: React.CSSProperties = {
+    background: 'linear-gradient(180deg, #4b5059 0%, #363a41 100%)',
+    borderColor: '#23262c',
+    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.16), 0 2px 4px rgba(0,0,0,0.45)',
+    color: '#ffffff',
+  };
+  const sciKeyStyle: React.CSSProperties = {
+    background: 'linear-gradient(180deg, #2d3138 0%, #202328 100%)',
+    borderColor: '#131518',
+    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.1), 0 2px 3px rgba(0,0,0,0.45)',
+    color: '#e5e7eb',
+  };
+
+  const renderLegendKey = (opts: {
+    label: React.ReactNode;
+    shiftLegend?: string;
+    onClick: () => void;
+    style: React.CSSProperties;
+    className?: string;
+    ariaLabel?: string;
+  }) => (
+    <div className="flex flex-col items-center justify-end gap-0.5 min-w-0">
+      <div
+        className="text-[9px] font-bold leading-none h-[10px] tracking-tight truncate max-w-full"
+        style={{ color: isShift ? '#fde047' : '#d6b85a' }}
+      >
+        {opts.shiftLegend || ''}
+      </div>
+      <button
+        type="button"
+        onClick={opts.onClick}
+        aria-label={opts.ariaLabel}
+        className={`${keyBaseClass} w-full ${opts.className || ''}`}
+        style={opts.style}
+      >
+        {opts.label}
+      </button>
+    </div>
+  );
+
   return (
-    <div className="no-print fixed inset-0 z-[180] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5">
+    <div
+      className="no-print fixed inset-0 z-[180] bg-black/80 backdrop-blur-md flex items-center justify-center p-2 sm:p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <motion.div
         initial={{ opacity: 0, scale: 0.96, y: 12 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-        className="fm-card w-full max-w-[580px] max-h-[92vh] overflow-y-auto flex flex-col border shadow-2xl"
-        style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
+        className={
+          'w-full max-h-[95dvh] overflow-y-auto rounded-2xl border shadow-2xl flex flex-col ' +
+          (tab === 'sci' ? 'max-w-[1040px]' : 'max-w-[600px]')
+        }
+        style={{
+          background: '#0b0e14',
+          borderColor: '#242b38',
+        }}
       >
-        {/* Top Header */}
-        <div className="flex items-center justify-between px-4 py-3.5 border-b" style={{ borderColor: 'var(--fm-line)' }}>
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl flex items-center justify-center" style={{ background: 'var(--fm-accent-soft)', color: 'var(--fm-accent)' }}>
+        {/* Compact Top Bar */}
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b sticky top-0 z-20"
+          style={{ background: '#0e121a', borderColor: '#232a36' }}
+        >
+          <div className="flex items-center gap-2 shrink-0">
+            <div
+              className="w-7 h-7 rounded-lg flex items-center justify-center"
+              style={{ background: 'rgba(101, 214, 196, 0.14)', color: '#65d6c4' }}
+            >
               <CalcIcon className="w-4 h-4" />
             </div>
-            <div>
-              <h3 className="font-display text-sm font-extrabold leading-tight">
-                {isBn ? 'ZIHNORA স্মার্ট ক্যালকুলেটর' : 'ZIHNORA Smart Calculator'}
-              </h3>
-              <p className="text-[10px]" style={{ color: 'var(--fm-muted)' }}>
-                {isBn ? 'স্ট্যান্ডার্ড · সায়েন্টিফিক · বেস-N · ক্যালকুলাস' : 'Standard · Scientific · Base-N · Solver'}
-              </p>
-            </div>
+            <span className="font-display text-xs sm:text-sm font-bold text-slate-100 whitespace-nowrap">
+              {isBn ? 'ZIHNORA ক্লাসরুম ক্যালকুলেটর' : 'ZIHNORA Classroom Calculator'}
+            </span>
           </div>
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => setShowHistory((v) => !v)}
-              className="p-2 rounded-lg text-xs cursor-pointer transition-colors hover:bg-[var(--fm-surface-2)]"
-              style={{ color: showHistory ? 'var(--fm-gold)' : 'var(--fm-muted)' }}
-              title={isBn ? 'হিস্ট্রি' : 'History'}
-              aria-label="Calculator History"
-            >
-              <History className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-2 rounded-lg cursor-pointer transition-colors hover:bg-[var(--fm-surface-2)]"
-              style={{ color: 'var(--fm-muted)' }}
-              aria-label="Close"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
 
-        {/* Mode Tabs */}
-        <div className="grid grid-cols-4 gap-1.5 px-4 pt-3 pb-2">
-          {(
-            [
-              { id: 'sci' as const, label: isBn ? 'ক্যালকুলেটর' : 'Calculator', icon: <CalcIcon className="w-3.5 h-3.5" /> },
-              { id: 'base' as const, label: isBn ? 'বেস-N (ICT)' : 'Base-N', icon: <Binary className="w-3.5 h-3.5" /> },
-              { id: 'solver' as const, label: isBn ? 'সলভার/ক্যালকুলাস' : 'Solver / ∫', icon: <Sigma className="w-3.5 h-3.5" /> },
-              { id: 'constants' as const, label: isBn ? 'ধ্রুবক' : 'Constants', icon: <Atom className="w-3.5 h-3.5" /> },
-            ]
-          ).map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => {
-                setTab(t.id);
-                setShowHistory(false);
-              }}
-              className="py-2 px-2 rounded-xl border text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
-              style={{
-                background: tab === t.id ? 'var(--fm-accent-soft)' : 'var(--fm-input)',
-                borderColor: tab === t.id ? 'var(--fm-accent)' : 'var(--fm-line)',
-                color: tab === t.id ? 'var(--fm-accent)' : 'var(--fm-muted)',
-              }}
-            >
-              {t.icon}
-              <span className="truncate">{t.label}</span>
-            </button>
-          ))}
-        </div>
-
-        {showHistory ? (
-          <div className="p-4 max-h-[400px] overflow-y-auto space-y-2">
-            <div className="flex items-center justify-between text-xs font-bold pb-2 border-b" style={{ borderColor: 'var(--fm-line)' }}>
-              <span>{isBn ? 'পূর্ববর্তী হিসাব' : 'Calculation History'}</span>
-              <button type="button" onClick={() => setHistory([])} className="text-[11px] cursor-pointer hover:underline" style={{ color: 'var(--fm-red)' }}>
-                {isBn ? 'সব মুছুন' : 'Clear'}
+          {/* Mode Tabs */}
+          <div className="flex items-center gap-1 bg-[#151a24] p-1 rounded-xl border border-[#232a36] overflow-x-auto max-w-full">
+            {(
+              [
+                { id: 'sci' as const, label: isBn ? 'CLASSROOM' : 'Classroom', icon: <CalcIcon className="w-3 h-3" /> },
+                { id: 'base' as const, label: isBn ? 'বেস-N' : 'Base-N', icon: <Binary className="w-3 h-3" /> },
+                { id: 'solver' as const, label: isBn ? 'সলভার' : 'Solver / ∫', icon: <Sigma className="w-3 h-3" /> },
+                { id: 'ai' as const, label: isBn ? 'এআই সলভার' : 'AI Solver', icon: <Sparkles className="w-3 h-3" /> },
+                { id: 'constants' as const, label: isBn ? 'ধ্রুবক' : 'Const', icon: <Atom className="w-3 h-3" /> },
+              ]
+            ).map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => {
+                  setTab(t.id);
+                  setPopover('none');
+                }}
+                className="px-2.5 py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                style={{
+                  background: tab === t.id ? '#253042' : 'transparent',
+                  color: tab === t.id ? '#65d6c4' : '#94a3b8',
+                }}
+              >
+                {t.icon}
+                <span>{t.label}</span>
               </button>
-            </div>
-            {history.length === 0 ? (
-              <div className="text-center py-8 text-xs" style={{ color: 'var(--fm-muted)' }}>
-                {isBn ? 'এখনো কোনো হিসাব নেই।' : 'No past calculations yet.'}
-              </div>
-            ) : (
-              history.map((h) => (
-                <div
-                  key={h.id}
-                  className="w-full p-2.5 rounded-xl border flex items-center justify-between gap-2 transition-colors hover:border-[var(--fm-accent)]"
-                  style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer transition-colors"
+            aria-label="Close calculator"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Main View */}
+        {tab === 'sci' ? (
+          <div className="p-3 sm:p-4">
+            {/* Mobile panel switcher */}
+            <div className="flex lg:hidden items-center justify-center gap-1.5 mb-3">
+              {(
+                [
+                  { id: 'history' as const, label: isBn ? 'হিস্ট্রি' : 'History', count: history.length },
+                  { id: 'calc' as const, label: isBn ? 'ক্যালকুলেটর' : 'Calculator' },
+                  { id: 'vars' as const, label: isBn ? 'ভ্যারিয়েবল' : 'Variables' },
+                ]
+              ).map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => setMobilePanel(p.id)}
+                  className="px-3 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer whitespace-nowrap"
+                  style={{
+                    background: mobilePanel === p.id ? '#253042' : '#12161f',
+                    borderColor: mobilePanel === p.id ? '#65d6c4' : '#262d3a',
+                    color: mobilePanel === p.id ? '#65d6c4' : '#94a3b8',
+                  }}
                 >
-                  <button
-                    type="button"
-                    onClick={() => setHistory((prev) => prev.filter((item) => item.id !== h.id))}
-                    className="p-1.5 rounded-lg cursor-pointer shrink-0 hover:opacity-80"
-                    style={{ color: 'var(--fm-muted)' }}
-                    title={isBn ? 'হিস্ট্রি থেকে মুছুন' : 'Delete entry'}
-                    aria-label="Delete calculation entry"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  {p.label}
+                  {typeof p.count === 'number' && p.count > 0 ? ` (${p.count})` : ''}
+                </button>
+              ))}
+            </div>
+
+            {/* 3-Column Casio ClassWiz Layout */}
+            <div className="grid grid-cols-1 lg:grid-cols-[minmax(220px,1fr)_356px_minmax(240px,1fr)] gap-3 sm:gap-4 items-stretch">
+              {/* LEFT PANEL: History */}
+              <div
+                className={
+                  'rounded-2xl border flex flex-col overflow-hidden min-h-[380px] lg:min-h-[590px] ' +
+                  (mobilePanel === 'history' ? 'flex' : 'hidden lg:flex')
+                }
+                style={{ background: '#0e1117', borderColor: '#262d3a' }}
+              >
+                <div
+                  className="flex items-center justify-between px-4 py-3 border-b shrink-0"
+                  style={{ borderColor: '#202632' }}
+                >
+                  <div className="flex items-center gap-2 text-slate-100 font-semibold text-sm">
+                    <History className="w-4 h-4 text-slate-300" />
+                    <span>{isBn ? 'হিস্ট্রি' : 'History'}</span>
+                  </div>
                   <button
                     type="button"
                     onClick={() => {
-                      setExprInput(h.expression);
-                      setDisplay(h.result);
-                      setErrorMsg(null);
-                      setShowHistory(false);
-                      setTab('sci');
+                      setHistory([]);
+                      setHistoryCursor(-1);
                     }}
-                    className="flex-1 text-right cursor-pointer min-w-0"
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-slate-800/80 cursor-pointer transition-colors"
+                    title={isBn ? 'হিস্ট্রি মুছুন' : 'Clear history'}
+                    aria-label="Clear history"
                   >
-                    <div className="text-[11px] font-mono-num truncate" style={{ color: 'var(--fm-muted)' }}>{h.expression}</div>
-                    <div className="text-sm font-extrabold font-mono-num" style={{ color: 'var(--fm-accent)' }}>= {h.result}</div>
+                    <Trash2 className="w-4 h-4" />
                   </button>
                 </div>
-              ))
-            )}
-          </div>
-        ) : tab === 'sci' ? (
-          <div className="p-4 space-y-3">
-            {/* Standard vs Scientific Segmented Switcher */}
-            <div className="flex items-center justify-between gap-2">
-              <div
-                className="inline-flex p-1 rounded-xl border"
-                style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}
-              >
-                <button
-                  type="button"
-                  onClick={() => setCalcMode('standard')}
-                  className="px-3 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors"
-                  style={{
-                    background: calcMode === 'standard' ? 'var(--fm-accent)' : 'transparent',
-                    color: calcMode === 'standard' ? 'var(--fm-accent-text)' : 'var(--fm-muted)',
-                  }}
-                >
-                  {isBn ? 'স্ট্যান্ডার্ড' : 'Standard'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCalcMode('sci')}
-                  className="px-3 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors"
-                  style={{
-                    background: calcMode === 'sci' ? 'var(--fm-accent)' : 'transparent',
-                    color: calcMode === 'sci' ? 'var(--fm-accent-text)' : 'var(--fm-muted)',
-                  }}
-                >
-                  {isBn ? 'সায়েন্টিফিক' : 'Scientific'}
-                </button>
+
+                <div className="flex-1 overflow-y-auto p-3 space-y-2 max-h-[520px]">
+                  {history.length === 0 ? (
+                    <div className="h-full min-h-[260px] flex items-center justify-center px-4 text-center">
+                      <p className="text-xs sm:text-sm text-slate-300/80 leading-relaxed">
+                        {isBn
+                          ? 'আপনার হিসাবগুলো এখানে দেখাবে।\nআবার দেখতে যেকোনো একটিতে ট্যাপ করুন।'
+                          : 'Your calculations show here.\nTap one to see it again.'}
+                      </p>
+                    </div>
+                  ) : (
+                    history.map((h) => (
+                      <div
+                        key={h.id}
+                        className="group rounded-xl border p-2.5 flex items-center justify-between gap-2 transition-colors hover:border-[#65d6c4]/60 cursor-pointer"
+                        style={{ background: '#141923', borderColor: '#242c3b' }}
+                        onClick={() => {
+                          setExprInput(h.expression);
+                          setCursorPos(h.expression.length);
+                          if (typeof h.numericValue === 'number') {
+                            setLastNumeric(h.numericValue);
+                          } else if (Number.isFinite(Number(h.result))) {
+                            setLastNumeric(Number(h.result));
+                          }
+                          setErrorMsg(null);
+                          setHasEvaluated(true);
+                          setIsStandby(false);
+                          setMobilePanel('calc');
+                        }}
+                      >
+                        <div className="min-w-0 flex-1 text-left">
+                          <div className="text-[11px] font-mono-num text-slate-400 truncate">
+                            {h.expression}
+                          </div>
+                          <div className="text-sm font-mono-num font-bold text-slate-100 truncate">
+                            = {h.result}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setHistory((prev) => prev.filter((item) => item.id !== h.id));
+                          }}
+                          className="p-1 rounded text-slate-500 hover:text-rose-400 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer shrink-0 transition-opacity"
+                          aria-label="Delete calculation"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
               </div>
 
-              <div className="flex items-center gap-1.5 text-[11px] font-mono-num">
-                {calcMode === 'sci' && (
+              {/* CENTER: Physical CLASSROOM Calculator Chassis */}
+              <div
+                className={
+                  'mx-auto w-full max-w-[356px] relative ' +
+                  (mobilePanel === 'calc' ? 'block' : 'hidden lg:block')
+                }
+              >
+                <div
+                  className="rounded-[28px] p-4 border relative select-none"
+                  style={{
+                    background:
+                      'linear-gradient(180deg, #252930 0%, #191c21 28%, #14171c 100%)',
+                    borderColor: '#3a414d',
+                    boxShadow:
+                      'inset 0 1px 0 rgba(255,255,255,0.14), inset 0 -2px 6px rgba(0,0,0,0.6), 0 24px 60px rgba(0,0,0,0.65)',
+                  }}
+                >
+                  {/* Olive/Sage LCD Screen Frame */}
+                  <div
+                    className="rounded-xl p-2 border"
+                    style={{
+                      background: '#0f1215',
+                      borderColor: '#2c323b',
+                      boxShadow: 'inset 0 2px 6px rgba(0,0,0,0.8)',
+                    }}
+                  >
+                    <div
+                      className="rounded-lg px-3 py-2 min-h-[104px] flex flex-col justify-between relative overflow-hidden transition-opacity duration-200"
+                      style={{
+                        background: isStandby
+                          ? 'linear-gradient(180deg, #747d6d 0%, #6a7264 100%)'
+                          : 'linear-gradient(180deg, #cad3bf 0%, #b9c3ae 100%)',
+                        boxShadow: 'inset 0 2px 5px rgba(0,0,0,0.22)',
+                        color: '#171c14',
+                      }}
+                    >
+                      {/* Top LCD Status Bar */}
+                      <div className="flex items-center justify-between text-[10px] font-bold leading-none font-mono-num">
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setAngleMode((m) => (m === 'DEG' ? 'RAD' : 'DEG'))}
+                            className="px-1 py-[1px] rounded-[2px] border border-[#171c14]/70 bg-[#171c14] text-[#cad3bf] cursor-pointer leading-tight"
+                            title={isBn ? 'DEG / RAD পরিবর্তন করুন' : 'Toggle DEG / RAD'}
+                          >
+                            {angleMode === 'DEG' ? 'D' : 'R'}
+                          </button>
+                          {isShift && (
+                            <span className="px-1 py-[1px] rounded-[2px] bg-[#171c14] text-[#f4d57c] leading-tight">
+                              S
+                            </span>
+                          )}
+                          {storeMode && (
+                            <span className="px-1 py-[1px] rounded-[2px] bg-[#171c14] text-[#cad3bf] leading-tight">
+                              STO
+                            </span>
+                          )}
+                          {displayFormat !== 'dec' && (
+                            <span className="text-[9px] uppercase tracking-wide opacity-80">
+                              {displayFormat === 'frac' ? 'a/b' : 'SCI'}
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[10px] font-semibold opacity-85 tracking-tight">
+                          {isStandby ? 'Standby' : 'Calculate'}
+                        </span>
+                      </div>
+
+                      {/* Expression input line with live cursor */}
+                      {!isStandby && (
+                        <>
+                          <div
+                            className="relative mt-1.5 min-h-[28px] flex items-center cursor-text"
+                            onClick={() => exprInputRef.current?.focus()}
+                          >
+                            <input
+                              ref={exprInputRef}
+                              type="text"
+                              value={exprInput}
+                              onChange={(e) => {
+                                setErrorMsg(null);
+                                setHasEvaluated(false);
+                                setExprInput(e.target.value);
+                                setCursorPos(e.target.selectionStart ?? e.target.value.length);
+                              }}
+                              onClick={(e) =>
+                                setCursorPos((e.target as HTMLInputElement).selectionStart ?? exprInput.length)
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === '=') {
+                                  e.preventDefault();
+                                  handleCompute();
+                                } else if (e.key === 'Escape') {
+                                  e.preventDefault();
+                                  onClose();
+                                }
+                              }}
+                              aria-label="Calculator expression"
+                              className="sr-only"
+                            />
+                            <div className="w-full font-mono-num text-[20px] font-bold leading-snug break-all text-[#161a14] min-h-[28px]">
+                              <span>{exprBefore}</span>
+                              <span
+                                className="inline-block w-[2px] h-[19px] bg-[#161a14] align-middle mx-[0.5px] animate-pulse"
+                                aria-hidden="true"
+                              />
+                              <span>{exprAfter}</span>
+                            </div>
+                          </div>
+
+                          {/* Result line */}
+                          <div className="flex items-end justify-between gap-2 pt-0.5 min-h-[24px]">
+                            <button
+                              type="button"
+                              onClick={handleCopyResult}
+                              className="text-[9px] font-bold text-[#171c14]/65 hover:text-[#171c14] inline-flex items-center gap-0.5 cursor-pointer"
+                              title={isBn ? 'ফলাফল কপি করুন' : 'Copy result'}
+                            >
+                              {copied ? <Check className="w-2.5 h-2.5" /> : <Copy className="w-2.5 h-2.5" />}
+                              <span>{copied ? (isBn ? 'কপিড' : 'Copied') : ''}</span>
+                            </button>
+                            <div className="font-mono-num font-extrabold text-[19px] leading-none text-right truncate text-[#141911]">
+                              {errorMsg ? errorMsg : hasEvaluated ? formattedResult : ''}
+                            </div>
+                          </div>
+                        </>
+                      )}
+                    </div>
+
+                    {/* Bottom Bezel CLASSROOM Logo */}
+                    <div className="flex items-center justify-end pt-1.5 pr-1">
+                      <span className="text-[9px] font-bold tracking-[0.28em] text-slate-200/80 uppercase">
+                        CLASSROOM
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Popover Menus (Catalog / Tools / Settings) */}
+                  {popover !== 'none' && (
+                    <div
+                      className="absolute left-4 right-4 top-[156px] z-30 rounded-2xl border p-3 shadow-2xl space-y-2"
+                      style={{ background: '#141923', borderColor: '#374151' }}
+                    >
+                      <div className="flex items-center justify-between border-b border-slate-800 pb-1.5">
+                        <span className="text-xs font-bold text-slate-100 uppercase tracking-wide">
+                          {popover === 'catalog'
+                            ? isBn
+                              ? 'ফাংশন ক্যাটালগ'
+                              : 'Function Catalog'
+                            : popover === 'tools'
+                              ? isBn
+                                ? 'টুলস'
+                                : 'Tools'
+                              : isBn
+                                ? 'সেটিংস'
+                                : 'Settings'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setPopover('none')}
+                          className="text-slate-400 hover:text-white cursor-pointer"
+                          aria-label="Close popup"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      {popover === 'catalog' && (
+                        <div className="grid grid-cols-3 gap-1.5 text-[11px] font-mono-num">
+                          {[
+                            { lbl: 'sinh', tok: 'sinh(' },
+                            { lbl: 'cosh', tok: 'cosh(' },
+                            { lbl: 'tanh', tok: 'tanh(' },
+                            { lbl: 'abs', tok: 'abs(' },
+                            { lbl: '∛', tok: 'cbrt(' },
+                            { lbl: 'n!', tok: '!' },
+                            { lbl: 'e^x', tok: 'exp(' },
+                            { lbl: 'mod', tok: ' mod ' },
+                            { lbl: '%', tok: '%' },
+                            { lbl: 'π', tok: 'π' },
+                            { lbl: 'e', tok: 'e' },
+                            { lbl: 'g(x)', tok: 'g(' },
+                          ].map((item) => (
+                            <button
+                              key={item.lbl}
+                              type="button"
+                              onClick={() => insertAtCursor(item.tok)}
+                              className="py-1.5 px-2 rounded-lg bg-[#1d2432] hover:bg-[#2a3447] text-slate-100 font-bold cursor-pointer border border-slate-700/60"
+                            >
+                              {item.lbl}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      {popover === 'tools' && (
+                        <div className="grid grid-cols-1 gap-1.5 text-xs">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleCopyResult();
+                              setPopover('none');
+                            }}
+                            className="w-full py-2 px-3 rounded-lg bg-[#1d2432] hover:bg-[#2a3447] text-slate-100 text-left flex items-center gap-2 cursor-pointer"
+                          >
+                            <Copy className="w-3.5 h-3.5 text-[#65d6c4]" />
+                            <span>{isBn ? 'ফলাফল কপি করুন' : 'Copy Result'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setStoreMode(true);
+                              setPopover('none');
+                              setMobilePanel('vars');
+                            }}
+                            className="w-full py-2 px-3 rounded-lg bg-[#1d2432] hover:bg-[#2a3447] text-slate-100 text-left flex items-center gap-2 cursor-pointer"
+                          >
+                            <Braces className="w-3.5 h-3.5 text-[#7ba4ff]" />
+                            <span>{isBn ? 'ফলাফল ভ্যারিয়েবলে সেভ করুন' : 'Store Result in Variable'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleSendToAi}
+                            className="w-full py-2 px-3 rounded-lg bg-[#1d2432] hover:bg-[#2a3447] text-slate-100 text-left flex items-center gap-2 cursor-pointer"
+                          >
+                            <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                            <span>{isBn ? 'এআই সলভারে পাঠান' : 'Solve Step-by-Step with AI'}</span>
+                          </button>
+                        </div>
+                      )}
+
+                      {popover === 'settings' && (
+                        <div className="space-y-2 text-xs">
+                          <div className="flex items-center justify-between text-slate-200">
+                            <span>{isBn ? 'কোণ একক (Angle Unit)' : 'Angle Unit'}</span>
+                            <div className="inline-flex bg-[#0f131b] rounded-lg p-0.5 border border-slate-700">
+                              <button
+                                type="button"
+                                onClick={() => setAngleMode('DEG')}
+                                className="px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer"
+                                style={{
+                                  background: angleMode === 'DEG' ? '#65d6c4' : 'transparent',
+                                  color: angleMode === 'DEG' ? '#071519' : '#94a3b8',
+                                }}
+                              >
+                                DEG
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setAngleMode('RAD')}
+                                className="px-2.5 py-1 rounded-md text-[11px] font-bold cursor-pointer"
+                                style={{
+                                  background: angleMode === 'RAD' ? '#65d6c4' : 'transparent',
+                                  color: angleMode === 'RAD' ? '#071519' : '#94a3b8',
+                                }}
+                              >
+                                RAD
+                              </button>
+                            </div>
+                          </div>
+                          <div className="flex items-center justify-between text-slate-200">
+                            <span>{isBn ? 'ফলাফল ফরম্যাট' : 'Output Format'}</span>
+                            <div className="inline-flex bg-[#0f131b] rounded-lg p-0.5 border border-slate-700">
+                              {(['dec', 'frac', 'sci'] as DisplayFormat[]).map((f) => (
+                                <button
+                                  key={f}
+                                  type="button"
+                                  onClick={() => setDisplayFormat(f)}
+                                  className="px-2 py-1 rounded-md text-[10px] font-bold uppercase cursor-pointer"
+                                  style={{
+                                    background: displayFormat === f ? '#65d6c4' : 'transparent',
+                                    color: displayFormat === f ? '#071519' : '#94a3b8',
+                                  }}
+                                >
+                                  {f === 'dec' ? 'DEC' : f === 'frac' ? 'a/b' : 'SCI'}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Upper Navigation Cluster (ON, HOME, SETTINGS, Back, D-Pad, Page rocker) */}
+                  <div className="mt-3.5 grid grid-cols-[44px_44px_1fr_44px] items-center gap-2">
+                    {/* Col 1: ON + SETTINGS */}
+                    <div className="flex flex-col items-center gap-2">
+                      <div className="flex flex-col items-center gap-0.5">
+                        <span className="text-[8px] font-bold tracking-wide text-slate-300">ON</span>
+                        <button
+                          type="button"
+                          onClick={handlePowerOn}
+                          className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer active:scale-95 transition-transform border"
+                          style={sciKeyStyle}
+                          aria-label="Power ON / Reset"
+                        >
+                          <span className="w-[1.5px] h-2.5 bg-slate-300 rounded-full" />
+                        </button>
+                      </div>
+                      <div className="flex flex-col items-center gap-0.5">
+                        <span className="text-[8px] font-bold tracking-wide text-slate-300">SETTINGS</span>
+                        <button
+                          type="button"
+                          onClick={() => setPopover((p) => (p === 'settings' ? 'none' : 'settings'))}
+                          className="w-9 h-9 rounded-full flex items-center justify-center cursor-pointer active:scale-95 transition-transform border"
+                          style={sciKeyStyle}
+                          aria-label="Calculator Settings"
+                        >
+                          <Menu className="w-4 h-4 text-slate-200" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Col 2: HOME + BACK */}
+                    <div className="flex flex-col items-center gap-2">
+                      <div className="flex flex-col items-center gap-0.5">
+                        <span className="text-[8px] font-bold tracking-wide text-slate-300">HOME</span>
+                        <button
+                          type="button"
+                          onClick={() => setTab('solver')}
+                          className="w-9 h-9 rounded-full flex items-center justify-center cursor-pointer active:scale-95 transition-transform border"
+                          style={sciKeyStyle}
+                          title={isBn ? 'সলভার / মোড মেনু' : 'Open Solver / Mode menu'}
+                          aria-label="Home modes"
+                        >
+                          <Home className="w-4 h-4 text-slate-200" />
+                        </button>
+                      </div>
+                      <div className="flex flex-col items-center gap-0.5">
+                        <span className="text-[8px] font-bold tracking-wide text-transparent">.</span>
+                        <button
+                          type="button"
+                          onClick={() => handleHistoryStep(1)}
+                          className="w-9 h-9 rounded-full flex items-center justify-center cursor-pointer active:scale-95 transition-transform border"
+                          style={sciKeyStyle}
+                          title={isBn ? 'পূর্ববর্তী হিসাব' : 'Recall previous'}
+                          aria-label="Recall previous calculation"
+                        >
+                          <CornerDownLeft className="w-4 h-4 text-slate-200" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Col 3: Circular D-Pad + OK */}
+                    <div className="flex items-center justify-center">
+                      <div className="relative w-[112px] h-[108px] flex items-center justify-center">
+                        <button
+                          type="button"
+                          onClick={() => handleHistoryStep(1)}
+                          className="absolute top-0 left-1/2 -translate-x-1/2 w-10 h-8 rounded-t-2xl rounded-b-md flex items-center justify-center cursor-pointer active:scale-95 border"
+                          style={sciKeyStyle}
+                          aria-label="History up"
+                        >
+                          <ChevronUp className="w-4 h-4 text-slate-200" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleHistoryStep(-1)}
+                          className="absolute bottom-0 left-1/2 -translate-x-1/2 w-10 h-8 rounded-b-2xl rounded-t-md flex items-center justify-center cursor-pointer active:scale-95 border"
+                          style={sciKeyStyle}
+                          aria-label="History down"
+                        >
+                          <ChevronDown className="w-4 h-4 text-slate-200" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleMoveCursor(-1)}
+                          className="absolute left-0 top-1/2 -translate-y-1/2 w-8 h-10 rounded-l-2xl rounded-r-md flex items-center justify-center cursor-pointer active:scale-95 border"
+                          style={sciKeyStyle}
+                          aria-label="Cursor left"
+                        >
+                          <ChevronLeft className="w-4 h-4 text-slate-200" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleMoveCursor(1)}
+                          className="absolute right-0 top-1/2 -translate-y-1/2 w-8 h-10 rounded-r-2xl rounded-l-md flex items-center justify-center cursor-pointer active:scale-95 border"
+                          style={sciKeyStyle}
+                          aria-label="Cursor right"
+                        >
+                          <ChevronRight className="w-4 h-4 text-slate-200" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleCompute()}
+                          className="w-10 h-10 rounded-full text-[11px] font-extrabold text-slate-100 flex items-center justify-center cursor-pointer active:scale-95 border z-10"
+                          style={{
+                            background: 'linear-gradient(180deg, #3b4049 0%, #252930 100%)',
+                            borderColor: '#171a1f',
+                            boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.16), 0 2px 6px rgba(0,0,0,0.55)',
+                          }}
+                          aria-label="OK evaluate"
+                        >
+                          OK
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Col 4: Page Up/Down Rocker */}
+                    <div className="flex flex-col items-center justify-center">
+                      <div
+                        className="w-9 rounded-full border overflow-hidden flex flex-col"
+                        style={{ background: '#202329', borderColor: '#131518', boxShadow: '0 2px 5px rgba(0,0,0,0.45)' }}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleHistoryStep(1)}
+                          className="h-10 flex items-center justify-center text-slate-300 hover:bg-slate-700/40 cursor-pointer border-b border-slate-800"
+                          aria-label="Page up"
+                        >
+                          <ChevronsUp className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleCycleFormat()}
+                          className="h-10 flex items-center justify-center text-slate-300 hover:bg-slate-700/40 cursor-pointer"
+                          title={isBn ? 'ফরম্যাট বদলান' : 'Toggle format'}
+                          aria-label="Page down format"
+                        >
+                          <ChevronsDown className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Gold SHIFT + Function Row */}
+                  <div className="mt-2.5 grid grid-cols-5 gap-2 items-end">
+                    <div className="flex flex-col items-center gap-0.5">
+                      <span className="text-[8px] font-bold tracking-wide text-[#f1d176]">SHIFT</span>
+                      <button
+                        type="button"
+                        onClick={() => setIsShift((v) => !v)}
+                        className="w-10 h-10 rounded-full flex items-center justify-center cursor-pointer active:scale-95 transition-all border"
+                        style={{
+                          background: isShift
+                            ? 'linear-gradient(180deg, #fce28c 0%, #eab308 100%)'
+                            : 'linear-gradient(180deg, #e7d08c 0%, #bfa254 100%)',
+                          borderColor: isShift ? '#fef08a' : '#856e32',
+                          boxShadow: isShift
+                            ? '0 0 14px rgba(250, 204, 21, 0.55), inset 0 1px 0 rgba(255,255,255,0.6)'
+                            : 'inset 0 1px 0 rgba(255,255,255,0.45), 0 2px 5px rgba(0,0,0,0.45)',
+                          color: '#1b1d20',
+                        }}
+                        aria-label="Toggle SHIFT"
+                      >
+                        <ArrowUp className="w-4 h-4 stroke-[2.5]" />
+                      </button>
+                    </div>
+
+                    <div className="flex flex-col items-center gap-0.5">
+                      <span className="text-[7px] font-bold tracking-wide text-slate-300">VARIABLE</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStoreMode((s) => !s);
+                          setMobilePanel('vars');
+                        }}
+                        className="w-10 h-10 rounded-full flex items-center justify-center cursor-pointer active:scale-95 border"
+                        style={{
+                          ...sciKeyStyle,
+                          borderColor: storeMode ? '#7ba4ff' : '#131518',
+                          color: storeMode ? '#7ba4ff' : '#e5e7eb',
+                        }}
+                        title={isBn ? 'ভ্যারিয়েবলে মান সংরক্ষণ' : 'Store value to variable'}
+                        aria-label="Variable store mode"
+                      >
+                        <Braces className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <div className="flex flex-col items-center gap-0.5">
+                      <span className="text-[7px] font-bold tracking-wide text-slate-300">FUNCTION</span>
+                      <button
+                        type="button"
+                        onClick={() => insertAtCursor('f(')}
+                        className="w-10 h-10 rounded-full flex items-center justify-center cursor-pointer active:scale-95 border"
+                        style={sciKeyStyle}
+                        title={isBn ? 'f(x) কল করুন' : 'Insert f('}
+                        aria-label="Insert function f(x)"
+                      >
+                        <FunctionSquare className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <div className="flex flex-col items-center gap-0.5">
+                      <span className="text-[7px] font-bold tracking-wide text-slate-300">CATALOG</span>
+                      <button
+                        type="button"
+                        onClick={() => setPopover((p) => (p === 'catalog' ? 'none' : 'catalog'))}
+                        className="w-10 h-10 rounded-full flex items-center justify-center cursor-pointer active:scale-95 border"
+                        style={sciKeyStyle}
+                        aria-label="Function catalog"
+                      >
+                        <BookOpen className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <div className="flex flex-col items-center gap-0.5">
+                      <span className="text-[7px] font-bold tracking-wide text-slate-300">TOOLS</span>
+                      <button
+                        type="button"
+                        onClick={() => setPopover((p) => (p === 'tools' ? 'none' : 'tools'))}
+                        className="w-10 h-10 rounded-full flex items-center justify-center cursor-pointer active:scale-95 border"
+                        style={sciKeyStyle}
+                        aria-label="Tools menu"
+                      >
+                        <MoreHorizontal className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Scientific Function Rows (2 x 6) */}
+                  <div className="mt-2 grid grid-cols-6 gap-1.5">
+                    {renderLegendKey({
+                      label: <span className="italic font-serif text-base">x</span>,
+                      shiftLegend: 'QR',
+                      onClick: () => (isShift ? handleSendToAi() : insertAtCursor('x')),
+                      style: sciKeyStyle,
+                      className: 'h-9 rounded-full',
+                      ariaLabel: 'Variable x',
+                    })}
+                    {renderLegendKey({
+                      label: (
+                        <span className="flex flex-col items-center leading-[0.65] text-[9px]">
+                          <span className="w-2.5 h-[5px] border border-slate-200 rounded-[1px]" />
+                          <span className="w-3 h-[1px] bg-slate-200 my-[1.5px]" />
+                          <span className="w-2.5 h-[5px] border border-slate-200 rounded-[1px] bg-slate-200/70" />
+                        </span>
+                      ),
+                      shiftLegend: 'a b/c',
+                      onClick: () => {
+                        if (isShift) {
+                          handleCycleFormat();
+                          setIsShift(false);
+                        } else {
+                          insertAtCursor('÷');
+                        }
+                      },
+                      style: sciKeyStyle,
+                      className: 'h-9 rounded-lg',
+                      ariaLabel: 'Fraction',
+                    })}
+                    {renderLegendKey({
+                      label: <span className="text-sm font-bold">√□</span>,
+                      shiftLegend: '∛',
+                      onClick: () => insertAtCursor(isShift ? 'cbrt(' : 'sqrt('),
+                      style: sciKeyStyle,
+                      className: 'h-9 rounded-lg',
+                      ariaLabel: 'Square root',
+                    })}
+                    {renderLegendKey({
+                      label: <span className="text-xs font-bold">■<sup className="text-[8px]">□</sup></span>,
+                      shiftLegend: 'x⁻¹',
+                      onClick: () => insertAtCursor(isShift ? '^(-1)' : '^('),
+                      style: sciKeyStyle,
+                      className: 'h-9 rounded-lg',
+                      ariaLabel: 'Exponent',
+                    })}
+                    {renderLegendKey({
+                      label: <span className="text-xs font-bold">■<sup className="text-[8px]">2</sup></span>,
+                      shiftLegend: 'log',
+                      onClick: () => insertAtCursor(isShift ? 'log(' : '^2'),
+                      style: sciKeyStyle,
+                      className: 'h-9 rounded-lg',
+                      ariaLabel: 'Square',
+                    })}
+                    {renderLegendKey({
+                      label: <span className="text-[11px] font-bold">log□</span>,
+                      shiftLegend: 'ln',
+                      onClick: () => insertAtCursor(isShift ? 'ln(' : 'log('),
+                      style: sciKeyStyle,
+                      className: 'h-9 rounded-lg',
+                      ariaLabel: 'Logarithm',
+                    })}
+                  </div>
+
+                  <div className="mt-1.5 grid grid-cols-6 gap-1.5">
+                    {renderLegendKey({
+                      label: <span className="text-[11px] font-bold">Ans</span>,
+                      shiftLegend: 'STO',
+                      onClick: () => {
+                        if (isShift) {
+                          setStoreMode(true);
+                          setIsShift(false);
+                          setMobilePanel('vars');
+                        } else {
+                          insertAtCursor('Ans');
+                        }
+                      },
+                      style: sciKeyStyle,
+                      className: 'h-9 rounded-full',
+                      ariaLabel: 'Previous answer',
+                    })}
+                    {renderLegendKey({
+                      label: <span className="text-[11px] font-bold">sin</span>,
+                      shiftLegend: 'sin⁻¹',
+                      onClick: () => insertAtCursor(isShift ? 'asin(' : 'sin('),
+                      style: sciKeyStyle,
+                      className: 'h-9 rounded-full',
+                      ariaLabel: 'Sine',
+                    })}
+                    {renderLegendKey({
+                      label: <span className="text-[11px] font-bold">cos</span>,
+                      shiftLegend: 'cos⁻¹',
+                      onClick: () => insertAtCursor(isShift ? 'acos(' : 'cos('),
+                      style: sciKeyStyle,
+                      className: 'h-9 rounded-full',
+                      ariaLabel: 'Cosine',
+                    })}
+                    {renderLegendKey({
+                      label: <span className="text-[11px] font-bold">tan</span>,
+                      shiftLegend: 'tan⁻¹',
+                      onClick: () => insertAtCursor(isShift ? 'atan(' : 'tan('),
+                      style: sciKeyStyle,
+                      className: 'h-9 rounded-full',
+                      ariaLabel: 'Tangent',
+                    })}
+                    {renderLegendKey({
+                      label: <span className="text-sm font-bold">(</span>,
+                      shiftLegend: '=',
+                      onClick: () => (isShift ? handleCompute() : insertAtCursor('(')),
+                      style: sciKeyStyle,
+                      className: 'h-9 rounded-full',
+                      ariaLabel: 'Open parenthesis',
+                    })}
+                    {renderLegendKey({
+                      label: <span className="text-sm font-bold">)</span>,
+                      shiftLegend: 'n!',
+                      onClick: () => insertAtCursor(isShift ? '!' : ')'),
+                      style: sciKeyStyle,
+                      className: 'h-9 rounded-full',
+                      ariaLabel: 'Close parenthesis',
+                    })}
+                  </div>
+
+                  {/* Main Physical Numeric & Operator Keypad (4 x 5) */}
+                  <div className="mt-2.5 grid grid-cols-5 gap-x-2 gap-y-1.5">
+                    {renderLegendKey({
+                      label: <span className="text-lg font-bold">7</span>,
+                      shiftLegend: 'π',
+                      onClick: () => insertAtCursor(isShift ? 'π' : '7'),
+                      style: mainKeyStyle,
+                      className: 'h-11 rounded-full',
+                    })}
+                    {renderLegendKey({
+                      label: <span className="text-lg font-bold">8</span>,
+                      shiftLegend: 'e',
+                      onClick: () => insertAtCursor(isShift ? 'e' : '8'),
+                      style: mainKeyStyle,
+                      className: 'h-11 rounded-full',
+                    })}
+                    {renderLegendKey({
+                      label: <span className="text-lg font-bold">9</span>,
+                      shiftLegend: '%',
+                      onClick: () => insertAtCursor(isShift ? '%' : '9'),
+                      style: mainKeyStyle,
+                      className: 'h-11 rounded-full',
+                    })}
+                    {renderLegendKey({
+                      label: <Delete className="w-4 h-4" />,
+                      shiftLegend: 'INS',
+                      onClick: handleBackspace,
+                      style: opKeyStyle,
+                      className: 'h-11 rounded-full',
+                      ariaLabel: 'Backspace',
+                    })}
+                    {renderLegendKey({
+                      label: <span className="text-sm font-extrabold">AC</span>,
+                      shiftLegend: 'OFF',
+                      onClick: handleClearAll,
+                      style: opKeyStyle,
+                      className: 'h-11 rounded-full',
+                      ariaLabel: 'All clear',
+                    })}
+
+                    {renderLegendKey({
+                      label: <span className="text-lg font-bold">4</span>,
+                      shiftLegend: 'A',
+                      onClick: () => insertAtCursor(isShift ? 'A' : '4'),
+                      style: mainKeyStyle,
+                      className: 'h-11 rounded-full',
+                    })}
+                    {renderLegendKey({
+                      label: <span className="text-lg font-bold">5</span>,
+                      shiftLegend: 'B',
+                      onClick: () => insertAtCursor(isShift ? 'B' : '5'),
+                      style: mainKeyStyle,
+                      className: 'h-11 rounded-full',
+                    })}
+                    {renderLegendKey({
+                      label: <span className="text-lg font-bold">6</span>,
+                      shiftLegend: 'C',
+                      onClick: () => insertAtCursor(isShift ? 'C' : '6'),
+                      style: mainKeyStyle,
+                      className: 'h-11 rounded-full',
+                    })}
+                    {renderLegendKey({
+                      label: <span className="text-lg font-bold">×</span>,
+                      onClick: () => insertAtCursor('×'),
+                      style: opKeyStyle,
+                      className: 'h-11 rounded-full',
+                    })}
+                    {renderLegendKey({
+                      label: <span className="text-lg font-bold">÷</span>,
+                      onClick: () => insertAtCursor('÷'),
+                      style: opKeyStyle,
+                      className: 'h-11 rounded-full',
+                    })}
+
+                    {renderLegendKey({
+                      label: <span className="text-lg font-bold">1</span>,
+                      shiftLegend: 'D',
+                      onClick: () => insertAtCursor(isShift ? 'D' : '1'),
+                      style: mainKeyStyle,
+                      className: 'h-11 rounded-full',
+                    })}
+                    {renderLegendKey({
+                      label: <span className="text-lg font-bold">2</span>,
+                      shiftLegend: 'E',
+                      onClick: () => insertAtCursor(isShift ? 'E' : '2'),
+                      style: mainKeyStyle,
+                      className: 'h-11 rounded-full',
+                    })}
+                    {renderLegendKey({
+                      label: <span className="text-lg font-bold">3</span>,
+                      shiftLegend: 'F',
+                      onClick: () => insertAtCursor(isShift ? 'F' : '3'),
+                      style: mainKeyStyle,
+                      className: 'h-11 rounded-full',
+                    })}
+                    {renderLegendKey({
+                      label: <span className="text-lg font-bold">+</span>,
+                      shiftLegend: 'mod',
+                      onClick: () => insertAtCursor(isShift ? ' mod ' : '+'),
+                      style: opKeyStyle,
+                      className: 'h-11 rounded-full',
+                    })}
+                    {renderLegendKey({
+                      label: <span className="text-lg font-bold">−</span>,
+                      shiftLegend: '(-)',
+                      onClick: () => insertAtCursor(isShift ? '(-' : '-'),
+                      style: opKeyStyle,
+                      className: 'h-11 rounded-full',
+                    })}
+
+                    {renderLegendKey({
+                      label: <span className="text-lg font-bold">0</span>,
+                      shiftLegend: 'x',
+                      onClick: () => insertAtCursor(isShift ? 'x' : '0'),
+                      style: mainKeyStyle,
+                      className: 'h-11 rounded-full',
+                    })}
+                    {renderLegendKey({
+                      label: <span className="text-xl font-bold leading-none">.</span>,
+                      shiftLegend: 'y',
+                      onClick: () => insertAtCursor(isShift ? 'y' : '.'),
+                      style: mainKeyStyle,
+                      className: 'h-11 rounded-full',
+                    })}
+                    {renderLegendKey({
+                      label: <span className="text-xs font-bold">×10<sup className="text-[8px]">n</sup></span>,
+                      shiftLegend: 'z',
+                      onClick: () => insertAtCursor(isShift ? 'z' : '×10^'),
+                      style: mainKeyStyle,
+                      className: 'h-11 rounded-full',
+                    })}
+                    {renderLegendKey({
+                      label: (
+                        <span className="flex flex-col items-center leading-none">
+                          <RefreshCw className="w-3.5 h-3.5 mb-[1px]" />
+                          <span className="text-[6.5px] font-extrabold tracking-tighter">FORMAT</span>
+                        </span>
+                      ),
+                      onClick: handleCycleFormat,
+                      style: opKeyStyle,
+                      className: 'h-11 rounded-full',
+                      ariaLabel: 'Toggle result format',
+                    })}
+                    {renderLegendKey({
+                      label: <span className="text-xs font-extrabold tracking-wide">EXE</span>,
+                      shiftLegend: '≈',
+                      onClick: () => handleCompute(isShift),
+                      style: {
+                        background: 'linear-gradient(180deg, #565d68 0%, #3d424b 100%)',
+                        borderColor: '#23262c',
+                        boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.22), 0 2px 5px rgba(0,0,0,0.5)',
+                        color: '#ffffff',
+                      },
+                      className: 'h-11 rounded-full',
+                      ariaLabel: 'Execute calculation',
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* RIGHT PANEL: Variables + f(x) / g(x) + Keyboard Hint */}
+              <div
+                className={
+                  'rounded-2xl border flex flex-col overflow-hidden min-h-[380px] lg:min-h-[590px] ' +
+                  (mobilePanel === 'vars' ? 'flex' : 'hidden lg:flex')
+                }
+                style={{ background: '#0e1117', borderColor: '#262d3a' }}
+              >
+                <div
+                  className="flex items-center justify-between px-4 py-3 border-b shrink-0"
+                  style={{ borderColor: '#202632' }}
+                >
+                  <div className="flex items-center gap-2 text-slate-100 font-semibold text-sm">
+                    <Braces className="w-4 h-4 text-slate-300" />
+                    <span>{isBn ? 'ভ্যারিয়েবল' : 'Variables'}</span>
+                  </div>
+                  {storeMode && (
+                    <span className="text-[10px] font-bold text-[#65d6c4]">
+                      {isBn ? 'সেভ করতে ট্যাপ করুন' : 'Tap var to store'}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex-1 overflow-y-auto px-4 py-2 space-y-0.5 font-mono-num">
+                  {VAR_KEYS.map((k) => {
+                    const isLower = k === 'x' || k === 'y' || k === 'z';
+                    return (
+                      <div
+                        key={k}
+                        className="group flex items-center justify-between py-2 border-b border-slate-800/40 last:border-b-0"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (storeMode) {
+                              handleStoreToVar(k);
+                            } else {
+                              insertAtCursor(k);
+                              setMobilePanel('calc');
+                            }
+                          }}
+                          className={
+                            'flex-1 flex items-center justify-between text-left cursor-pointer hover:opacity-90 pr-2 ' +
+                            (storeMode ? 'ring-1 ring-[#65d6c4]/40 rounded px-1.5 -mx-1.5 py-0.5' : '')
+                          }
+                        >
+                          <span
+                            className={
+                              'text-sm font-bold ' + (isLower ? 'italic font-serif text-base' : '')
+                            }
+                            style={{ color: '#7ba4ff' }}
+                          >
+                            {k}
+                          </span>
+                          <span className="text-sm font-semibold tabular-nums text-slate-200">
+                            {formatNumResult(variables[k])}
+                          </span>
+                        </button>
+                        {!storeMode && (
+                          <button
+                            type="button"
+                            onClick={() => handleStoreToVar(k)}
+                            className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 hover:text-[#65d6c4] opacity-70 sm:opacity-0 sm:group-hover:opacity-100 cursor-pointer transition-opacity shrink-0"
+                            title={isBn ? 'বর্তমান ফলাফল সংরক্ষণ করুন' : 'Store current result'}
+                          >
+                            STO
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+
+                  {/* Ans Row */}
                   <button
                     type="button"
-                    onClick={() => setAngleMode((m) => (m === 'DEG' ? 'RAD' : 'DEG'))}
-                    className="px-2.5 py-1 rounded-lg border text-[10px] font-extrabold cursor-pointer transition-colors"
-                    style={{ background: 'var(--fm-accent-soft)', color: 'var(--fm-accent)', borderColor: 'var(--fm-line)' }}
+                    onClick={() => {
+                      insertAtCursor('Ans');
+                      setMobilePanel('calc');
+                    }}
+                    className="w-full flex items-center justify-between py-2 border-b border-slate-800/60 cursor-pointer hover:opacity-90 text-left"
                   >
-                    {angleMode}
+                    <span className="text-sm font-bold" style={{ color: '#7ba4ff' }}>
+                      Ans
+                    </span>
+                    <span className="text-sm font-semibold tabular-nums text-slate-100">
+                      {lastAns}
+                    </span>
                   </button>
-                )}
-                {hasMemory && (
-                  <span className="px-2.5 py-1 rounded-lg border text-[10px] font-bold" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-cyan)' }}>
-                    M = {formatNumResult(memory)}
-                  </span>
-                )}
-              </div>
-            </div>
 
-            {/* Expression & Output Display */}
-            <div
-              className="p-4 rounded-2xl border space-y-2"
-              style={{
-                background: 'var(--fm-input)',
-                borderColor: errorMsg ? 'var(--fm-red)' : 'var(--fm-line)',
-              }}
-            >
-              <div className="flex items-center justify-between gap-2 text-[11px]">
-                <span className="font-semibold truncate" style={{ color: errorMsg ? 'var(--fm-red)' : 'var(--fm-muted)' }}>
-                  {errorMsg
-                    ? errorMsg
-                    : calcMode === 'standard'
-                      ? isBn ? 'স্ট্যান্ডার্ড ক্যালকুলেশন' : 'Standard Calculation'
-                      : isBn ? `সায়েন্টিফিক · ${angleMode}` : `Scientific · ${angleMode}`}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (display && display !== 'Error') {
-                      navigator.clipboard?.writeText(display).catch(() => {});
-                      setCopied(true);
-                      window.setTimeout(() => setCopied(false), 1600);
-                    }
-                  }}
-                  className="text-[11px] font-semibold flex items-center gap-1 cursor-pointer shrink-0"
-                  style={{ color: copied ? 'var(--fm-green)' : 'var(--fm-muted)' }}
-                >
-                  {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                  <span>{copied ? (isBn ? 'কপিড' : 'Copied') : (isBn ? 'কপি' : 'Copy')}</span>
-                </button>
-              </div>
-              <input
-                type="text"
-                value={exprInput}
-                onChange={(e) => {
-                  setErrorMsg(null);
-                  setExprInput(e.target.value);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    handleCompute();
-                  }
-                }}
-                placeholder={
-                  calcMode === 'standard'
-                    ? isBn ? 'হিসাব লিখুন যেমন: 125 × 8 + 15%...' : 'Type e.g. 125 × 8 + 15%...'
-                    : isBn ? 'সমীকরণ লিখুন (যেমন: sin(30) + sqrt(16))...' : 'Type expression e.g. sin(30) + 2*(5^2)...'
-                }
-                className="w-full bg-transparent text-xs sm:text-sm font-mono-num focus:outline-none text-right"
-                style={{ color: 'var(--fm-muted)' }}
-              />
-              <div
-                className="text-3xl sm:text-4xl font-extrabold font-mono-num text-right truncate leading-none pt-0.5"
-                style={{ color: display === 'Error' ? 'var(--fm-red)' : 'var(--fm-text)' }}
-              >
-                {display}
-              </div>
-            </div>
-
-            {calcMode === 'standard' ? (
-              /* Dedicated Ergonomic 4-Column Standard Calculator Grid */
-              <div className="space-y-2 select-none font-mono-num text-sm font-bold">
-                <div className="grid grid-cols-4 gap-2 text-xs">
-                  <button type="button" onClick={() => { setMemory(0); setHasMemory(false); }} className="py-2 rounded-xl border cursor-pointer transition-colors hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>MC</button>
-                  <button type="button" onClick={() => { if (hasMemory) appendToken(formatNumResult(memory)); }} className="py-2 rounded-xl border cursor-pointer transition-colors hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: hasMemory ? 'var(--fm-cyan)' : 'var(--fm-muted)' }}>MR</button>
-                  <button type="button" onClick={() => handleMemoryAdd(1)} className="py-2 rounded-xl border cursor-pointer transition-colors hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>M+</button>
-                  <button type="button" onClick={() => handleMemoryAdd(-1)} className="py-2 rounded-xl border cursor-pointer transition-colors hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>M−</button>
+                  {/* f(x)= and g(x)= editable functions */}
+                  <div className="pt-2.5 space-y-1.5">
+                    <label className="flex items-center gap-1.5 text-xs">
+                      <span className="text-slate-300 font-semibold shrink-0 w-9">f(x)=</span>
+                      <input
+                        type="text"
+                        value={fnDefs.f}
+                        onChange={(e) => setFnDefs((prev) => ({ ...prev, f: e.target.value }))}
+                        placeholder="x^2 + 1"
+                        className="flex-1 min-w-0 bg-[#141923] border border-slate-800 focus:border-[#65d6c4] rounded-md px-2 py-1 text-xs text-slate-100 font-mono-num focus:outline-none"
+                      />
+                    </label>
+                    <label className="flex items-center gap-1.5 text-xs">
+                      <span className="text-slate-300 font-semibold shrink-0 w-9">g(x)=</span>
+                      <input
+                        type="text"
+                        value={fnDefs.g}
+                        onChange={(e) => setFnDefs((prev) => ({ ...prev, g: e.target.value }))}
+                        placeholder="2*x + 3"
+                        className="flex-1 min-w-0 bg-[#141923] border border-slate-800 focus:border-[#65d6c4] rounded-md px-2 py-1 text-xs text-slate-100 font-mono-num focus:outline-none"
+                      />
+                    </label>
+                  </div>
                 </div>
 
-                <div className="grid grid-cols-4 gap-2">
-                  <button type="button" onClick={handleClearAll} className="py-3 rounded-xl border cursor-pointer transition-transform active:scale-95" style={{ background: 'rgba(248, 129, 142, 0.14)', borderColor: 'var(--fm-red)', color: 'var(--fm-red)' }}>AC</button>
-                  <button type="button" onClick={() => { setErrorMsg(null); setExprInput((p) => p.slice(0, -1)); }} className="py-3 rounded-xl border cursor-pointer transition-transform active:scale-95" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>⌫</button>
-                  <button type="button" onClick={() => appendToken('%')} className="py-3 rounded-xl border cursor-pointer transition-transform active:scale-95" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-cyan)' }}>%</button>
-                  <button type="button" onClick={() => appendToken('÷')} className="py-3 rounded-xl border cursor-pointer transition-transform active:scale-95 text-base" style={{ background: 'var(--fm-accent-soft)', borderColor: 'var(--fm-line)', color: 'var(--fm-accent)' }}>÷</button>
-                </div>
-
-                <div className="grid grid-cols-4 gap-2">
-                  <button type="button" onClick={() => appendToken('7')} className="py-3 rounded-xl border cursor-pointer transition-transform active:scale-95 hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>7</button>
-                  <button type="button" onClick={() => appendToken('8')} className="py-3 rounded-xl border cursor-pointer transition-transform active:scale-95 hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>8</button>
-                  <button type="button" onClick={() => appendToken('9')} className="py-3 rounded-xl border cursor-pointer transition-transform active:scale-95 hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>9</button>
-                  <button type="button" onClick={() => appendToken('×')} className="py-3 rounded-xl border cursor-pointer transition-transform active:scale-95 text-base" style={{ background: 'var(--fm-accent-soft)', borderColor: 'var(--fm-line)', color: 'var(--fm-accent)' }}>×</button>
-                </div>
-
-                <div className="grid grid-cols-4 gap-2">
-                  <button type="button" onClick={() => appendToken('4')} className="py-3 rounded-xl border cursor-pointer transition-transform active:scale-95 hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>4</button>
-                  <button type="button" onClick={() => appendToken('5')} className="py-3 rounded-xl border cursor-pointer transition-transform active:scale-95 hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>5</button>
-                  <button type="button" onClick={() => appendToken('6')} className="py-3 rounded-xl border cursor-pointer transition-transform active:scale-95 hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>6</button>
-                  <button type="button" onClick={() => appendToken('-')} className="py-3 rounded-xl border cursor-pointer transition-transform active:scale-95 text-base" style={{ background: 'var(--fm-accent-soft)', borderColor: 'var(--fm-line)', color: 'var(--fm-accent)' }}>−</button>
-                </div>
-
-                <div className="grid grid-cols-4 gap-2">
-                  <button type="button" onClick={() => appendToken('1')} className="py-3 rounded-xl border cursor-pointer transition-transform active:scale-95 hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>1</button>
-                  <button type="button" onClick={() => appendToken('2')} className="py-3 rounded-xl border cursor-pointer transition-transform active:scale-95 hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>2</button>
-                  <button type="button" onClick={() => appendToken('3')} className="py-3 rounded-xl border cursor-pointer transition-transform active:scale-95 hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>3</button>
-                  <button type="button" onClick={() => appendToken('+')} className="py-3 rounded-xl border cursor-pointer transition-transform active:scale-95 text-base" style={{ background: 'var(--fm-accent-soft)', borderColor: 'var(--fm-line)', color: 'var(--fm-accent)' }}>+</button>
-                </div>
-
-                <div className="grid grid-cols-4 gap-2">
-                  <button type="button" onClick={handleToggleSign} className="py-3 rounded-xl border cursor-pointer transition-transform active:scale-95" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-cyan)' }}>+/−</button>
-                  <button type="button" onClick={() => appendToken('0')} className="py-3 rounded-xl border cursor-pointer transition-transform active:scale-95 hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>0</button>
-                  <button type="button" onClick={() => appendToken('.')} className="py-3 rounded-xl border cursor-pointer transition-transform active:scale-95 hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>.</button>
-                  <button type="button" onClick={handleCompute} className="fm-btn-primary py-3 rounded-xl cursor-pointer text-base">=</button>
+                {/* Keyboard Hint Footer Card */}
+                <div className="p-3 shrink-0">
+                  <div
+                    className="rounded-xl border px-3 py-2.5 space-y-1"
+                    style={{ background: '#141923', borderColor: '#242c3b' }}
+                  >
+                    <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
+                      <Keyboard className="w-3.5 h-3.5 text-[#7ba4ff]" />
+                      <span>{isBn ? 'কীবোর্ড' : 'Keyboard'}</span>
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] font-mono-num">
+                      <span className="font-bold text-slate-100">0-9 . + - * /</span>
+                      <span className="text-slate-400">Type</span>
+                    </div>
+                  </div>
                 </div>
               </div>
-            ) : (
-              /* Upgraded Full 6-Column Scientific Keypad Grid */
-              <div className="space-y-1.5 select-none font-mono-num text-xs font-bold">
-                <div className="grid grid-cols-6 gap-1.5">
-                  <button type="button" onClick={() => setIsSecond((v) => !v)} className="py-2 rounded-xl border cursor-pointer" style={{ background: isSecond ? 'var(--fm-gold)' : 'var(--fm-input)', color: isSecond ? '#08101c' : 'var(--fm-gold)', borderColor: 'var(--fm-line)' }}>2nd</button>
-                  <button type="button" onClick={() => { setMemory(0); setHasMemory(false); }} className="py-2 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>MC</button>
-                  <button type="button" onClick={() => { if (hasMemory) appendToken(formatNumResult(memory)); }} className="py-2 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: hasMemory ? 'var(--fm-cyan)' : 'var(--fm-muted)' }}>MR</button>
-                  <button type="button" onClick={() => handleMemoryAdd(1)} className="py-2 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>M+</button>
-                  <button type="button" onClick={() => handleMemoryAdd(-1)} className="py-2 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>M−</button>
-                  <button type="button" onClick={handleClearAll} className="py-2 rounded-xl border cursor-pointer" style={{ background: 'rgba(248, 129, 142, 0.14)', borderColor: 'var(--fm-red)', color: 'var(--fm-red)' }}>AC</button>
-                </div>
-
-                <div className="grid grid-cols-6 gap-1.5">
-                  <button type="button" onClick={() => appendToken(isSecond ? 'asin(' : 'sin(')} className="py-2 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-cyan)' }}>{isSecond ? 'sin⁻¹' : 'sin'}</button>
-                  <button type="button" onClick={() => appendToken(isSecond ? 'acos(' : 'cos(')} className="py-2 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-cyan)' }}>{isSecond ? 'cos⁻¹' : 'cos'}</button>
-                  <button type="button" onClick={() => appendToken(isSecond ? 'atan(' : 'tan(')} className="py-2 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-cyan)' }}>{isSecond ? 'tan⁻¹' : 'tan'}</button>
-                  <button type="button" onClick={() => appendToken('(')} className="py-2 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>(</button>
-                  <button type="button" onClick={() => appendToken(')')} className="py-2 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>)</button>
-                  <button type="button" onClick={() => { setErrorMsg(null); setExprInput((p) => p.slice(0, -1)); }} className="py-2 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>⌫</button>
-                </div>
-
-                <div className="grid grid-cols-6 gap-1.5">
-                  <button type="button" onClick={() => appendToken(isSecond ? 'cbrt(' : 'sqrt(')} className="py-2 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-cyan)' }}>{isSecond ? '∛x' : '√x'}</button>
-                  <button type="button" onClick={() => appendToken('7')} className="py-2.5 rounded-xl border cursor-pointer text-sm hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>7</button>
-                  <button type="button" onClick={() => appendToken('8')} className="py-2.5 rounded-xl border cursor-pointer text-sm hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>8</button>
-                  <button type="button" onClick={() => appendToken('9')} className="py-2.5 rounded-xl border cursor-pointer text-sm hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>9</button>
-                  <button type="button" onClick={() => appendToken('^')} className="py-2 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-cyan)' }}>xʸ</button>
-                  <button type="button" onClick={() => appendToken('÷')} className="py-2 rounded-xl border cursor-pointer text-sm" style={{ background: 'var(--fm-accent-soft)', borderColor: 'var(--fm-line)', color: 'var(--fm-accent)' }}>÷</button>
-                </div>
-
-                <div className="grid grid-cols-6 gap-1.5">
-                  <button type="button" onClick={() => appendToken('log(')} className="py-2 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-cyan)' }}>log</button>
-                  <button type="button" onClick={() => appendToken('4')} className="py-2.5 rounded-xl border cursor-pointer text-sm hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>4</button>
-                  <button type="button" onClick={() => appendToken('5')} className="py-2.5 rounded-xl border cursor-pointer text-sm hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>5</button>
-                  <button type="button" onClick={() => appendToken('6')} className="py-2.5 rounded-xl border cursor-pointer text-sm hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>6</button>
-                  <button type="button" onClick={() => appendToken('ln(')} className="py-2 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-cyan)' }}>ln</button>
-                  <button type="button" onClick={() => appendToken('×')} className="py-2 rounded-xl border cursor-pointer text-sm" style={{ background: 'var(--fm-accent-soft)', borderColor: 'var(--fm-line)', color: 'var(--fm-accent)' }}>×</button>
-                </div>
-
-                <div className="grid grid-cols-6 gap-1.5">
-                  <button type="button" onClick={() => appendToken('!')} className="py-2 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-cyan)' }}>n!</button>
-                  <button type="button" onClick={() => appendToken('1')} className="py-2.5 rounded-xl border cursor-pointer text-sm hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>1</button>
-                  <button type="button" onClick={() => appendToken('2')} className="py-2.5 rounded-xl border cursor-pointer text-sm hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>2</button>
-                  <button type="button" onClick={() => appendToken('3')} className="py-2.5 rounded-xl border cursor-pointer text-sm hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>3</button>
-                  <button type="button" onClick={() => applyImmediateFn('sqr')} className="py-2 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-cyan)' }}>x²</button>
-                  <button type="button" onClick={() => appendToken('-')} className="py-2 rounded-xl border cursor-pointer text-sm" style={{ background: 'var(--fm-accent-soft)', borderColor: 'var(--fm-line)', color: 'var(--fm-accent)' }}>−</button>
-                </div>
-
-                <div className="grid grid-cols-6 gap-1.5">
-                  <button type="button" onClick={() => appendToken('π')} className="py-2 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-gold)' }}>π</button>
-                  <button type="button" onClick={() => appendToken('e')} className="py-2 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-gold)' }}>e</button>
-                  <button type="button" onClick={() => appendToken('0')} className="py-2.5 rounded-xl border cursor-pointer text-sm hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>0</button>
-                  <button type="button" onClick={() => appendToken('.')} className="py-2.5 rounded-xl border cursor-pointer text-sm hover:border-[var(--fm-accent)]" style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}>.</button>
-                  <button type="button" onClick={handleToggleSign} className="py-2 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-cyan)' }}>+/−</button>
-                  <button type="button" onClick={() => appendToken('+')} className="py-2 rounded-xl border cursor-pointer text-sm" style={{ background: 'var(--fm-accent-soft)', borderColor: 'var(--fm-line)', color: 'var(--fm-accent)' }}>+</button>
-                </div>
-
-                <div className="grid grid-cols-6 gap-1.5">
-                  <button type="button" onClick={() => appendToken('%')} className="py-2.5 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-cyan)' }}>%</button>
-                  <button type="button" onClick={() => appendToken(' mod ')} className="py-2.5 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-muted)' }}>mod</button>
-                  <button type="button" onClick={() => { if (lastAns && lastAns !== 'Error') appendToken(lastAns); }} className="py-2.5 rounded-xl border cursor-pointer" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)', color: 'var(--fm-gold)' }}>ANS</button>
-                  <button type="button" onClick={handleCompute} className="col-span-3 fm-btn-primary py-2.5 rounded-xl cursor-pointer text-base">=</button>
-                </div>
-              </div>
-            )}
-            <div className="hidden sm:flex items-center justify-between text-[10px] pt-1 px-0.5" style={{ color: 'var(--fm-muted)' }}>
-              <span>{isBn ? 'কীবোর্ড: 0–9 + − × ÷ · Enter: হিসাব · Del: AC' : 'Keyboard: 0–9 + − * / · Enter: = · Del: Clear'}</span>
-              <span>{isBn ? '↑/↓: হিস্ট্রি · Esc: বন্ধ' : '↑/↓: History · Esc: Close'}</span>
             </div>
           </div>
         ) : tab === 'base' ? (
-          <div className="p-4 space-y-3">
-            <p className="text-xs" style={{ color: 'var(--fm-muted)' }}>
+          <div className="p-5 space-y-3 text-slate-100">
+            <p className="text-xs text-slate-400">
               {isBn
                 ? 'HSC ICT অধ্যায় ৩-এর জন্য ডেসিমাল, বাইনারি, অক্টাল ও হেক্সাডেসিমাল তাৎক্ষণিক রূপান্তর:'
                 : 'Instant Base-N converter (Decimal, Binary, Octal, Hexadecimal for ICT Chapter 3):'}
             </p>
             <div className="space-y-2.5">
               <div>
-                <label className="text-[11px] font-bold block mb-1" style={{ color: 'var(--fm-cyan)' }}>Decimal (Base 10)</label>
+                <label className="text-[11px] font-bold block mb-1 text-[#7ba4ff]">Decimal (Base 10)</label>
                 <input
                   type="text"
                   value={decInput}
@@ -1058,11 +2224,11 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
                     setDecInput(v);
                     if (/^-?\d+$/.test(v.trim())) syncFromInt(parseInt(v.trim(), 10));
                   }}
-                  className="fm-input w-full px-3 py-2 text-xs font-mono-num"
+                  className="w-full rounded-xl bg-[#141923] border border-[#2a3345] px-3 py-2 text-xs font-mono-num text-slate-100 focus:outline-none focus:border-[#65d6c4]"
                 />
               </div>
               <div>
-                <label className="text-[11px] font-bold block mb-1" style={{ color: 'var(--fm-green)' }}>Binary (Base 2)</label>
+                <label className="text-[11px] font-bold block mb-1 text-[#5ad8a6]">Binary (Base 2)</label>
                 <input
                   type="text"
                   value={binInput}
@@ -1071,11 +2237,11 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
                     setBinInput(v);
                     if (/^-?[01]+$/.test(v.trim())) syncFromInt(parseInt(v.trim(), 2));
                   }}
-                  className="fm-input w-full px-3 py-2 text-xs font-mono-num"
+                  className="w-full rounded-xl bg-[#141923] border border-[#2a3345] px-3 py-2 text-xs font-mono-num text-slate-100 focus:outline-none focus:border-[#65d6c4]"
                 />
               </div>
               <div>
-                <label className="text-[11px] font-bold block mb-1" style={{ color: 'var(--fm-gold)' }}>Octal (Base 8)</label>
+                <label className="text-[11px] font-bold block mb-1 text-[#e8c98a]">Octal (Base 8)</label>
                 <input
                   type="text"
                   value={octInput}
@@ -1084,11 +2250,11 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
                     setOctInput(v);
                     if (/^-?[0-7]+$/.test(v.trim())) syncFromInt(parseInt(v.trim(), 8));
                   }}
-                  className="fm-input w-full px-3 py-2 text-xs font-mono-num"
+                  className="w-full rounded-xl bg-[#141923] border border-[#2a3345] px-3 py-2 text-xs font-mono-num text-slate-100 focus:outline-none focus:border-[#65d6c4]"
                 />
               </div>
               <div>
-                <label className="text-[11px] font-bold block mb-1" style={{ color: 'var(--fm-accent)' }}>Hexadecimal (Base 16)</label>
+                <label className="text-[11px] font-bold block mb-1 text-[#65d6c4]">Hexadecimal (Base 16)</label>
                 <input
                   type="text"
                   value={hexInput}
@@ -1097,31 +2263,29 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
                     setHexInput(v);
                     if (/^-?[0-9A-F]+$/.test(v.trim())) syncFromInt(parseInt(v.trim(), 16));
                   }}
-                  className="fm-input w-full px-3 py-2 text-xs font-mono-num"
+                  className="w-full rounded-xl bg-[#141923] border border-[#2a3345] px-3 py-2 text-xs font-mono-num text-slate-100 focus:outline-none focus:border-[#65d6c4]"
                 />
               </div>
             </div>
           </div>
         ) : tab === 'solver' ? (
-          <div className="p-4 space-y-4">
-            {/* Quadratic Solver */}
-            <div className="p-3.5 rounded-xl border space-y-2" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
-              <div className="text-xs font-extrabold" style={{ color: 'var(--fm-gold)' }}>
+          <div className="p-5 space-y-4 text-slate-100">
+            <div className="p-3.5 rounded-xl border space-y-2 bg-[#12161f] border-[#252d3c]">
+              <div className="text-xs font-bold text-[#e8c98a]">
                 {isBn ? 'দ্বিঘাত সমীকরণ সমাধান (ax² + bx + c = 0)' : 'Quadratic Equation Solver (ax² + bx + c = 0)'}
               </div>
               <div className="grid grid-cols-3 gap-2">
-                <input type="number" value={quadA} onChange={(e) => setQuadA(e.target.value)} placeholder="a" className="fm-input px-2.5 py-1.5 text-xs font-mono-num" />
-                <input type="number" value={quadB} onChange={(e) => setQuadB(e.target.value)} placeholder="b" className="fm-input px-2.5 py-1.5 text-xs font-mono-num" />
-                <input type="number" value={quadC} onChange={(e) => setQuadC(e.target.value)} placeholder="c" className="fm-input px-2.5 py-1.5 text-xs font-mono-num" />
+                <input type="number" value={quadA} onChange={(e) => setQuadA(e.target.value)} placeholder="a" className="rounded-lg bg-[#0c1017] border border-[#2a3345] px-2.5 py-1.5 text-xs font-mono-num text-slate-100" />
+                <input type="number" value={quadB} onChange={(e) => setQuadB(e.target.value)} placeholder="b" className="rounded-lg bg-[#0c1017] border border-[#2a3345] px-2.5 py-1.5 text-xs font-mono-num text-slate-100" />
+                <input type="number" value={quadC} onChange={(e) => setQuadC(e.target.value)} placeholder="c" className="rounded-lg bg-[#0c1017] border border-[#2a3345] px-2.5 py-1.5 text-xs font-mono-num text-slate-100" />
               </div>
-              <div className="text-xs font-mono-num font-bold pt-1" style={{ color: 'var(--fm-green)' }}>
+              <div className="text-xs font-mono-num font-bold pt-1 text-[#5ad8a6]">
                 {solveQuadratic()}
               </div>
             </div>
 
-            {/* Derivative & Definite Integral */}
-            <div className="p-3.5 rounded-xl border space-y-2.5" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
-              <div className="text-xs font-extrabold" style={{ color: 'var(--fm-cyan)' }}>
+            <div className="p-3.5 rounded-xl border space-y-2.5 bg-[#12161f] border-[#252d3c]">
+              <div className="text-xs font-bold text-[#7ba4ff]">
                 {isBn ? 'ক্যালকুলাস: d/dx ও নির্দিষ্ট সমাকল ∫ f(x) dx' : 'Calculus: Numerical d/dx & Definite Integral ∫'}
               </div>
               <input
@@ -1129,35 +2293,34 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
                 value={calcFx}
                 onChange={(e) => setCalcFx(e.target.value)}
                 placeholder="f(x) e.g. x^2 + 3*x or sin(x)"
-                className="fm-input w-full px-3 py-1.5 text-xs font-mono-num"
+                className="w-full rounded-lg bg-[#0c1017] border border-[#2a3345] px-3 py-1.5 text-xs font-mono-num text-slate-100"
               />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                <div className="p-2.5 rounded-lg border space-y-1" style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}>
+                <div className="p-2.5 rounded-lg border space-y-1 bg-[#0c1017] border-[#232b3a]">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold">d/dx at x₀ =</span>
-                    <input type="number" value={derivX0} onChange={(e) => setDerivX0(e.target.value)} className="fm-input w-16 px-2 py-1 text-xs font-mono-num" />
+                    <span className="font-semibold">d/dx at x₀ =</span>
+                    <input type="number" value={derivX0} onChange={(e) => setDerivX0(e.target.value)} className="w-16 rounded bg-[#141923] border border-[#2a3345] px-2 py-1 text-xs font-mono-num text-slate-100" />
                   </div>
-                  <div className="font-mono-num font-extrabold" style={{ color: 'var(--fm-gold)' }}>
+                  <div className="font-mono-num font-bold text-[#e8c98a]">
                     f&apos;({derivX0}) ≈ {computeDerivative()}
                   </div>
                 </div>
-                <div className="p-2.5 rounded-lg border space-y-1" style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}>
+                <div className="p-2.5 rounded-lg border space-y-1 bg-[#0c1017] border-[#232b3a]">
                   <div className="flex items-center gap-1.5">
-                    <span className="font-bold">∫ from</span>
-                    <input type="number" value={integA} onChange={(e) => setIntegA(e.target.value)} className="fm-input w-14 px-1.5 py-1 text-xs font-mono-num" />
+                    <span className="font-semibold">∫ from</span>
+                    <input type="number" value={integA} onChange={(e) => setIntegA(e.target.value)} className="w-14 rounded bg-[#141923] border border-[#2a3345] px-1.5 py-1 text-xs font-mono-num text-slate-100" />
                     <span>to</span>
-                    <input type="number" value={integB} onChange={(e) => setIntegB(e.target.value)} className="fm-input w-14 px-1.5 py-1 text-xs font-mono-num" />
+                    <input type="number" value={integB} onChange={(e) => setIntegB(e.target.value)} className="w-14 rounded bg-[#141923] border border-[#2a3345] px-1.5 py-1 text-xs font-mono-num text-slate-100" />
                   </div>
-                  <div className="font-mono-num font-extrabold" style={{ color: 'var(--fm-green)' }}>
+                  <div className="font-mono-num font-bold text-[#5ad8a6]">
                     Area ≈ {computeIntegral()}
                   </div>
                 </div>
               </div>
             </div>
 
-            {/* Statistics */}
-            <div className="p-3.5 rounded-xl border space-y-2" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
-              <div className="text-xs font-extrabold">
+            <div className="p-3.5 rounded-xl border space-y-2 bg-[#12161f] border-[#252d3c]">
+              <div className="text-xs font-bold">
                 {isBn ? 'পরিসংখ্যান (গড় ও পরিমিত ব্যবধান)' : 'Quick Statistics (Mean & SD)'}
               </div>
               <input
@@ -1165,42 +2328,109 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
                 value={statsInput}
                 onChange={(e) => setStatsInput(e.target.value)}
                 placeholder="Comma separated values: 82, 88, 91..."
-                className="fm-input w-full px-3 py-1.5 text-xs font-mono-num"
+                className="w-full rounded-lg bg-[#0c1017] border border-[#2a3345] px-3 py-1.5 text-xs font-mono-num text-slate-100"
               />
               {stats && (
                 <div className="grid grid-cols-4 gap-2 text-[11px] font-mono-num pt-1">
                   <div>n: <strong>{stats.count}</strong></div>
                   <div>Σ: <strong>{stats.sum}</strong></div>
-                  <div style={{ color: 'var(--fm-cyan)' }}>Mean: <strong>{stats.mean}</strong></div>
-                  <div style={{ color: 'var(--fm-gold)' }}>σ: <strong>{stats.sd}</strong></div>
+                  <div className="text-[#7ba4ff]">Mean: <strong>{stats.mean}</strong></div>
+                  <div className="text-[#e8c98a]">σ: <strong>{stats.sd}</strong></div>
                 </div>
               )}
             </div>
           </div>
+        ) : tab === 'ai' ? (
+          <div className="p-5 space-y-3 text-slate-100">
+            <div className="flex items-center gap-2.5 p-3 rounded-xl border bg-[#121d24] border-[#65d6c4]/40">
+              <Sparkles className="w-5 h-5 shrink-0 text-[#65d6c4]" />
+              <div className="text-xs">
+                <span className="font-bold block text-slate-100">
+                  {isBn ? 'ZIHNORA এআই ম্যাথ ও ফিজিক্স সলভার' : 'ZIHNORA AI Math & Physics Solver'}
+                </span>
+                <span className="text-slate-400">
+                  {isBn
+                    ? 'যেকোনো গাণিতিক সমস্যা, সমীকরণ বা শব্দ সমস্যা লিখে ধাপভিত্তিক সমাধান পান।'
+                    : 'Ask any math problem, calculus equation, or physics numerical.'}
+                </span>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <textarea
+                value={aiQuery}
+                onChange={(e) => setAiQuery(e.target.value)}
+                placeholder={
+                  isBn
+                    ? 'যেমন: x^2 - 5x + 6 = 0 সমাধান কর...'
+                    : 'e.g., Solve integral of x*sin(x) dx or quadratic equation...'
+                }
+                rows={3}
+                className="w-full rounded-xl bg-[#12161f] border border-[#2a3345] p-3 text-xs font-mono-num text-slate-100 resize-none focus:outline-none focus:border-[#65d6c4]"
+              />
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex flex-wrap gap-1">
+                  {[
+                    { lbl: isBn ? 'দ্বিঘাত সমীকরণ' : 'Quadratic', q: 'Solve x^2 - 7x + 12 = 0' },
+                    { lbl: isBn ? 'যোগজীকরণ' : 'Integration', q: 'Find integral of x*e^x dx' },
+                    { lbl: isBn ? 'ত্রিকোণমিতি' : 'Trigonometry', q: 'Prove sin^2(x) + cos^2(x) = 1' },
+                  ].map((ex) => (
+                    <button
+                      key={ex.lbl}
+                      type="button"
+                      onClick={() => setAiQuery(ex.q)}
+                      className="px-2 py-1 rounded-lg border text-[10px] font-semibold cursor-pointer bg-[#141923] border-[#262d3a] text-slate-300 hover:border-[#65d6c4]"
+                    >
+                      {ex.lbl}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleAskAi()}
+                  disabled={aiLoading || !aiQuery.trim()}
+                  className="px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 bg-[#65d6c4] text-[#07161a]"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>
+                    {aiLoading ? (isBn ? 'সমাধান হচ্ছে...' : 'Solving...') : isBn ? 'এআই সমাধান' : 'Solve with AI'}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            {aiResult && (
+              <div className="p-3.5 rounded-xl border max-h-[260px] overflow-y-auto space-y-2 text-xs leading-relaxed font-mono-num bg-[#12161f] border-[#2a3345] text-slate-100">
+                <div className="font-bold pb-1 border-b border-slate-800 text-[#e8c98a]">
+                  {isBn ? 'ধাপভিত্তিক সমাধান:' : 'Step-by-Step Solution:'}
+                </div>
+                <div className="whitespace-pre-wrap">{aiResult}</div>
+              </div>
+            )}
+          </div>
         ) : (
-          <div className="p-4 space-y-2 max-h-[420px] overflow-y-auto">
+          <div className="p-5 space-y-2 max-h-[440px] overflow-y-auto text-slate-100">
             {SCIENCE_CONSTANTS.map((c) => (
               <div
                 key={c.symbol}
-                className="p-3 rounded-xl border flex items-center justify-between gap-2 text-xs"
-                style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}
+                className="p-3 rounded-xl border flex items-center justify-between gap-2 text-xs bg-[#12161f] border-[#262d3a]"
               >
                 <div>
                   <div className="font-bold">
-                    <span className="font-mono-num mr-1.5" style={{ color: 'var(--fm-gold)' }}>{c.symbol}</span>
+                    <span className="font-mono-num mr-1.5 text-[#e8c98a]">{c.symbol}</span>
                     {isBn ? c.nameBn : c.nameEn}
                   </div>
-                  <div className="text-[11px] font-mono-num mt-0.5" style={{ color: 'var(--fm-cyan)' }}>
+                  <div className="text-[11px] font-mono-num mt-0.5 text-[#7ba4ff]">
                     {c.value} {c.unit}
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => {
-                    appendToken(c.value);
+                    insertAtCursor(c.value);
                     setTab('sci');
                   }}
-                  className="fm-btn-secondary px-2.5 py-1 text-[11px] font-bold cursor-pointer shrink-0"
+                  className="px-2.5 py-1 rounded-lg bg-[#1d2432] hover:bg-[#2a3447] border border-slate-700 text-[11px] font-bold text-[#65d6c4] cursor-pointer shrink-0"
                 >
                   {isBn ? 'ব্যবহার' : 'Use'}
                 </button>

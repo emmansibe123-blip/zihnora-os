@@ -161,7 +161,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       <aside
         className={
-          'no-print fixed md:sticky top-0 left-0 z-[60] md:z-40 h-[100dvh] md:h-screen shrink-0 flex-col border-r w-[268px] p-4 ' +
+          'no-print fixed md:relative top-0 left-0 z-[60] md:z-40 h-[100dvh] md:h-dvh shrink-0 flex-col border-r w-[268px] p-4 overscroll-contain ' +
           (mobileOpen
             ? 'flex overflow-y-auto '
             : 'max-md:hidden ') +
@@ -271,7 +271,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         {/* Navigation */}
-        <nav className="mt-4 flex-1 min-h-0 overflow-y-auto space-y-5 pr-0.5">
+        <nav className="mt-4 flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-5 pr-0.5">
           <div>
             <div
               className={
