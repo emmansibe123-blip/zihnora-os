@@ -1,7 +1,7 @@
 {
-  "version": "5.8.1",
+  "version": "5.8.2",
   "releaseDate": "2027-01-01",
   "channel": "production",
-  "notesBn": "v5.8.1 — লাইভ ভিডিও সাইজ আরও ৫৫%+ কমানো হয়েছে! আল্ট্রা সেভার রেকর্ডিং (480×270 @ 8fps, VP9 + মনো অডিও, ~০.৮ MB/মিনিট) এবং লাইভ চলাকালীন REC ব্যাজে আসল ফাইল সাইজ দেখা যাবে।",
-  "notesEn": "v5.8.1 — Cut live replay size by 55%+! New Ultra-Saver recording (480×270 @ 8fps, VP9-first + mono Opus speech, ~0.8 MB/min) with a live file size readout in the REC badge."
+  "notesBn": "v5.8.2 — লাইভ রিপ্লেতে Host ও সব Guest-এর ভিডিও এখন সরাসরি অন-স্ক্রিন ভিডিও ও Cloud Relay ফ্রেম থেকে ক্যাপচার হবে, যাতে অন্যদের ভিডিও কখনোই বাদ না পড়ে।",
+  "notesEn": "v5.8.2 — Fixed multi-speaker live replay capture by reading directly from live on-screen <video> elements and Cloud Relay <img> frames so every guest appears reliably in the recorded grid."
 }

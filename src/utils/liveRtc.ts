@@ -1201,6 +1201,41 @@ function drawVideoCover(
   ctx.drawImage(video, sx, sy, sw, sh, dx, dy, dw, dh);
 }
 
+function drawImageCover(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number
+) {
+  const vw = img.naturalWidth;
+  const vh = img.naturalHeight;
+  if (!vw || !vh) return;
+  const srcRatio = vw / vh;
+  const dstRatio = dw / dh;
+  let sx = 0;
+  let sy = 0;
+  let sw = vw;
+  let sh = vh;
+  if (srcRatio > dstRatio) {
+    sw = vh * dstRatio;
+    sx = (vw - sw) / 2;
+  } else {
+    sh = vw / dstRatio;
+    sy = (vh - sh) / 2;
+  }
+  ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
+}
+
+function isSameOriginSafeImg(img: HTMLImageElement): boolean {
+  const src = img.currentSrc || img.src || '';
+  if (!src) return false;
+  if (src.startsWith('blob:') || src.startsWith('data:') || src.startsWith('/')) return true;
+  if (typeof window !== 'undefined' && src.startsWith(window.location.origin)) return true;
+  return false;
+}
+
 /**
  * Composites ALL active stage speakers' video (host + remote guests in a clean grid)
  * plus mixed host & guest audio into a single compact WebM/MP4 File suitable for
@@ -1303,12 +1338,14 @@ export class LiveSessionRecorder {
     v.playsInline = true;
     v.autoplay = true;
     v.setAttribute('playsinline', 'true');
+    // Keep inside viewport (tiny opacity behind content) so Chrome/Android NEVER throttle video decoding!
     v.style.position = 'fixed';
-    v.style.left = '-9999px';
-    v.style.top = '-9999px';
-    v.style.width = '2px';
-    v.style.height = '2px';
-    v.style.opacity = '0.01';
+    v.style.left = '0px';
+    v.style.bottom = '0px';
+    v.style.width = '160px';
+    v.style.height = '90px';
+    v.style.opacity = '0.002';
+    v.style.zIndex = '-1';
     v.style.pointerEvents = 'none';
     v.srcObject = stream;
     try {
@@ -1331,7 +1368,9 @@ export class LiveSessionRecorder {
     }
   }
 
-  public syncVideoParticipants(entries: RecorderParticipantInput[]) {
+  public syncVideoParticipants(
+    entries: Array<RecorderParticipantInput & { hasRelayVideo?: boolean }>
+  ) {
     if (this.stopped) return;
     const incomingIds = new Set<string>();
 
@@ -1349,22 +1388,25 @@ export class LiveSessionRecorder {
       const trackId = liveTrack?.id || '';
       const streamId = entry.stream?.id || '';
       const existing = this.participants.get(entry.id);
+      const camOffVal = entry.hasRelayVideo ? false : Boolean(entry.camOff || !liveTrack);
 
       if (existing) {
         existing.name = entry.name || existing.name;
-        existing.camOff = Boolean(entry.camOff || !liveTrack);
+        existing.camOff = camOffVal;
         existing.isHost = Boolean(entry.isHost);
         if (existing.trackId !== trackId || existing.streamId !== streamId) {
           this.disposeVideo(existing.video);
           existing.video = liveTrack && entry.stream ? this.createHiddenVideo(entry.stream) : null;
           existing.trackId = trackId;
           existing.streamId = streamId;
+        } else if (existing.video && existing.video.paused) {
+          void existing.video.play().catch(() => {});
         }
       } else {
         this.participants.set(entry.id, {
           id: entry.id,
           name: entry.name || 'Guest',
-          camOff: Boolean(entry.camOff || !liveTrack),
+          camOff: camOffVal,
           isHost: Boolean(entry.isHost),
           streamId,
           trackId,
@@ -1435,15 +1477,99 @@ export class LiveSessionRecorder {
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, w, h);
 
-    const list = Array.from(this.participants.values()).sort((a, b) => {
+    // Build lookup maps of LIVE visible on-screen <video> & Cloud Relay <img> elements
+    // so the recorded replay ALWAYS matches what the Host actually sees on stage!
+    const domVideos = new Map<string, HTMLVideoElement>();
+    const domRelayImgs = new Map<string, HTMLImageElement>();
+    const discoveredMeta = new Map<string, { name: string; isHost: boolean }>();
+
+    if (typeof document !== 'undefined') {
+      document.querySelectorAll<HTMLVideoElement>('video[data-live-video-uid]').forEach((el) => {
+        const uid = el.dataset.liveVideoUid;
+        if (!uid) return;
+        const prev = domVideos.get(uid);
+        // Prefer a video element that already has decoded frames
+        if (!prev || (el.readyState >= 2 && el.videoWidth > 0 && !(prev.readyState >= 2 && prev.videoWidth > 0))) {
+          domVideos.set(uid, el);
+        }
+        if (el.dataset.liveName) {
+          discoveredMeta.set(uid, {
+            name: el.dataset.liveName,
+            isHost: el.dataset.liveIsHost === 'true',
+          });
+        }
+      });
+      document.querySelectorAll<HTMLImageElement>('img[data-live-relay-uid]').forEach((el) => {
+        const uid = el.dataset.liveRelayUid;
+        if (!uid) return;
+        if (el.complete && el.naturalWidth > 0 && isSameOriginSafeImg(el)) {
+          domRelayImgs.set(uid, el);
+        }
+        if (el.dataset.liveName && !discoveredMeta.has(uid)) {
+          discoveredMeta.set(uid, {
+            name: el.dataset.liveName,
+            isHost: el.dataset.liveIsHost === 'true',
+          });
+        }
+      });
+    }
+
+    // Merge tracked participants + any live DOM tile discovered before sync effect ran
+    const mergedMap = new Map<string, CompositorTile>();
+    for (const [id, tile] of this.participants.entries()) {
+      mergedMap.set(id, tile);
+    }
+    domVideos.forEach((_, uid) => {
+      if (!mergedMap.has(uid)) {
+        const meta = discoveredMeta.get(uid);
+        mergedMap.set(uid, {
+          id: uid,
+          name: meta?.name || 'Guest',
+          camOff: false,
+          isHost: Boolean(meta?.isHost || uid === this.hostId),
+          streamId: '',
+          trackId: '',
+          video: null,
+        });
+      }
+    });
+    domRelayImgs.forEach((_, uid) => {
+      if (!mergedMap.has(uid)) {
+        const meta = discoveredMeta.get(uid);
+        mergedMap.set(uid, {
+          id: uid,
+          name: meta?.name || 'Guest',
+          camOff: false,
+          isHost: Boolean(meta?.isHost || uid === this.hostId),
+          streamId: '',
+          trackId: '',
+          video: null,
+        });
+      }
+    });
+
+    const list = Array.from(mergedMap.values()).sort((a, b) => {
       if (a.isHost && !b.isHost) return -1;
       if (!a.isHost && b.isHost) return 1;
       return a.id.localeCompare(b.id);
     });
 
-    const anyLiveVideo = list.some(
-      (p) => !p.camOff && p.video && p.video.readyState >= 2 && p.video.videoWidth > 0
-    );
+    const resolveLiveSource = (p: CompositorTile): { kind: 'video'; el: HTMLVideoElement } | { kind: 'img'; el: HTMLImageElement } | null => {
+      const domVid = domVideos.get(p.id);
+      if (domVid && domVid.readyState >= 2 && domVid.videoWidth > 0) {
+        return { kind: 'video', el: domVid };
+      }
+      const relayImg = domRelayImgs.get(p.id);
+      if (relayImg && relayImg.complete && relayImg.naturalWidth > 0) {
+        return { kind: 'img', el: relayImg };
+      }
+      if (!p.camOff && p.video && p.video.readyState >= 2 && p.video.videoWidth > 0) {
+        return { kind: 'video', el: p.video };
+      }
+      return null;
+    };
+
+    const anyLiveVideo = list.some((p) => resolveLiveSource(p) !== null);
 
     if (list.length === 0 || (!anyLiveVideo && this.sessionMode === 'audio' && list.length === 1)) {
       const pulse = 44 + Math.sin(this.frameCount * 0.25) * 6;
@@ -1479,14 +1605,24 @@ export class LiveSessionRecorder {
       drawRoundedRectPath(ctx, r.x, r.y, r.w, r.h, visible.length === 1 ? 0 : 10);
       ctx.clip();
 
-      const canDrawVideo =
-        !p.camOff && p.video && p.video.readyState >= 2 && p.video.videoWidth > 0;
-
-      if (canDrawVideo && p.video) {
+      const liveSrc = resolveLiveSource(p);
+      let drewMedia = false;
+      if (liveSrc) {
         ctx.fillStyle = '#05070c';
         ctx.fillRect(r.x, r.y, r.w, r.h);
-        drawVideoCover(ctx, p.video, r.x, r.y, r.w, r.h);
-      } else {
+        try {
+          if (liveSrc.kind === 'video') {
+            drawVideoCover(ctx, liveSrc.el, r.x, r.y, r.w, r.h);
+          } else {
+            drawImageCover(ctx, liveSrc.el, r.x, r.y, r.w, r.h);
+          }
+          drewMedia = true;
+        } catch {
+          drewMedia = false;
+        }
+      }
+
+      if (!drewMedia) {
         const tg = ctx.createLinearGradient(r.x, r.y, r.x + r.w, r.y + r.h);
         tg.addColorStop(0, '#162033');
         tg.addColorStop(1, '#1e1b3a');

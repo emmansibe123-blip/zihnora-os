@@ -499,6 +499,9 @@ const StageVideoTile: React.FC<StageVideoTileProps> = ({
           autoPlay
           playsInline
           muted
+          data-live-video-uid={participant.uid}
+          data-live-name={participant.displayName}
+          data-live-is-host={isHostTile ? 'true' : 'false'}
           className={`absolute inset-0 w-full h-full object-cover transition-opacity ${
             mirrorLocal ? '-scale-x-100' : ''
           } ${hasVideoTrack ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
@@ -510,6 +513,9 @@ const StageVideoTile: React.FC<StageVideoTileProps> = ({
         <img
           src={relayVideoUrl}
           alt={participant.displayName}
+          data-live-relay-uid={participant.uid}
+          data-live-name={participant.displayName}
+          data-live-is-host={isHostTile ? 'true' : 'false'}
           className="absolute inset-0 w-full h-full object-cover"
         />
       )}
@@ -1636,7 +1642,7 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
     [stageParticipants, nowTick]
   );
 
-  // Sync ALL active stage speakers' VIDEO + AUDIO into host's composite MediaRecorder
+  // Sync ALL active stage speakers' VIDEO + AUDIO (+ Cloud Relay) into host's composite MediaRecorder
   useEffect(() => {
     const rec = recorderRef.current;
     if (!rec || !activeLive || !fbUser) return;
@@ -1646,6 +1652,7 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
       stream: MediaStream | null;
       camOff: boolean;
       isHost: boolean;
+      hasRelayVideo?: boolean;
     }> = [];
     const seen = new Set<string>();
 
@@ -1658,12 +1665,16 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
         : activeMediaEngine === 'livekit'
           ? lkTile?.stream || null
           : remoteStreams[p.uid] || null;
+      const hasRelayVideo = Boolean(!isMe && relayVideoUrls[p.uid] && p.camEnabled && p.mode !== 'audio');
       entries.push({
         id: p.uid,
         name: p.displayName || (p.uid === activeLive.hostUid ? activeLive.hostName : 'Guest'),
         stream,
-        camOff: isMe ? !camEnabled || stageMode === 'audio' : !p.camEnabled || p.mode === 'audio',
+        camOff: isMe
+          ? !camEnabled || stageMode === 'audio'
+          : !hasRelayVideo && (!p.camEnabled || p.mode === 'audio'),
         isHost: p.uid === activeLive.hostUid,
+        hasRelayVideo,
       });
     }
 
@@ -1678,7 +1689,7 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
       });
     }
 
-    // Attach any extra remote streams not yet listed in stageParticipants
+    // Attach any extra remote streams or Cloud Relay video guests not yet listed in stageParticipants
     Object.entries(remoteStreams).forEach(([uid, st]) => {
       if (!seen.has(uid)) {
         seen.add(uid);
@@ -1686,8 +1697,9 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
           id: uid,
           name: 'Guest',
           stream: st,
-          camOff: st.getVideoTracks().every((t) => t.readyState !== 'live'),
+          camOff: !relayVideoUrls[uid] && st.getVideoTracks().every((t) => t.readyState !== 'live'),
           isHost: uid === activeLive.hostUid,
+          hasRelayVideo: Boolean(relayVideoUrls[uid]),
         });
       }
     });
@@ -1703,6 +1715,19 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
         });
       }
     });
+    Object.entries(relayVideoUrls).forEach(([uid, url]) => {
+      if (!seen.has(uid) && url) {
+        seen.add(uid);
+        entries.push({
+          id: uid,
+          name: activeStageParticipants.find((p) => p.uid === uid)?.displayName || 'Guest',
+          stream: null,
+          camOff: false,
+          isHost: uid === activeLive.hostUid,
+          hasRelayVideo: true,
+        });
+      }
+    });
 
     rec.syncVideoParticipants(entries);
   }, [
@@ -1713,6 +1738,7 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
     fbUser,
     liveKitTiles,
     localStreamState,
+    relayVideoUrls,
     remoteStreams,
     stageMode,
   ]);
