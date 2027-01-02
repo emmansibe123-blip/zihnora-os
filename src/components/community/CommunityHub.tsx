@@ -92,8 +92,10 @@ import {
   deleteCommunityComment,
   deleteCommunityPost,
   editCommunityComment,
+  endSocialLive,
   ensureCommunityProfileDoc,
   getOrCreateDirectChat,
+  isLiveSessionActive,
   markAllCommunityNotificationsRead,
   markAnswerMostHelpful,
   markCommunityNotificationRead,
@@ -358,10 +360,31 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
     [allNasheedTracks, nasheedTrackId]
   );
 
+  const autoEndedLiveIdsRef = useRef<Set<string>>(new Set());
+
   const liveActiveCount = useMemo(
-    () => lives.filter((l) => l.status === 'live').length,
+    () => lives.filter((l) => isLiveSessionActive(l)).length,
     [lives]
   );
+
+  // Permanently mark stale live sessions (>4h inactive) as ended once per ID for host/admin
+  useEffect(() => {
+    if (!fbUser?.uid || lives.length === 0) return;
+    const staleOwnLives = lives.filter(
+      (live) =>
+        live.status === 'live' &&
+        !isLiveSessionActive(live) &&
+        (isAdmin || live.hostUid === fbUser.uid) &&
+        !autoEndedLiveIdsRef.current.has(live.id)
+    );
+    if (staleOwnLives.length === 0) return;
+    staleOwnLives.forEach((live) => {
+      autoEndedLiveIdsRef.current.add(live.id);
+      void endSocialLive(live.id).catch(() => {
+        // Keep in ref so we don't loop writes on transient errors
+      });
+    });
+  }, [fbUser?.uid, isAdmin, lives]);
 
   // Derive accepted friends & following UIDs (with optimistic follows)
   const friendUids = useMemo(() => {
@@ -1234,6 +1257,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
   const persistOwnProfile = async (nextProfile: CommunityProfile) => {
     if (!fbUser) return;
     await saveCommunityProfile(fbUser, nextProfile, streakDays);
+    setOwnProfileDoc(nextProfile);
   };
 
   const handleUpdatePrefs = async (nextNotifPrefs: CommunityNotificationPrefs) => {
@@ -2124,7 +2148,7 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  const firstLive = lives.find((l) => l.status === 'live');
+                  const firstLive = lives.find((l) => isLiveSessionActive(l));
                   if (firstLive) setInitialLiveRoomId(firstLive.id);
                   handleSelectNavTab('live');
                 }}
@@ -2313,18 +2337,32 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
           <button
             type="button"
             onClick={() => handleSelectNavTab('profile')}
-            className="w-full fm-feed-card overflow-hidden text-left cursor-pointer transition-colors hover:border-[var(--fm-accent)]/40 group"
+            className="w-full fm-feed-card overflow-hidden text-left cursor-pointer transition-all hover:border-[var(--fm-accent)]/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fm-accent)]/60 rounded-[22px] group"
           >
             <div
-              className="h-12 w-full"
+              className="h-16 w-full relative overflow-hidden"
               style={{
                 background:
-                  'linear-gradient(125deg, color-mix(in srgb, var(--fm-accent) 28%, transparent), color-mix(in srgb, var(--fm-cyan) 20%, transparent), var(--fm-surface-2))',
+                  'linear-gradient(125deg, color-mix(in srgb, var(--fm-accent) 34%, transparent), color-mix(in srgb, var(--fm-cyan) 24%, transparent), color-mix(in srgb, var(--fm-violet) 18%, var(--fm-surface-2)))',
               }}
-            />
-            <div className="px-3.5 pb-3 -mt-6 flex items-end gap-3">
+            >
+              {myProfile.coverUrl && (
+                <SocialMediaImage
+                  src={myProfile.coverUrl}
+                  alt={myProfile.username}
+                  className="w-full h-full object-cover"
+                />
+              )}
               <div
-                className="w-12 h-12 rounded-2xl overflow-hidden border-2 flex items-center justify-center font-social-display font-bold shrink-0 shadow-sm"
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-8"
+                style={{
+                  background: 'linear-gradient(to top, rgba(6, 12, 24, 0.55), transparent)',
+                }}
+              />
+            </div>
+            <div className="px-3.5 pb-3 -mt-6 flex items-end gap-3 relative z-10">
+              <div
+                className="w-12 h-12 rounded-full overflow-hidden border-2 flex items-center justify-center font-social-display font-bold shrink-0 shadow-md ring-2 ring-[var(--fm-accent)]/25"
                 style={{
                   background: 'var(--fm-surface-2)',
                   borderColor: 'var(--fm-surface)',
@@ -2427,10 +2465,15 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                         key={tab.id}
                         type="button"
                         onClick={() => handleSelectNavTab(tab.id)}
-                        className="relative w-full px-3 py-2 rounded-xl text-xs font-semibold flex items-center justify-between gap-2 cursor-pointer transition-colors hover:bg-[var(--fm-surface-2)]"
+                        className="relative w-full px-3 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-between gap-2 cursor-pointer transition-all hover:bg-[var(--fm-surface-2)]"
                         style={{
-                          background: active ? 'var(--fm-accent-soft)' : undefined,
+                          background: active
+                            ? 'linear-gradient(95deg, var(--fm-accent-soft), color-mix(in srgb, var(--fm-cyan) 10%, transparent))'
+                            : undefined,
                           color: active ? 'var(--fm-accent)' : 'var(--fm-text)',
+                          boxShadow: active
+                            ? 'inset 0 0 0 1px color-mix(in srgb, var(--fm-accent) 26%, transparent)'
+                            : undefined,
                         }}
                       >
                         <span className="inline-flex items-center gap-2.5 min-w-0">
@@ -3151,8 +3194,11 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
       {/* Mobile Bottom Navigation Bar */}
       <nav
         aria-label="Mobile Social Quick Bar"
-        className="lg:hidden fixed bottom-2 left-2 right-2 z-[60] rounded-2xl border px-1.5 py-1.5 flex items-center justify-around shadow-xl backdrop-blur-md"
-        style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
+        className="lg:hidden fixed bottom-2.5 left-2.5 right-2.5 z-[60] rounded-2xl border px-1.5 py-1.5 flex items-center justify-around shadow-2xl backdrop-blur-xs"
+        style={{
+          background: 'color-mix(in srgb, var(--fm-surface) 94%, transparent)',
+          borderColor: 'var(--fm-line-strong)',
+        }}
       >
         {(
           [
@@ -3185,8 +3231,11 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
               key={item.id}
               type="button"
               onClick={() => handleSelectNavTab(item.id)}
-              className="relative px-2 py-1 rounded-xl flex flex-col items-center gap-0.5 text-[10px] font-semibold cursor-pointer"
-              style={{ color: active ? 'var(--fm-accent)' : 'var(--fm-muted)' }}
+              className="relative px-2.5 py-1.5 rounded-xl flex flex-col items-center gap-0.5 text-[10px] font-bold cursor-pointer transition-all"
+              style={{
+                color: active ? 'var(--fm-accent)' : 'var(--fm-muted)',
+                background: active ? 'var(--fm-accent-soft)' : 'transparent',
+              }}
             >
               {item.icon}
               <span>{item.label}</span>

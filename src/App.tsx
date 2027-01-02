@@ -2246,9 +2246,9 @@ export default function App() {
       >
         {/* Desktop Top Utility Bar (always accessible for Sidebar toggle, Calculator, Theme Studio & Notifications) */}
         <div
-          className="no-print hidden md:flex items-center justify-between gap-3 px-6 py-2.5 border-b backdrop-blur-md sticky top-0 z-20"
+          className="no-print hidden md:flex items-center justify-between gap-3 px-6 py-2.5 border-b backdrop-blur-xs sticky top-0 z-20"
           style={{
-            background: 'var(--fm-sidebar)',
+            background: 'color-mix(in srgb, var(--fm-sidebar) 92%, transparent)',
             borderColor: 'var(--fm-line)',
           }}
         >
@@ -2477,9 +2477,9 @@ export default function App() {
         {/* Persistent Mini Focus Timer Bar (visible everywhere when Focus Lock is OFF & minimized) */}
         {state.activeSession && !state.activeSession.strictScheduleMode && timerMinimized && (
           <div
-            className="no-print sticky top-0 z-30 border-b px-4 sm:px-8 py-2.5 flex flex-wrap items-center justify-between gap-3 backdrop-blur-md"
+            className="no-print sticky top-0 z-30 border-b px-4 sm:px-8 py-2.5 flex flex-wrap items-center justify-between gap-3 backdrop-blur-xs"
             style={{
-              background: 'var(--fm-surface)',
+              background: 'color-mix(in srgb, var(--fm-surface) 94%, transparent)',
               borderColor: state.activeSession.pausedAt ? 'var(--fm-gold)' : 'var(--fm-cyan)',
             }}
           >

@@ -9,6 +9,7 @@ import {
   Film,
   Flag,
   Image as ImageIcon,
+  Loader2,
   Lock,
   MapPin,
   MessageCircle,
@@ -114,6 +115,7 @@ export const CommunityProfileView: React.FC<CommunityProfileViewProps> = ({
   const [showStudyStats, setShowStudyStats] = useState(profile.showStudyStats);
   const [saving, setSaving] = useState(false);
   const [uploadingPhotoType, setUploadingPhotoType] = useState<'avatar' | 'cover' | null>(null);
+  const [photoFeedback, setPhotoFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [viewerItems, setViewerItems] = useState<{ items: SocialMediaAttachment[]; idx: number } | null>(null);
   const [reportOpen, setReportOpen] = useState(false);
   const [reportReason, setReportReason] = useState('');
@@ -132,7 +134,17 @@ export const CommunityProfileView: React.FC<CommunityProfileViewProps> = ({
     setShowJoinedGroups(profile.showJoinedGroups);
     setShowStudyStats(profile.showStudyStats);
     setEditOpen(false);
+    setPhotoFeedback(null);
   }, [profile.uid]);
+
+  useEffect(() => {
+    if (!editOpen && uploadingPhotoType !== 'avatar') {
+      setAvatarUrl(profile.avatarUrl || '');
+    }
+    if (!editOpen && uploadingPhotoType !== 'cover') {
+      setCoverUrl(profile.coverUrl || '');
+    }
+  }, [profile.avatarUrl, profile.coverUrl, editOpen, uploadingPhotoType]);
 
   const profileMap = useMemo(() => {
     const m = new Map<string, CommunityProfile>();
@@ -227,26 +239,51 @@ export const CommunityProfileView: React.FC<CommunityProfileViewProps> = ({
     currentUid && follows.some((f) => f.followerUid === currentUid && f.followingUid === profile.uid)
   );
 
-  const handlePhotoUpload = async (file: File | null, kind: 'avatar' | 'cover') => {
-    if (!file || !fbUser || !isOwnProfile) return;
+  const handlePhotoUpload = async (
+    file: File | null,
+    kind: 'avatar' | 'cover',
+    inputEl?: HTMLInputElement | null
+  ) => {
+    if (inputEl) inputEl.value = '';
+    if (!file || !isOwnProfile) return;
+    if (!fbUser) {
+      setPhotoFeedback({
+        kind: 'err',
+        text: isBn ? 'ছবি পরিবর্তন করতে আগে গুগল দিয়ে সাইন ইন করুন।' : 'Please sign in with Google to change photos.',
+      });
+      return;
+    }
+    setPhotoFeedback(null);
     setUploadingPhotoType(kind);
     try {
       const uploaded = await uploadSocialMedia(fbUser, file, { preset: kind });
       const next: CommunityProfile = {
         ...profile,
-        avatarUrl: kind === 'avatar' ? uploaded.url : profile.avatarUrl,
-        coverUrl: kind === 'cover' ? uploaded.url : profile.coverUrl,
+        username: (editOpen ? username : profile.username) || profile.username,
+        bio: editOpen ? bio : profile.bio,
+        location: editOpen ? location : profile.location,
+        avatarUrl: kind === 'avatar' ? uploaded.url : (avatarUrl || profile.avatarUrl),
+        coverUrl: kind === 'cover' ? uploaded.url : (coverUrl || profile.coverUrl),
       };
       if (kind === 'avatar') setAvatarUrl(uploaded.url);
       else setCoverUrl(uploaded.url);
       await onSaveProfile(next);
-      onStatusToast(
+      const okMsg =
         kind === 'avatar'
-          ? isBn ? 'প্রোফাইল ছবি আপডেট হয়েছে!' : 'Profile photo updated!'
-          : isBn ? 'কভার ফটো আপডেট হয়েছে!' : 'Cover photo updated!'
-      );
+          ? isBn ? 'প্রোফাইল ছবি সফলভাবে আপডেট হয়েছে!' : 'Profile photo updated!'
+          : isBn ? 'কভার ফটো সফলভাবে আপডেট হয়েছে!' : 'Cover photo updated!';
+      setPhotoFeedback({ kind: 'ok', text: okMsg });
+      onStatusToast(okMsg);
+      window.setTimeout(() => setPhotoFeedback((prev) => (prev?.text === okMsg ? null : prev)), 4000);
     } catch (err) {
-      onStatusToast(err instanceof Error ? err.message : 'Photo upload failed.');
+      const errMsg =
+        err instanceof Error && err.message
+          ? err.message
+          : isBn
+            ? 'ছবি আপলোড করা যায়নি। আবার চেষ্টা করুন।'
+            : 'Photo upload failed. Please try again.';
+      setPhotoFeedback({ kind: 'err', text: errMsg });
+      onStatusToast(errMsg);
     } finally {
       setUploadingPhotoType(null);
     }
@@ -322,8 +359,15 @@ export const CommunityProfileView: React.FC<CommunityProfileViewProps> = ({
           )}
 
           {isOwnProfile && isSignedIn && (
-            <label className="absolute bottom-3 right-3 px-3 py-1.5 rounded-xl bg-black/65 hover:bg-black/80 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer backdrop-blur-xs">
-              <Camera className="w-3.5 h-3.5" />
+            <label
+              className="absolute top-3 right-3 z-30 px-3 py-1.5 rounded-xl bg-black/70 hover:bg-black/85 border border-white/15 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer backdrop-blur-xs shadow-lg transition-colors"
+              aria-label={isBn ? 'কভার ফটো পরিবর্তন' : 'Edit cover photo'}
+            >
+              {uploadingPhotoType === 'cover' ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Camera className="w-3.5 h-3.5" />
+              )}
               <span>
                 {uploadingPhotoType === 'cover'
                   ? isBn ? 'আপলোড হচ্ছে...' : 'Uploading...'
@@ -331,9 +375,10 @@ export const CommunityProfileView: React.FC<CommunityProfileViewProps> = ({
               </span>
               <input
                 type="file"
-                accept="image/jpeg,image/jpg,image/png,image/webp"
+                accept="image/jpeg,image/jpg,image/png,image/webp,image/*"
+                disabled={uploadingPhotoType !== null}
                 className="hidden"
-                onChange={(e) => void handlePhotoUpload(e.target.files?.[0] || null, 'cover')}
+                onChange={(e) => void handlePhotoUpload(e.target.files?.[0] || null, 'cover', e.currentTarget)}
               />
             </label>
           )}
@@ -345,7 +390,7 @@ export const CommunityProfileView: React.FC<CommunityProfileViewProps> = ({
             <div className="flex items-end gap-4 min-w-0">
               <div className="relative shrink-0">
                 <div
-                  className="w-24 h-24 sm:w-28 sm:h-28 rounded-full overflow-hidden border-4 flex items-center justify-center font-display text-2xl font-extrabold shadow-lg"
+                  className="w-24 h-24 sm:w-28 sm:h-28 rounded-full overflow-hidden border-4 flex items-center justify-center font-display text-2xl font-extrabold shadow-lg relative"
                   style={{
                     background: 'var(--fm-surface-2)',
                     borderColor: 'var(--fm-surface)',
@@ -361,29 +406,40 @@ export const CommunityProfileView: React.FC<CommunityProfileViewProps> = ({
                   ) : (
                     profile.username.charAt(0).toUpperCase()
                   )}
+                  {uploadingPhotoType === 'avatar' && (
+                    <div className="absolute inset-0 bg-black/55 flex items-center justify-center text-white">
+                      <Loader2 className="w-5 h-5 animate-spin" />
+                    </div>
+                  )}
                 </div>
                 {isOwnProfile && isSignedIn && (
                   <label
-                    className="absolute bottom-1 right-1 w-8 h-8 rounded-full border flex items-center justify-center shadow cursor-pointer"
+                    className="absolute bottom-0.5 right-0.5 z-20 w-9 h-9 rounded-full border flex items-center justify-center shadow-lg cursor-pointer hover:scale-105 transition-transform"
                     style={{
                       background: 'var(--fm-surface)',
-                      borderColor: 'var(--fm-line)',
-                      color: 'var(--fm-text)',
+                      borderColor: 'var(--fm-accent)',
+                      color: 'var(--fm-accent)',
                     }}
                     title={isBn ? 'প্রোফাইল ছবি আপলোড' : 'Upload profile photo'}
+                    aria-label={isBn ? 'প্রোফাইল ছবি আপলোড' : 'Upload profile photo'}
                   >
-                    <Camera className="w-3.5 h-3.5" />
+                    {uploadingPhotoType === 'avatar' ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Camera className="w-4 h-4" />
+                    )}
                     <input
                       type="file"
-                      accept="image/jpeg,image/jpg,image/png,image/webp"
+                      accept="image/jpeg,image/jpg,image/png,image/webp,image/*"
+                      disabled={uploadingPhotoType !== null}
                       className="hidden"
-                      onChange={(e) => void handlePhotoUpload(e.target.files?.[0] || null, 'avatar')}
+                      onChange={(e) => void handlePhotoUpload(e.target.files?.[0] || null, 'avatar', e.currentTarget)}
                     />
                   </label>
                 )}
                 {isOnline && (
                   <span
-                    className="absolute top-1.5 right-1.5 w-3.5 h-3.5 rounded-full border-2"
+                    className="pointer-events-none absolute top-1.5 right-1.5 w-3.5 h-3.5 rounded-full border-2"
                     style={{ background: '#22c55e', borderColor: 'var(--fm-surface)' }}
                     title="Active now"
                   />
@@ -493,6 +549,31 @@ export const CommunityProfileView: React.FC<CommunityProfileViewProps> = ({
             </div>
           </div>
 
+          {photoFeedback && (
+            <div
+              className="mt-3 px-3.5 py-2 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2"
+              style={{
+                background:
+                  photoFeedback.kind === 'ok'
+                    ? 'rgba(74, 222, 128, 0.12)'
+                    : 'rgba(251, 113, 133, 0.14)',
+                borderColor:
+                  photoFeedback.kind === 'ok' ? 'var(--fm-green)' : 'var(--fm-red)',
+                color: photoFeedback.kind === 'ok' ? 'var(--fm-green)' : 'var(--fm-red)',
+              }}
+            >
+              <span>{photoFeedback.text}</span>
+              <button
+                type="button"
+                onClick={() => setPhotoFeedback(null)}
+                className="cursor-pointer opacity-80 hover:opacity-100"
+                aria-label="Dismiss"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
           {profile.bio && (
             <p className="text-xs sm:text-sm leading-relaxed mt-3 max-w-2xl" style={{ color: 'var(--fm-text)' }}>
               {profile.bio}
@@ -578,6 +659,50 @@ export const CommunityProfileView: React.FC<CommunityProfileViewProps> = ({
             <button type="button" onClick={() => setEditOpen(false)} className="cursor-pointer">
               <X className="w-4 h-4" />
             </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label
+              className="p-3 rounded-xl border flex items-center justify-between gap-2 cursor-pointer hover:border-[var(--fm-accent)]/60 transition-colors"
+              style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}
+            >
+              <span className="inline-flex items-center gap-2 text-xs font-bold" style={{ color: 'var(--fm-text)' }}>
+                {uploadingPhotoType === 'avatar' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" style={{ color: 'var(--fm-accent)' }} />
+                ) : (
+                  <Camera className="w-4 h-4" style={{ color: 'var(--fm-accent)' }} />
+                )}
+                <span>{uploadingPhotoType === 'avatar' ? (isBn ? 'আপলোড হচ্ছে...' : 'Uploading...') : isBn ? 'প্রোফাইল ছবি পরিবর্তন' : 'Change Profile Photo'}</span>
+              </span>
+              <input
+                type="file"
+                accept="image/jpeg,image/jpg,image/png,image/webp,image/*"
+                disabled={uploadingPhotoType !== null}
+                className="hidden"
+                onChange={(e) => void handlePhotoUpload(e.target.files?.[0] || null, 'avatar', e.currentTarget)}
+              />
+            </label>
+
+            <label
+              className="p-3 rounded-xl border flex items-center justify-between gap-2 cursor-pointer hover:border-[var(--fm-cyan)]/60 transition-colors"
+              style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}
+            >
+              <span className="inline-flex items-center gap-2 text-xs font-bold" style={{ color: 'var(--fm-text)' }}>
+                {uploadingPhotoType === 'cover' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" style={{ color: 'var(--fm-cyan)' }} />
+                ) : (
+                  <ImageIcon className="w-4 h-4" style={{ color: 'var(--fm-cyan)' }} />
+                )}
+                <span>{uploadingPhotoType === 'cover' ? (isBn ? 'আপলোড হচ্ছে...' : 'Uploading...') : isBn ? 'কভার ফটো পরিবর্তন' : 'Change Cover Photo'}</span>
+              </span>
+              <input
+                type="file"
+                accept="image/jpeg,image/jpg,image/png,image/webp,image/*"
+                disabled={uploadingPhotoType !== null}
+                className="hidden"
+                onChange={(e) => void handlePhotoUpload(e.target.files?.[0] || null, 'cover', e.currentTarget)}
+              />
+            </label>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">

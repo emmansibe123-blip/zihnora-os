@@ -219,14 +219,14 @@ export const FocusRoom: React.FC<FocusRoomProps> = ({
       {/* Live Study Presence + Monthly Streak Freeze Strip */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div
-          className="p-4 rounded-2xl border flex items-center justify-between gap-3"
-          style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
+          className="fm-card fm-card-interactive p-4 flex items-center justify-between gap-3"
         >
           <div className="flex items-center gap-3 min-w-0">
             <div
-              className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
+              className="w-11 h-11 rounded-2xl border flex items-center justify-center shrink-0"
               style={{
-                background: livePeersActive.length > 0 ? 'rgba(126, 219, 176, 0.14)' : 'var(--fm-accent-soft)',
+                background: livePeersActive.length > 0 ? 'rgba(74, 222, 128, 0.14)' : 'var(--fm-accent-soft)',
+                borderColor: livePeersActive.length > 0 ? 'rgba(74, 222, 128, 0.35)' : 'color-mix(in srgb, var(--fm-accent) 28%, transparent)',
                 color: livePeersActive.length > 0 ? 'var(--fm-green)' : 'var(--fm-cyan)',
               }}
             >
@@ -258,13 +258,16 @@ export const FocusRoom: React.FC<FocusRoomProps> = ({
         </div>
 
         <div
-          className="p-4 rounded-2xl border flex items-center justify-between gap-3"
-          style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
+          className="fm-card fm-card-interactive p-4 flex items-center justify-between gap-3"
         >
           <div className="flex items-center gap-3 min-w-0">
             <div
-              className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0"
-              style={{ background: 'var(--fm-accent-soft)', color: 'var(--fm-cyan)' }}
+              className="w-11 h-11 rounded-2xl border flex items-center justify-center shrink-0"
+              style={{
+                background: 'color-mix(in srgb, var(--fm-cyan) 14%, transparent)',
+                borderColor: 'color-mix(in srgb, var(--fm-cyan) 28%, transparent)',
+                color: 'var(--fm-cyan)',
+              }}
             >
               <Snowflake className="w-5 h-5" />
             </div>
@@ -366,10 +369,10 @@ export const FocusRoom: React.FC<FocusRoomProps> = ({
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
         {/* Main Session Launcher */}
-        <section className="xl:col-span-7 fm-card p-6 sm:p-7 space-y-6">
+        <section className="xl:col-span-7 fm-hero fm-hero-atmosphere p-6 sm:p-7 space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h1 className="font-display text-2xl font-extrabold">
+              <h1 className="font-display text-2xl sm:text-[26px] font-extrabold tracking-tight">
                 {isBn ? 'ফোকাস সেশন ও লক সেটআপ' : 'Focus Session & Lock'}
               </h1>
               <p className="text-xs mt-0.5" style={{ color: 'var(--fm-muted)' }}>
@@ -379,10 +382,17 @@ export const FocusRoom: React.FC<FocusRoomProps> = ({
               </p>
             </div>
             <div className="text-right">
-              <div className="font-mono-num text-3xl font-extrabold" style={{ color: 'var(--fm-accent)' }}>
+              <div
+                className="font-mono-num tabular-nums text-4xl font-extrabold leading-none"
+                style={{
+                  background: 'linear-gradient(120deg, var(--fm-accent), var(--fm-cyan))',
+                  WebkitBackgroundClip: 'text',
+                  WebkitTextFillColor: 'transparent',
+                }}
+              >
                 {parsedMinutes}m
               </div>
-              <div className="text-xs" style={{ color: 'var(--fm-muted)' }}>
+              <div className="text-xs mt-1" style={{ color: 'var(--fm-muted)' }}>
                 {focusMode === 'deep-work'
                   ? isBn ? 'ডিপ ওয়ার্ক · বিরতি নেই' : 'Deep Work · Zero Break'
                   : focusMode === 'online-class'
@@ -397,17 +407,21 @@ export const FocusRoom: React.FC<FocusRoomProps> = ({
             <button
               type="button"
               onClick={() => setFocusMode('pomodoro')}
-              className="p-3.5 rounded-xl border text-left cursor-pointer transition-all"
+              className="p-4 rounded-2xl border text-left cursor-pointer transition-all hover:border-[var(--fm-accent)]/60"
               style={{
-                background: focusMode === 'pomodoro' ? 'var(--fm-accent-soft)' : 'var(--fm-input)',
+                background:
+                  focusMode === 'pomodoro'
+                    ? 'linear-gradient(135deg, var(--fm-accent-soft), color-mix(in srgb, var(--fm-cyan) 9%, var(--fm-surface-2)))'
+                    : 'var(--fm-input)',
                 borderColor: focusMode === 'pomodoro' ? 'var(--fm-accent)' : 'var(--fm-line)',
-                boxShadow: focusMode === 'pomodoro' ? 'inset 0 0 0 1px var(--fm-accent-soft)' : 'none',
+                boxShadow: focusMode === 'pomodoro' ? 'inset 0 1px 0 rgba(255,255,255,0.08)' : 'none',
               }}
             >
-              <div className="text-xs font-extrabold">
-                {isBn ? 'পোমোডোরো (ব্রেকসহ)' : 'Pomodoro (With Break)'}
+              <div className="text-xs font-extrabold flex items-center gap-1.5">
+                <Timer className="w-4 h-4" style={{ color: 'var(--fm-accent)' }} />
+                <span>{isBn ? 'পোমোডোরো (ব্রেকসহ)' : 'Pomodoro (With Break)'}</span>
               </div>
-              <div className="text-[11px] mt-1" style={{ color: 'var(--fm-muted)' }}>
+              <div className="text-[11px] mt-1.5" style={{ color: 'var(--fm-muted)' }}>
                 {isBn ? 'সেশন শেষে স্মার্ট বিরতি' : 'Focus block + scheduled break'}
               </div>
             </button>
@@ -415,18 +429,21 @@ export const FocusRoom: React.FC<FocusRoomProps> = ({
             <button
               type="button"
               onClick={() => setFocusMode('deep-work')}
-              className="p-3.5 rounded-xl border text-left cursor-pointer transition-all"
+              className="p-4 rounded-2xl border text-left cursor-pointer transition-all hover:border-[var(--fm-gold)]/60"
               style={{
-                background: focusMode === 'deep-work' ? 'var(--fm-accent-soft)' : 'var(--fm-input)',
-                borderColor: focusMode === 'deep-work' ? 'var(--fm-accent)' : 'var(--fm-line)',
-                boxShadow: focusMode === 'deep-work' ? 'inset 0 0 0 1px var(--fm-accent-soft)' : 'none',
+                background:
+                  focusMode === 'deep-work'
+                    ? 'linear-gradient(135deg, color-mix(in srgb, var(--fm-gold) 18%, transparent), var(--fm-surface-2))'
+                    : 'var(--fm-input)',
+                borderColor: focusMode === 'deep-work' ? 'var(--fm-gold)' : 'var(--fm-line)',
+                boxShadow: focusMode === 'deep-work' ? 'inset 0 1px 0 rgba(255,255,255,0.08)' : 'none',
               }}
             >
               <div className="text-xs font-extrabold flex items-center gap-1.5">
-                <Flame className="w-3.5 h-3.5" style={{ color: 'var(--fm-gold)' }} />
+                <Flame className="w-4 h-4" style={{ color: 'var(--fm-gold)' }} />
                 <span>{isBn ? 'ডিপ ওয়ার্ক (টানা)' : 'Deep Work (No Break)'}</span>
               </div>
-              <div className="text-[11px] mt-1" style={{ color: 'var(--fm-muted)' }}>
+              <div className="text-[11px] mt-1.5" style={{ color: 'var(--fm-muted)' }}>
                 {isBn ? 'বিরতি ছাড়া দীর্ঘ অধ্যয়ন' : 'Continuous study block'}
               </div>
             </button>
@@ -434,18 +451,21 @@ export const FocusRoom: React.FC<FocusRoomProps> = ({
             <button
               type="button"
               onClick={() => setFocusMode('online-class')}
-              className="p-3.5 rounded-xl border text-left cursor-pointer transition-all"
+              className="p-4 rounded-2xl border text-left cursor-pointer transition-all hover:border-[var(--fm-green)]/60"
               style={{
-                background: focusMode === 'online-class' ? 'var(--fm-accent-soft)' : 'var(--fm-input)',
-                borderColor: focusMode === 'online-class' ? 'var(--fm-accent)' : 'var(--fm-line)',
-                boxShadow: focusMode === 'online-class' ? 'inset 0 0 0 1px var(--fm-accent-soft)' : 'none',
+                background:
+                  focusMode === 'online-class'
+                    ? 'linear-gradient(135deg, color-mix(in srgb, var(--fm-green) 16%, transparent), var(--fm-surface-2))'
+                    : 'var(--fm-input)',
+                borderColor: focusMode === 'online-class' ? 'var(--fm-green)' : 'var(--fm-line)',
+                boxShadow: focusMode === 'online-class' ? 'inset 0 1px 0 rgba(255,255,255,0.08)' : 'none',
               }}
             >
               <div className="text-xs font-extrabold flex items-center gap-1.5">
-                <Video className="w-3.5 h-3.5" style={{ color: 'var(--fm-green)' }} />
+                <Video className="w-4 h-4" style={{ color: 'var(--fm-green)' }} />
                 <span>{isBn ? 'অনলাইন ক্লাস' : 'Online Class'}</span>
               </div>
-              <div className="text-[11px] mt-1" style={{ color: 'var(--fm-muted)' }}>
+              <div className="text-[11px] mt-1.5" style={{ color: 'var(--fm-muted)' }}>
                 {isBn ? 'ট্যাব বদলালে অ্যালার্ম নেই' : 'Tab switching allowed freely'}
               </div>
             </button>
@@ -661,15 +681,16 @@ export const FocusRoom: React.FC<FocusRoomProps> = ({
                 </div>
                 <button
                   type="button"
+                  role="switch"
+                  aria-checked={strictMode}
+                  aria-label={isBn ? 'স্ট্রিক্ট ফোকাস লক' : 'Strict focus lock'}
                   onClick={() => setStrictMode((v) => !v)}
-                  className="px-3.5 py-1.5 rounded-lg text-xs font-bold border cursor-pointer shrink-0"
+                  className="fm-switch shrink-0"
                   style={{
                     background: strictMode ? 'var(--fm-accent)' : 'var(--fm-surface-3)',
-                    color: strictMode ? 'var(--fm-accent-text)' : 'var(--fm-text)',
-                    borderColor: 'var(--fm-line)',
                   }}
                 >
-                  {strictMode ? (isBn ? 'সক্রিয় (ON)' : 'STRICT ON') : isBn ? 'সাধারণ (OFF)' : 'NORMAL'}
+                  <span className="fm-switch-thumb" />
                 </button>
               </div>
             </div>

@@ -94,7 +94,7 @@ export const StudentProfileView: React.FC<StudentProfileProps> = ({
   return (
     <div className="space-y-6">
       {/* Header */}
-      <section className="no-print fm-hero p-6 flex flex-wrap items-center justify-between gap-4">
+      <section className="no-print fm-hero fm-hero-atmosphere p-6 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl font-extrabold flex items-center gap-2">
             <User className="w-6 h-6" style={{ color: 'var(--fm-accent)' }} />
@@ -157,20 +157,27 @@ export const StudentProfileView: React.FC<StudentProfileProps> = ({
       {viewMode === 'form' && (
         <form onSubmit={handleSaveForm} className="no-print space-y-6">
           {/* Photo + Quick Identity Header */}
-          <section className="fm-card p-6 flex flex-wrap items-center gap-5">
+          <section className="fm-card fm-hero-atmosphere p-6 flex flex-wrap items-center gap-5">
             <div
-              className="w-24 h-24 rounded-2xl border-2 overflow-hidden shrink-0 flex items-center justify-center font-display text-3xl font-extrabold"
+              className="w-24 h-24 rounded-full p-[3px] shrink-0 shadow-lg"
               style={{
-                borderColor: 'var(--fm-accent)',
-                background: 'var(--fm-input)',
-                color: 'var(--fm-accent)',
+                background: 'linear-gradient(135deg, var(--fm-accent), var(--fm-cyan), var(--fm-violet))',
               }}
             >
-              {draft.avatarDataUrl ? (
-                <img src={draft.avatarDataUrl} alt={draft.fullName} className="w-full h-full object-cover" />
-              ) : (
-                (draft.fullName || 'Z').charAt(0).toUpperCase()
-              )}
+              <div
+                className="w-full h-full rounded-full overflow-hidden flex items-center justify-center font-display text-3xl font-extrabold border-2"
+                style={{
+                  borderColor: 'var(--fm-surface)',
+                  background: 'var(--fm-input)',
+                  color: 'var(--fm-accent)',
+                }}
+              >
+                {draft.avatarDataUrl ? (
+                  <img src={draft.avatarDataUrl} alt={draft.fullName} className="w-full h-full object-cover" />
+                ) : (
+                  (draft.fullName || 'Z').charAt(0).toUpperCase()
+                )}
+              </div>
             </div>
 
             <div className="flex-1 min-w-[220px] space-y-2.5">

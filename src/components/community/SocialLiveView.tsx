@@ -68,6 +68,7 @@ import {
   deleteLiveRtcSignal,
   deleteSocialLive,
   endSocialLive,
+  isLiveSessionActive,
   joinLiveStage,
   leaveLiveStage,
   leaveLiveViewer,
@@ -964,8 +965,8 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
     activeLiveRef.current = activeLive;
   }, [activeLive]);
 
-  const liveNowSessions = useMemo(() => lives.filter((l) => l.status === 'live'), [lives]);
-  const pastSessions = useMemo(() => lives.filter((l) => l.status === 'ended').slice(0, 12), [lives]);
+  const liveNowSessions = useMemo(() => lives.filter((l) => isLiveSessionActive(l)), [lives]);
+  const pastSessions = useMemo(() => lives.filter((l) => !isLiveSessionActive(l)).slice(0, 12), [lives]);
 
   useEffect(() => {
     void fetchLiveEngineStatus().then((st) => {
@@ -4128,11 +4129,19 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {liveNowSessions.map((live) => {
               const rType = live.roomType || 'group';
+              const canEndLive = isAdmin || Boolean(fbUser?.uid && live.hostUid === fbUser.uid);
               return (
-                <button
+                <div
                   key={live.id}
-                  type="button"
+                  role="button"
+                  tabIndex={0}
                   onClick={() => requestSessionJoinEntry(live)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      requestSessionJoinEntry(live);
+                    }
+                  }}
                   className="fm-card p-4 text-left space-y-3 cursor-pointer hover:border-red-500/60 transition-colors"
                   style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
                 >
@@ -4162,9 +4171,27 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
                         </span>
                       )}
                     </div>
-                    <span className="text-[11px] font-semibold" style={{ color: 'var(--fm-muted)' }}>
-                      {live.topic}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] font-semibold" style={{ color: 'var(--fm-muted)' }}>
+                        {live.topic}
+                      </span>
+                      {canEndLive && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void endSocialLive(live.id)
+                              .then(() => onStatusToast(isBn ? 'লাইভ সেশন শেষ করা হয়েছে।' : 'Live session ended.'))
+                              .catch(() => onStatusToast(isBn ? 'লাইভ শেষ করা যায়নি।' : 'Could not end live session.'));
+                          }}
+                          className="px-2 py-0.5 rounded-md bg-red-500/15 hover:bg-red-500/30 text-red-300 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                          title={isBn ? 'লাইভ শেষ করুন' : 'End live session'}
+                        >
+                          <Square className="w-2.5 h-2.5 fill-current" />
+                          {isBn ? 'শেষ করুন' : 'End'}
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <div>
                     <div className="font-display text-sm font-extrabold" style={{ color: 'var(--fm-text)' }}>
@@ -4188,7 +4215,7 @@ export const SocialLiveView: React.FC<SocialLiveViewProps> = ({
                       </span>
                     </span>
                   </div>
-                </button>
+                </div>
               );
             })}
           </div>

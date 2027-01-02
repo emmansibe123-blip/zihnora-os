@@ -1019,7 +1019,7 @@ export const AIAssistant: React.FC<AIAssistantProps> = ({
 
   return (
     <div className="space-y-6">
-      <section className="fm-hero p-6 flex flex-wrap items-center justify-between gap-4">
+      <section className="fm-hero fm-hero-atmosphere p-6 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl font-extrabold flex items-center gap-2">
             <Sparkles className="w-6 h-6" style={{ color: 'var(--fm-cyan)' }} />

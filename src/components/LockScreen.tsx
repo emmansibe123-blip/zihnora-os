@@ -155,7 +155,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({
         className="fm-overlay fixed inset-0 z-90 flex items-start sm:items-center justify-center py-4 px-3 sm:p-6 overflow-y-auto fm-holo-grid"
         style={{
           background: theme.backdrop,
-          backdropFilter: 'blur(28px)',
+          backdropFilter: 'blur(10px)',
         }}
       >
         {/* Atmospheric Celestial Orbital Rings */}

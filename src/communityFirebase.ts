@@ -359,6 +359,14 @@ export async function saveCommunityProfile(
     .replace(/[^a-z0-9_]/g, '_')
     .slice(0, 36);
 
+  const safeAcademicLevel: AcademicLevel =
+    profile.academicLevel === 'junior' ||
+    profile.academicLevel === 'ssc' ||
+    profile.academicLevel === 'hsc' ||
+    profile.academicLevel === 'admission'
+      ? profile.academicLevel
+      : 'hsc';
+
   const payload: Record<string, unknown> = {
     uid: user.uid,
     username: cleanUsername,
@@ -367,7 +375,7 @@ export async function saveCommunityProfile(
     location: (profile.location || '').trim().slice(0, 100),
     avatarUrl: (profile.avatarUrl || '').trim().slice(0, 1200),
     coverUrl: (profile.coverUrl || '').trim().slice(0, 1200),
-    academicLevel: profile.academicLevel || 'hsc',
+    academicLevel: safeAcademicLevel,
     favouriteSubjects: (profile.favouriteSubjects || [])
       .map((s) => String(s).trim().slice(0, 48))
       .filter(Boolean)
@@ -2230,6 +2238,18 @@ export async function saveSocialGuidelines(en: string[], bn: string[]): Promise<
 // ============================================================
 // LIVE ROOMS (Real-time Firestore status, heartbeats, chat & reactions)
 // ============================================================
+export const STALE_LIVE_MAX_AGE_MS = 4 * 60 * 60 * 1000; // 4 hours without update/end
+
+export function isLiveSessionActive(
+  live: Pick<SocialLiveSession, 'status' | 'startedAt' | 'updatedAt'>,
+  nowMs = Date.now()
+): boolean {
+  if (live.status !== 'live') return false;
+  const lastActivity = Math.max(Number(live.updatedAt) || 0, Number(live.startedAt) || 0);
+  if (lastActivity <= 0) return true;
+  return nowMs - lastActivity <= STALE_LIVE_MAX_AGE_MS;
+}
+
 export function subscribeSocialLives(
   onUpdate: (lives: SocialLiveSession[]) => void
 ): () => void {

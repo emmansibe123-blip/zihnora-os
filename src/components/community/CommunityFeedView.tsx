@@ -61,6 +61,7 @@ import {
   SOCIAL_REACTIONS,
   validateCommunitySubmission,
 } from '../../data/communityData';
+import { endSocialLive, isLiveSessionActive } from '../../communityFirebase';
 import { SocialMediaImage, SocialMediaVideo, useResolvedMediaUrl } from '../../socialMedia';
 import { useSyncedAudioTrack } from '../../hooks/useSyncedAudioTrack';
 import { AudioTrackBadge } from './AudioTrackBadge';
@@ -739,7 +740,7 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
   };
 
   const liveNowSessions = useMemo(
-    () => lives.filter((l) => l.status === 'live'),
+    () => lives.filter((l) => isLiveSessionActive(l)),
     [lives]
   );
 
@@ -748,23 +749,22 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
       {/* Compact Community Pulse Strip (replaces duplicate logo masthead) */}
       {fixedGroupId === 'none' && (
         <section
-          className="fm-feed-card px-4 py-3.5 sm:px-5"
+          className="fm-feed-card fm-hero-atmosphere px-4 py-4 sm:px-5"
           style={{
-            background:
-              'radial-gradient(ellipse at 95% 0%, color-mix(in srgb, var(--fm-accent) 14%, transparent) 0%, transparent 55%), radial-gradient(ellipse at 0% 100%, color-mix(in srgb, var(--fm-cyan) 10%, transparent) 0%, transparent 50%), var(--fm-surface)',
+            background: 'var(--fm-hero-bg)',
           }}
         >
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="flex flex-col gap-2">
             <div className="min-w-0 space-y-0.5">
               <h2
-                className="font-social-display text-sm sm:text-base font-extrabold tracking-tight truncate"
+                className="font-social-display text-sm sm:text-base font-extrabold tracking-tight leading-snug break-words"
                 style={{ color: 'var(--fm-text)' }}
               >
                 {isBn
                   ? `আসসালামু আলাইকুম, ${myProfile.username.split(' ')[0]}`
                   : `Welcome back, ${myProfile.username.split(' ')[0]}`}
               </h2>
-              <p className="text-[11px] sm:text-xs truncate" style={{ color: 'var(--fm-muted)' }}>
+              <p className="text-[11px] sm:text-xs leading-relaxed" style={{ color: 'var(--fm-muted)' }}>
                 {isBn
                   ? 'আজকের ফোকাস, নোটস ও সহপাঠীদের আপডেট এক জায়গায়'
                   : 'Your focus, study notes & scholar updates in one clean stream'}
@@ -838,39 +838,66 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
           </div>
 
           <div className="flex gap-2.5 overflow-x-auto pb-0.5">
-            {liveNowSessions.map((live) => (
-              <button
-                key={live.id}
-                type="button"
-                onClick={() => onOpenLiveRoom(live.id)}
-                className="min-w-[230px] max-w-[280px] shrink-0 p-3 rounded-xl text-left space-y-2 cursor-pointer transition-colors hover:bg-[var(--fm-surface-2)]"
-                style={{ background: 'rgba(10, 12, 22, 0.55)' }}
-              >
-                <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-full overflow-hidden ring-2 ring-red-500/70 bg-slate-800 flex items-center justify-center text-xs font-bold shrink-0 text-white">
-                    {live.hostAvatar ? (
-                      <SocialMediaImage src={live.hostAvatar} alt={live.hostName} className="w-full h-full object-cover" />
-                    ) : (
-                      live.hostName.charAt(0).toUpperCase()
-                    )}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="font-social-display text-xs font-bold truncate" style={{ color: 'var(--fm-text)' }}>
-                      {live.title}
+            {liveNowSessions.map((live) => {
+              const canEndLive = isAdmin || Boolean(currentUid && live.hostUid === currentUid);
+              return (
+                <div
+                  key={live.id}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => onOpenLiveRoom(live.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onOpenLiveRoom(live.id);
+                    }
+                  }}
+                  className="min-w-[235px] max-w-[285px] shrink-0 p-3 rounded-xl text-left space-y-2 cursor-pointer transition-colors hover:bg-[var(--fm-surface-2)]"
+                  style={{ background: 'rgba(10, 12, 22, 0.55)' }}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-full overflow-hidden ring-2 ring-red-500/70 bg-slate-800 flex items-center justify-center text-xs font-bold shrink-0 text-white">
+                      {live.hostAvatar ? (
+                        <SocialMediaImage src={live.hostAvatar} alt={live.hostName} className="w-full h-full object-cover" />
+                      ) : (
+                        live.hostName.charAt(0).toUpperCase()
+                      )}
                     </div>
-                    <div className="text-[11px] truncate" style={{ color: 'var(--fm-muted)' }}>
-                      {live.hostName} · {live.topic}
+                    <div className="min-w-0 flex-1">
+                      <div className="font-social-display text-xs font-bold truncate" style={{ color: 'var(--fm-text)' }}>
+                        {live.title}
+                      </div>
+                      <div className="text-[11px] truncate" style={{ color: 'var(--fm-muted)' }}>
+                        {live.hostName} · {live.topic}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-[11px] font-semibold">
+                    <span className="font-social-display font-extrabold text-red-400">LIVE</span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {canEndLive && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void endSocialLive(live.id)
+                              .then(() => onStatusToast(isBn ? 'লাইভ সেশন শেষ করা হয়েছে।' : 'Live session ended.'))
+                              .catch(() => onStatusToast(isBn ? 'লাইভ শেষ করা যায়নি।' : 'Could not end live session.'));
+                          }}
+                          className="px-2 py-0.5 rounded-md bg-red-500/15 hover:bg-red-500/30 text-red-300 text-[10px] font-bold cursor-pointer transition-colors"
+                          title={isBn ? 'লাইভ শেষ করুন' : 'End live session'}
+                        >
+                          {isBn ? 'শেষ করুন' : 'End'}
+                        </button>
+                      )}
+                      <span className="whitespace-nowrap" style={{ color: 'var(--fm-text)' }}>
+                        {isBn ? 'যোগ দিন →' : 'Join →'}
+                      </span>
                     </div>
                   </div>
                 </div>
-                <div className="flex items-center justify-between text-[11px] font-semibold">
-                  <span className="font-social-display font-extrabold text-red-400">LIVE</span>
-                  <span className="whitespace-nowrap" style={{ color: 'var(--fm-text)' }}>
-                    {isBn ? 'যোগ দিন →' : 'Watch & Join →'}
-                  </span>
-                </div>
-              </button>
-            ))}
+              );
+            })}
           </div>
         </section>
       )}
@@ -1081,10 +1108,10 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenAuthorProfile(post.authorUid, post.authorName)}
-                      className="w-11 h-11 rounded-2xl overflow-hidden border flex items-center justify-center font-social-display font-bold shrink-0 cursor-pointer"
+                      className="w-11 h-11 rounded-full overflow-hidden border-2 flex items-center justify-center font-social-display font-bold shrink-0 cursor-pointer transition-transform hover:scale-105"
                       style={{
-                        background: 'var(--fm-accent-soft)',
-                        borderColor: 'color-mix(in srgb, var(--fm-accent) 32%, var(--fm-line))',
+                        background: 'linear-gradient(135deg, var(--fm-accent-soft), rgba(125, 211, 252, 0.14))',
+                        borderColor: 'color-mix(in srgb, var(--fm-accent) 38%, var(--fm-line))',
                         color: 'var(--fm-accent)',
                       }}
                     >
@@ -1421,19 +1448,37 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
                       href={safeExternalUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="block p-3 rounded-xl border hover:border-[var(--fm-accent)] transition-colors"
-                      style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}
+                      className="group block p-3.5 rounded-2xl border transition-all hover:border-[var(--fm-accent)]/60"
+                      style={{
+                        background:
+                          'linear-gradient(125deg, color-mix(in srgb, var(--fm-cyan) 7%, var(--fm-surface-2)), var(--fm-surface-2))',
+                        borderColor: 'var(--fm-line)',
+                      }}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="text-xs font-bold truncate" style={{ color: 'var(--fm-text)' }}>
-                            {post.linkTitle || safeExternalUrl}
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div
+                            className="w-9 h-9 rounded-xl border flex items-center justify-center shrink-0"
+                            style={{
+                              background: 'var(--fm-accent-soft)',
+                              borderColor: 'color-mix(in srgb, var(--fm-accent) 28%, transparent)',
+                              color: 'var(--fm-cyan)',
+                            }}
+                          >
+                            <ExternalLink className="w-4 h-4" />
                           </div>
-                          <div className="text-[11px] truncate" style={{ color: 'var(--fm-cyan)' }}>
-                            {safeExternalUrl}
+                          <div className="min-w-0">
+                            <div
+                              className="text-xs font-bold truncate group-hover:underline"
+                              style={{ color: 'var(--fm-text)' }}
+                            >
+                              {post.linkTitle || safeExternalUrl}
+                            </div>
+                            <div className="text-[11px] truncate mt-0.5" style={{ color: 'var(--fm-cyan)' }}>
+                              {safeExternalUrl}
+                            </div>
                           </div>
                         </div>
-                        <ExternalLink className="w-4 h-4 shrink-0" style={{ color: 'var(--fm-muted)' }} />
                       </div>
                     </a>
                   )}
@@ -1441,7 +1486,7 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
                   {/* Interactive Poll */}
                   {post.pollOptions && post.pollOptions.length >= 2 && (
                     <div
-                      className="p-3 rounded-xl border space-y-2"
+                      className="p-3.5 rounded-2xl border space-y-2.5"
                       style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}
                     >
                       {post.pollOptions.map((opt) => {
@@ -1459,7 +1504,7 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
                               }
                               void onVotePoll(post.id, opt.id);
                             }}
-                            className="w-full relative rounded-lg border overflow-hidden text-left px-3 py-2 text-xs font-semibold cursor-pointer"
+                            className="w-full relative rounded-xl border overflow-hidden text-left px-3.5 py-2.5 text-xs font-semibold cursor-pointer transition-all hover:border-[var(--fm-accent)]/60 active:scale-[0.995]"
                             style={{
                               borderColor: picked ? 'var(--fm-accent)' : 'var(--fm-line)',
                               color: 'var(--fm-text)',
@@ -1467,26 +1512,33 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
                             }}
                           >
                             <div
-                              className="absolute inset-y-0 left-0 transition-all opacity-25"
+                              className="absolute inset-y-0 left-0 transition-all duration-300"
                               style={{
                                 width: `${pct}%`,
-                                background: picked ? 'var(--fm-accent)' : 'var(--fm-cyan)',
+                                background: picked
+                                  ? 'linear-gradient(90deg, color-mix(in srgb, var(--fm-accent) 34%, transparent), color-mix(in srgb, var(--fm-cyan) 22%, transparent))'
+                                  : 'color-mix(in srgb, var(--fm-cyan) 14%, transparent)',
                               }}
                             />
                             <div className="relative z-10 flex items-center justify-between gap-2">
-                              <span>
-                                {picked ? '✓ ' : ''}
-                                {opt.text}
+                              <span className="flex items-center gap-1.5">
+                                {picked && (
+                                  <span style={{ color: 'var(--fm-accent)' }}>✓</span>
+                                )}
+                                <span>{opt.text}</span>
                               </span>
-                              <span className="tabular-nums text-[11px]" style={{ color: 'var(--fm-muted)' }}>
-                                {pct}% ({optVotes})
+                              <span
+                                className="tabular-nums text-[11px] font-bold shrink-0"
+                                style={{ color: picked ? 'var(--fm-accent)' : 'var(--fm-muted)' }}
+                              >
+                                {pct}% · {optVotes}
                               </span>
                             </div>
                           </button>
                         );
                       })}
-                      <div className="text-[11px]" style={{ color: 'var(--fm-muted)' }}>
-                        {votes.length} {isBn ? 'টি ভোট' : votes.length === 1 ? 'vote' : 'votes'}
+                      <div className="text-[11px] font-medium px-0.5 tabular-nums" style={{ color: 'var(--fm-muted)' }}>
+                        {votes.length} {isBn ? 'টি ভোট সংগৃহীত' : votes.length === 1 ? 'vote recorded' : 'votes recorded'}
                       </div>
                     </div>
                   )}
@@ -1634,13 +1686,18 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
                         e.preventDefault();
                         setReactionPickerPostId((p) => (p === post.id ? null : post.id));
                       }}
-                      className="w-full py-2 rounded-xl hover:bg-[var(--fm-surface-2)] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                      style={{ color: myReactionMeta ? myReactionMeta.color : 'var(--fm-muted)' }}
+                      className="w-full py-2.5 rounded-xl hover:bg-[var(--fm-surface-2)] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all active:scale-[0.98]"
+                      style={{
+                        color: myReactionMeta ? myReactionMeta.color : 'var(--fm-muted)',
+                        background: myReactionMeta
+                          ? 'color-mix(in srgb, var(--fm-accent) 9%, transparent)'
+                          : undefined,
+                      }}
                     >
                       {myReactionMeta ? (
                         <span className="text-sm">{myReactionMeta.emoji}</span>
                       ) : (
-                        <ThumbsUp className="w-3.5 h-3.5" />
+                        <ThumbsUp className="w-4 h-4" />
                       )}
                       <span>
                         {myReactionMeta
@@ -1694,20 +1751,23 @@ export const CommunityFeedView: React.FC<CommunityFeedViewProps> = ({
                     onClick={() =>
                       setExpandedCommentsPostId((p) => (p === post.id ? null : post.id))
                     }
-                    className="py-2 rounded-xl hover:bg-[var(--fm-surface-2)] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                    style={{ color: isCommentsOpen ? 'var(--fm-accent)' : 'var(--fm-muted)' }}
+                    className="py-2.5 rounded-xl hover:bg-[var(--fm-surface-2)] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all active:scale-[0.98]"
+                    style={{
+                      color: isCommentsOpen ? 'var(--fm-accent)' : 'var(--fm-muted)',
+                      background: isCommentsOpen ? 'var(--fm-accent-soft)' : undefined,
+                    }}
                   >
-                    <MessageCircle className="w-3.5 h-3.5" />
+                    <MessageCircle className="w-4 h-4" />
                     <span>{isBn ? 'মন্তব্য' : 'Comment'}</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => setSharingPost(post)}
-                    className="py-2 rounded-xl hover:bg-[var(--fm-surface-2)] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    className="py-2.5 rounded-xl hover:bg-[var(--fm-surface-2)] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all active:scale-[0.98]"
                     style={{ color: 'var(--fm-muted)' }}
                   >
-                    <Share2 className="w-3.5 h-3.5" />
+                    <Share2 className="w-4 h-4" />
                     <span>{isBn ? 'শেয়ার' : 'Share'}</span>
                   </button>
                 </div>

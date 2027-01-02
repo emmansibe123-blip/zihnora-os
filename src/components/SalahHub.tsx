@@ -448,7 +448,7 @@ export const SalahHub: React.FC<SalahHubProps> = ({
   return (
     <div className="space-y-6">
       {/* Header & Segmented Tabs */}
-      <section className="fm-hero p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+      <section className="fm-hero fm-hero-atmosphere p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
         <div className="space-y-1.5">
           <h1 className={`font-display text-2xl sm:text-3xl font-extrabold ${isBn ? 'tracking-normal' : 'tracking-tight'}`}>
             {isBn
@@ -566,50 +566,64 @@ export const SalahHub: React.FC<SalahHubProps> = ({
                 return (
                   <div
                     key={name}
-                    className="p-3.5 rounded-xl border flex items-center justify-between gap-3 transition-all"
+                    className="p-4 rounded-2xl border flex items-center justify-between gap-3 transition-all hover:border-[var(--fm-accent)]/50"
                     style={{
-                      background: isNext ? 'var(--fm-accent-soft)' : 'var(--fm-input)',
-                      borderColor: isNext ? 'var(--fm-accent)' : 'var(--fm-line)',
-                      boxShadow: isNext ? 'inset 3px 0 0 var(--fm-accent)' : 'none',
+                      background: isNext
+                        ? 'linear-gradient(120deg, var(--fm-accent-soft) 0%, var(--fm-surface-2) 100%)'
+                        : done
+                          ? 'color-mix(in srgb, var(--fm-green) 8%, var(--fm-input))'
+                          : 'var(--fm-input)',
+                      borderColor: isNext
+                        ? 'var(--fm-accent)'
+                        : done
+                          ? 'color-mix(in srgb, var(--fm-green) 36%, var(--fm-line))'
+                          : 'var(--fm-line)',
                     }}
                   >
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-3.5">
                       <button
                         type="button"
                         onClick={() => onToggleSalahDone(todayKey, name)}
-                        className="cursor-pointer transition-transform active:scale-95"
+                        className="w-10 h-10 rounded-xl border flex items-center justify-center cursor-pointer transition-transform active:scale-95 shrink-0"
+                        style={{
+                          background: done ? 'rgba(74, 222, 128, 0.16)' : 'var(--fm-surface)',
+                          borderColor: done ? 'var(--fm-green)' : 'var(--fm-line)',
+                        }}
                         aria-label={`Mark ${name} completed`}
                       >
                         <CheckCircle2
-                          className="w-6 h-6 transition-colors"
+                          className="w-5 h-5 transition-colors"
                           style={{ color: done ? 'var(--fm-green)' : 'var(--fm-muted)' }}
                         />
                       </button>
                       <div>
                         <div className="flex items-center gap-2">
-                          <span className="font-display font-bold text-sm">
+                          <span className="font-display font-bold text-[15px]">
                             {isBn ? `${meta.bn} (${meta.en})` : meta.en}
                           </span>
                           {isNext && (
                             <span
-                              className={`text-[10px] font-extrabold uppercase ${isBn ? 'tracking-normal' : 'tracking-wider'}`}
+                              className={`text-[10px] font-extrabold uppercase ${isBn ? 'tracking-normal' : 'tracking-[0.12em]'}`}
                               style={{ color: 'var(--fm-accent)' }}
                             >
-                              · {isBn ? 'পরবর্তী' : 'NEXT'}
+                              · {isBn ? 'পরবর্তী ওয়াক্ত' : 'NEXT'}
                             </span>
                           )}
                         </div>
-                        <div className="text-[11px]" style={{ color: 'var(--fm-muted)' }}>
+                        <div className="text-[11px] mt-0.5" style={{ color: 'var(--fm-muted)' }}>
                           {meta.rakats}
                         </div>
                       </div>
                     </div>
 
-                    <div className="text-right">
-                      <div className="font-mono-num text-base font-extrabold">
+                    <div className="text-right shrink-0">
+                      <div
+                        className="font-mono-num tabular-nums text-lg font-extrabold"
+                        style={{ color: isNext ? 'var(--fm-accent)' : 'var(--fm-text)' }}
+                      >
                         {formatDecimalHour(times[name])}
                       </div>
-                      <div className="text-[11px] font-medium" style={{ color: done ? 'var(--fm-green)' : 'var(--fm-muted)' }}>
+                      <div className="text-[11px] font-semibold" style={{ color: done ? 'var(--fm-green)' : 'var(--fm-muted)' }}>
                         {done ? (isBn ? 'আদায় সম্পন্ন' : 'Completed') : isBn ? 'বাকি আছে' : 'Pending'}
                       </div>
                     </div>

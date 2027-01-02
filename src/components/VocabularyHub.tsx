@@ -877,7 +877,7 @@ export const VocabularyHub: React.FC<VocabularyHubProps> = ({
   return (
     <div className="space-y-5">
       {/* Header & Daily Progress */}
-      <div className="fm-card p-5 sm:p-6 space-y-5">
+      <div className="fm-hero fm-hero-atmosphere p-5 sm:p-6 space-y-5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-start gap-3.5">
             <div
@@ -1253,37 +1253,42 @@ export const VocabularyHub: React.FC<VocabularyHubProps> = ({
                             handleSelectWord(w, true);
                           }
                         }}
-                        className="fm-card p-3.5 cursor-pointer transition-all text-left"
+                        className="fm-card fm-card-interactive p-4 cursor-pointer transition-all text-left"
                         style={{
                           borderColor: isSelected ? 'var(--fm-accent)' : 'var(--fm-line)',
-                          background: isSelected ? 'var(--fm-accent-soft)' : 'var(--fm-surface)',
+                          background: isSelected
+                            ? 'linear-gradient(135deg, var(--fm-accent-soft), color-mix(in srgb, var(--fm-cyan) 8%, var(--fm-surface)))'
+                            : 'var(--fm-surface)',
+                          boxShadow: isSelected
+                            ? 'inset 0 1px 0 rgba(255,255,255,0.08)'
+                            : undefined,
                         }}
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-display font-bold text-base capitalize truncate" style={{ color: 'var(--fm-text)' }}>
+                            <div className="flex items-baseline gap-1.5">
+                              <span className="font-display font-extrabold text-[17px] capitalize truncate" style={{ color: 'var(--fm-text)' }}>
                                 {w.word}
                               </span>
-                              <span className="text-[10px] italic" style={{ color: 'var(--fm-muted)' }}>
+                              <span className="text-[10.5px] italic font-medium" style={{ color: 'var(--fm-cyan)' }}>
                                 {w.pos}
                               </span>
                             </div>
-                            <div className="text-[11px] font-mono-num" style={{ color: 'var(--fm-muted)' }}>
+                            <div className="text-[11px] font-mono-num mt-0.5" style={{ color: 'var(--fm-muted)' }}>
                               {w.ipa}
                             </div>
                           </div>
-                          <div className="flex items-center gap-1 shrink-0">
-                            {isLearned && <CheckCircle2 className="w-3.5 h-3.5" style={{ color: 'var(--fm-green)' }} />}
-                            {isSaved && <Bookmark className="w-3.5 h-3.5" style={{ color: 'var(--fm-accent)' }} />}
-                            {isDiff && <TriangleAlert className="w-3.5 h-3.5" style={{ color: 'var(--fm-gold)' }} />}
+                          <div className="flex items-center gap-1 shrink-0 pt-0.5">
+                            {isLearned && <CheckCircle2 className="w-4 h-4" style={{ color: 'var(--fm-green)' }} />}
+                            {isSaved && <Bookmark className="w-4 h-4" style={{ color: 'var(--fm-accent)' }} />}
+                            {isDiff && <TriangleAlert className="w-4 h-4" style={{ color: 'var(--fm-gold)' }} />}
                           </div>
                         </div>
 
-                        <div className="mt-2 text-sm font-semibold line-clamp-1" style={{ color: 'var(--fm-gold)' }}>
+                        <div className="mt-2.5 text-sm font-bold line-clamp-1" style={{ color: 'var(--fm-gold)' }}>
                           {w.bnMeaning}
                         </div>
-                        <div className="mt-1 text-xs line-clamp-2" style={{ color: 'var(--fm-muted)' }}>
+                        <div className="mt-1 text-xs leading-relaxed line-clamp-2" style={{ color: 'var(--fm-muted)' }}>
                           {w.enDefinition}
                         </div>
                       </div>

@@ -1,7 +1,7 @@
-export const ZIHNORA_VERSION = '5.9.0';
-export const ZIHNORA_RELEASE_DATE = '2027-01-01';
+export const ZIHNORA_VERSION = '6.1.0';
+export const ZIHNORA_RELEASE_DATE = '2027-01-02';
 export const ZIHNORA_BUILD_CHANNEL = 'production';
 export const ZIHNORA_VERSION_HIGHLIGHTS = {
-  bn: 'ZIHNORA v5.9.0 — Firestore কোটা খরচ ব্যাপকভাবে কমানো হয়েছে! স্থায়ী IndexedDB মিডিয়া ক্যাশ (রিফ্রেশে ০ রিড), ফিডে ভিডিও ট্যাপ-টু-লোড, হালকা লিসেনার লিমিট এবং ১৫ মিনিটের প্রেজেন্স হার্টবিট।',
-  en: 'ZIHNORA v5.9.0 — Major Firestore quota savings! Added persistent IndexedDB media caching (0 reads on refresh), tap-to-load videos in Feed, leaner real-time listeners, and 15-minute presence heartbeats.',
+  bn: 'ZIHNORA v6.1.0 — মিডনাইট প্রিমিয়াম থিম প্যালেট ফিক্স, সেটিংসের সব টগল স্লাইডিং সুইচে আপগ্রেড এবং কমিউনিটি, সালাহ, ফোকাস রুম, লাইব্রেরি, ভোকাবুলারি, ক্যালকুলেটর, ইনসাইটস, লাইফ ম্যানেজার ও প্রোফাইলের ভেতরের UI রিফাইনমেন্ট।',
+  en: 'ZIHNORA v6.1.0 — Fixed Midnight Premium default theme override, converted all Settings toggles to sliding switches, and deeply refined inner UI cards across Community, Salah, Focus Room, Library, Vocabulary, Calculator, Insights, Life Manager, and Profile.',
 };

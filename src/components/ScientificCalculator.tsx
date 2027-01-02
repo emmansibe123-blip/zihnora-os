@@ -1216,7 +1216,7 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
 
   return (
     <div
-      className="no-print fixed inset-0 z-[180] bg-black/80 backdrop-blur-md flex items-center justify-center p-2 sm:p-4"
+      className="no-print fixed inset-0 z-[180] bg-black/80 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -1226,38 +1226,45 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
         animate={{ opacity: 1, scale: 1, y: 0 }}
         transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
         className={
-          'w-full max-h-[95dvh] overflow-y-auto rounded-2xl border shadow-2xl flex flex-col ' +
+          'w-full max-h-[95dvh] overflow-y-auto rounded-3xl border shadow-2xl flex flex-col ' +
           (tab === 'calculate' ? 'max-w-[1040px]' : tab === 'home' ? 'max-w-[760px]' : 'max-w-[640px]')
         }
         style={{
-          background: '#0b0e14',
-          borderColor: '#242b38',
+          background: '#080E1A',
+          borderColor: 'rgba(148, 174, 214, 0.2)',
         }}
       >
         {/* Compact Top Bar */}
         <div
-          className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b sticky top-0 z-20"
-          style={{ background: '#0e121a', borderColor: '#232a36' }}
+          className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b sticky top-0 z-20"
+          style={{
+            background: 'linear-gradient(120deg, #0D1628 0%, #0F1A2E 100%)',
+            borderColor: 'rgba(148, 174, 214, 0.16)',
+          }}
         >
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
             <div
-              className="w-7 h-7 rounded-lg flex items-center justify-center"
-              style={{ background: 'rgba(101, 214, 196, 0.14)', color: '#65d6c4' }}
+              className="w-8 h-8 rounded-xl border flex items-center justify-center"
+              style={{
+                background: 'rgba(94, 234, 212, 0.14)',
+                borderColor: 'rgba(94, 234, 212, 0.3)',
+                color: '#5EEAD4',
+              }}
             >
               <CalcIcon className="w-4 h-4" />
             </div>
             <div className="flex items-center gap-1.5 whitespace-nowrap">
-              <span className="font-display text-xs sm:text-sm font-bold text-slate-100">
+              <span className="font-display text-xs sm:text-sm font-extrabold text-slate-100">
                 ZIHNORA
               </span>
-              <span className="text-[11px] font-mono-num font-extrabold text-[#65d6c4] tracking-wide">
+              <span className="text-[11px] font-mono-num font-extrabold text-[#5EEAD4] tracking-wide">
                 fx-991CW
               </span>
             </div>
           </div>
 
           {/* Mode Tabs */}
-          <div className="flex items-center gap-1 bg-[#151a24] p-1 rounded-xl border border-[#232a36] overflow-x-auto max-w-full">
+          <div className="flex items-center gap-1 bg-[#121D32] p-1 rounded-xl border border-slate-700/40 overflow-x-auto max-w-full">
             {(
               [
                 { id: 'calculate' as const, label: 'fx-991CW', icon: <CalcIcon className="w-3 h-3" /> },
@@ -1275,10 +1282,11 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({
                   setTab(t.id);
                   setPopover('none');
                 }}
-                className="px-2.5 py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-all"
                 style={{
-                  background: tab === t.id ? '#253042' : 'transparent',
-                  color: tab === t.id ? '#65d6c4' : '#94a3b8',
+                  background: tab === t.id ? 'rgba(94, 234, 212, 0.16)' : 'transparent',
+                  color: tab === t.id ? '#5EEAD4' : '#94a3b8',
+                  boxShadow: tab === t.id ? 'inset 0 0 0 1px rgba(94, 234, 212, 0.28)' : 'none',
                 }}
               >
                 {t.icon}

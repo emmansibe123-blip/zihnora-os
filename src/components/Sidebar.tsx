@@ -282,7 +282,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             >
               {isBn ? 'ওয়ার্কস্পেস' : 'WORKSPACE'}
             </div>
-            <div className="space-y-1">
+            <div className="space-y-0.5">
               {workspaceNav.map((item) => {
                 const active = activeNav === item.id;
                 return (
@@ -290,17 +290,35 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     key={item.id}
                     type="button"
                     onClick={() => handleSelect(item.id)}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] transition-all text-left cursor-pointer whitespace-nowrap"
+                    className="group w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] transition-all text-left cursor-pointer whitespace-nowrap hover:bg-[var(--fm-surface-2)]"
                     style={{
-                      background: active ? 'var(--fm-accent-soft)' : 'transparent',
+                      background: active
+                        ? 'linear-gradient(90deg, var(--fm-accent-soft) 0%, transparent 100%)'
+                        : undefined,
                       color: active ? 'var(--fm-accent)' : 'var(--fm-text)',
                       fontWeight: active ? 700 : 500,
-                      border: active ? '1px solid var(--fm-accent-soft)' : '1px solid transparent',
-                      boxShadow: active ? 'inset 3px 0 0 var(--fm-accent)' : 'none',
+                      border: active
+                        ? '1px solid color-mix(in srgb, var(--fm-accent) 26%, transparent)'
+                        : '1px solid transparent',
                     }}
                   >
-                    <span className={active ? 'opacity-100' : 'opacity-75'}>{item.icon}</span>
-                    <span className="truncate">{item.label}</span>
+                    <span
+                      className="w-6 h-6 rounded-lg flex items-center justify-center shrink-0 transition-colors"
+                      style={{
+                        background: active ? 'var(--fm-accent-soft)' : 'transparent',
+                        color: active ? 'var(--fm-accent)' : 'var(--fm-muted)',
+                      }}
+                    >
+                      {item.icon}
+                    </span>
+                    <span className="truncate flex-1">{item.label}</span>
+                    {active && (
+                      <span
+                        className="w-1.5 h-1.5 rounded-full shrink-0"
+                        style={{ background: 'var(--fm-accent)' }}
+                        aria-hidden="true"
+                      />
+                    )}
                   </button>
                 );
               })}
@@ -317,7 +335,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             >
               {isBn ? 'দক্ষতা ও প্রোফাইল' : 'GROWTH & PROFILE'}
             </div>
-            <div className="space-y-1">
+            <div className="space-y-0.5">
               {growthNav.map((item) => {
                 const active = activeNav === item.id;
                 return (
@@ -325,17 +343,35 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     key={item.id}
                     type="button"
                     onClick={() => handleSelect(item.id)}
-                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] transition-all text-left cursor-pointer whitespace-nowrap"
+                    className="group w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-[13px] transition-all text-left cursor-pointer whitespace-nowrap hover:bg-[var(--fm-surface-2)]"
                     style={{
-                      background: active ? 'var(--fm-accent-soft)' : 'transparent',
+                      background: active
+                        ? 'linear-gradient(90deg, var(--fm-accent-soft) 0%, transparent 100%)'
+                        : undefined,
                       color: active ? 'var(--fm-accent)' : 'var(--fm-text)',
                       fontWeight: active ? 700 : 500,
-                      border: active ? '1px solid var(--fm-accent-soft)' : '1px solid transparent',
-                      boxShadow: active ? 'inset 3px 0 0 var(--fm-accent)' : 'none',
+                      border: active
+                        ? '1px solid color-mix(in srgb, var(--fm-accent) 26%, transparent)'
+                        : '1px solid transparent',
                     }}
                   >
-                    <span className={active ? 'opacity-100' : 'opacity-75'}>{item.icon}</span>
-                    <span className="truncate">{item.label}</span>
+                    <span
+                      className="w-6 h-6 rounded-lg flex items-center justify-center shrink-0 transition-colors"
+                      style={{
+                        background: active ? 'var(--fm-accent-soft)' : 'transparent',
+                        color: active ? 'var(--fm-accent)' : 'var(--fm-muted)',
+                      }}
+                    >
+                      {item.icon}
+                    </span>
+                    <span className="truncate flex-1">{item.label}</span>
+                    {active && (
+                      <span
+                        className="w-1.5 h-1.5 rounded-full shrink-0"
+                        style={{ background: 'var(--fm-accent)' }}
+                        aria-hidden="true"
+                      />
+                    )}
                   </button>
                 );
               })}

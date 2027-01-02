@@ -983,7 +983,7 @@ export async function uploadSocialMedia(
         onProgressDetail: options?.onProgressDetail,
         signal: options?.signal,
         onTaskCreated: options?.onTaskCreated,
-        timeoutMs: 25_000,
+        timeoutMs: 5_000,
       }
     );
     if (storageRes.cancelled) throw new UploadAbortedError();

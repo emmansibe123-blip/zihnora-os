@@ -797,7 +797,7 @@ export const LibraryHub: React.FC<LibraryHubProps> = ({
   return (
     <div className="space-y-6">
       {/* Header Banner */}
-      <section className="fm-hero p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <section className="fm-hero fm-hero-atmosphere p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1.5">
           <h1 className="font-display text-xl sm:text-2xl font-extrabold flex items-center gap-2.5">
             <BookOpen className="w-6 h-6 shrink-0" style={{ color: 'var(--fm-cyan)' }} />
@@ -1032,22 +1032,22 @@ export const LibraryHub: React.FC<LibraryHubProps> = ({
                   >
                     <article
                       onClick={() => setActiveBook(book)}
-                      className="fm-card fm-book-card group cursor-pointer flex flex-col justify-between overflow-hidden h-full"
+                      className="fm-card fm-book-card group cursor-pointer flex flex-col justify-between overflow-hidden h-full transition-all duration-200 hover:-translate-y-1 hover:border-[var(--fm-accent)]/50"
                     >
                       <div
-                        className="relative p-5 min-h-[155px] flex flex-col justify-between overflow-hidden"
+                        className="relative p-5 min-h-[164px] flex flex-col justify-between overflow-hidden"
                         style={{
-                          background: `linear-gradient(135deg, ${accent}38 0%, rgba(15, 23, 42, 0.92) 85%)`,
+                          background: `linear-gradient(140deg, ${accent}42 0%, rgba(10, 18, 34, 0.94) 82%)`,
                           borderBottom: '1px solid var(--fm-line)',
                         }}
                       >
                         <div className="fm-book-spine" />
                         <div className="relative z-10 flex items-center justify-between gap-2 pl-2">
                           <span
-                            className="px-2 py-0.5 rounded-md text-[10px] font-extrabold border truncate"
+                            className="px-2.5 py-0.5 rounded-lg text-[10px] font-extrabold border truncate"
                             style={{
-                              background: 'rgba(15, 23, 42, 0.72)',
-                              borderColor: `${accent}66`,
+                              background: 'rgba(8, 14, 26, 0.78)',
+                              borderColor: `${accent}70`,
                               color: accent,
                             }}
                           >
@@ -1068,11 +1068,11 @@ export const LibraryHub: React.FC<LibraryHubProps> = ({
                           </button>
                         </div>
 
-                        <div className="relative z-10 pl-2 pt-4">
-                          <h3 className="font-display text-base font-extrabold leading-snug line-clamp-2 text-white">
+                        <div className="relative z-10 pl-2 pt-5">
+                          <h3 className="font-display text-[17px] font-extrabold leading-snug line-clamp-2 text-white">
                             {book.title}
                           </h3>
-                          <div className="text-[11px] mt-1 font-medium" style={{ color: 'var(--fm-muted)' }}>
+                          <div className="text-[11px] mt-1 font-medium" style={{ color: 'rgba(203, 213, 225, 0.76)' }}>
                             {book.author || 'ZIHNORA Academic Archive'}
                           </div>
                         </div>
@@ -1087,7 +1087,7 @@ export const LibraryHub: React.FC<LibraryHubProps> = ({
                         </p>
 
                         <div
-                          className="flex items-center justify-between gap-2 pt-2 border-t text-[11px]"
+                          className="flex items-center justify-between gap-2 pt-2.5 border-t text-[11px]"
                           style={{ borderColor: 'var(--fm-line)' }}
                         >
                           <div className="flex items-center gap-2 font-mono-num" style={{ color: 'var(--fm-muted)' }}>

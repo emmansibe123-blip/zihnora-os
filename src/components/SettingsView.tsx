@@ -14,6 +14,7 @@ import {
   MousePointer2,
   Palette,
   RotateCcw,
+  Search,
   Settings as SettingsIcon,
   ShieldCheck,
   Smartphone,
@@ -131,6 +132,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [snowDepthPct, setSnowDepthPct] = useState<number>(() => readPersistedSnowPercent());
   const [snowSurfaceCount, setSnowSurfaceCount] = useState<number>(() => readPersistedSnowStats().surfaces);
   const [snowFeedback, setSnowFeedback] = useState<string | null>(null);
+  const [settingsCat, setSettingsCat] = useState<'all' | 'appearance' | 'focus' | 'privacy' | 'about'>('all');
+  const [settingsSearch, setSettingsSearch] = useState('');
+  const qLower = settingsSearch.trim().toLowerCase();
+  const showSection = (cat: 'appearance' | 'focus' | 'privacy' | 'about', keywords: string) => {
+    if (settingsCat !== 'all' && settingsCat !== cat) return false;
+    if (!qLower) return true;
+    return keywords.toLowerCase().includes(qLower);
+  };
 
   const activeSky = resolveSalahSkyPhase(new Date(), state.salahSettings, s.skyPhaseOverride ?? 'auto');
   const activeTheme = resolveThemeDefinition(s.theme);
@@ -309,16 +318,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   return (
     <div className="space-y-6">
-      <section className="fm-hero p-6 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display text-2xl font-extrabold flex items-center gap-2">
-            <SettingsIcon className="w-6 h-6" style={{ color: 'var(--fm-accent)' }} />
-            <span>{isBn ? 'ZIHNORA সেটিংস' : 'Preferences & Account'}</span>
+      <section className="fm-hero fm-hero-atmosphere p-6 flex flex-wrap items-center justify-between gap-4">
+        <div className="space-y-1">
+          <h1 className="font-display text-2xl sm:text-[26px] font-extrabold tracking-tight flex items-center gap-2.5">
+            <span
+              className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+              style={{ background: 'var(--fm-accent-soft)', color: 'var(--fm-accent)' }}
+            >
+              <SettingsIcon className="w-5 h-5" />
+            </span>
+            <span>{isBn ? 'ZIHNORA সেটিংস ও কন্ট্রোল সেন্টার' : 'Settings & Control Center'}</span>
           </h1>
-          <p className="text-xs mt-1" style={{ color: 'var(--fm-muted)' }}>
+          <p className="text-xs sm:text-[13px]" style={{ color: 'var(--fm-muted)' }}>
             {isBn
-              ? `থিম, সাউন্ড, একাডেমিক স্তর, পাসকোড ও ব্যাচ অ্যাক্সেস · v${ZIHNORA_VERSION}`
-              : `Themes, audio, academic level, passcode & batch access · v${ZIHNORA_VERSION}`}
+              ? `থিম, অ্যানিমেশন, সাউন্ড, একাডেমিক স্তর, পাসকোড ও ব্যাকআপ · v${ZIHNORA_VERSION}`
+              : `Themes, effects, audio, academic level, privacy & backups · v${ZIHNORA_VERSION}`}
           </p>
         </div>
 
@@ -338,7 +352,54 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </section>
 
+      {/* Organized Category Navigation & Quick Search */}
+      <div className="fm-card p-3 flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="flex items-center gap-1 overflow-x-auto pb-0.5 md:pb-0">
+          {(
+            [
+              { id: 'all' as const, en: 'All Settings', bn: 'সব সেটিংস' },
+              { id: 'appearance' as const, en: 'Appearance & Effects', bn: 'থিম ও ইফেক্ট' },
+              { id: 'focus' as const, en: 'Focus & Audio', bn: 'ফোকাস ও সাউন্ড' },
+              { id: 'privacy' as const, en: 'Privacy & Data', bn: 'লক ও ডেটা' },
+              { id: 'about' as const, en: 'About', bn: 'পরিচিতি' },
+            ] as const
+          ).map((tab) => {
+            const active = settingsCat === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setSettingsCat(tab.id)}
+                className="px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-all"
+                style={{
+                  background: active ? 'var(--fm-accent)' : 'transparent',
+                  color: active ? 'var(--fm-accent-text)' : 'var(--fm-muted)',
+                }}
+              >
+                {isBn ? tab.bn : tab.en}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="relative md:w-64 shrink-0">
+          <Search
+            className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+            style={{ color: 'var(--fm-muted)' }}
+          />
+          <input
+            type="text"
+            value={settingsSearch}
+            onChange={(e) => setSettingsSearch(e.target.value)}
+            placeholder={isBn ? 'সেটিংস খুঁজুন...' : 'Search settings...'}
+            className="fm-input w-full pl-8 pr-3 py-1.5 text-xs"
+            aria-label={isBn ? 'সেটিংস খুঁজুন' : 'Search settings'}
+          />
+        </div>
+      </div>
+
       {/* About & Project Creator Credits */}
+      {showSection('about', 'about creator zihnora version story philosophy পরিচিতি ক্রিয়েটর') && (
       <section className="fm-card p-6 space-y-3">
         <h2 className="font-display text-lg font-extrabold flex items-center gap-2" style={{ color: 'var(--fm-accent)' }}>
           <Sparkles className="w-5 h-5" />
@@ -365,8 +426,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </button>
         </div>
       </section>
+      )}
 
       {/* Animated Brand Identity & Realistic Theme Studio */}
+      {showSection('appearance', 'theme dark light midnight aurora cream doodle color accent animation snow sky salah performance accessibility motion contrast font থিম অ্যানিমেশন রঙ তুষার আকাশ') && (
       <section className="fm-card p-5 sm:p-6 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -408,22 +471,33 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <RotateCcw className="w-3.5 h-3.5" style={{ color: 'var(--fm-accent)' }} />
               <span>{isBn ? 'ডিফল্ট থিম' : 'Reset Default'}</span>
             </button>
-            <button
-              type="button"
-              onClick={() => onUpdateSettings({ doodlePattern: !(s.doodlePattern !== false) })}
-              className="px-3.5 py-2 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-all"
+            <div
+              className="px-3 py-1.5 rounded-xl border inline-flex items-center gap-2.5 whitespace-nowrap"
               style={{
-                background: s.doodlePattern !== false ? 'var(--fm-accent)' : 'var(--fm-input)',
-                borderColor: s.doodlePattern !== false ? 'var(--fm-accent)' : 'var(--fm-line)',
-                color: s.doodlePattern !== false ? 'var(--fm-accent-text)' : 'var(--fm-text)',
+                background: 'var(--fm-input)',
+                borderColor: 'var(--fm-line)',
               }}
             >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>
-                {isBn ? 'স্টাডি ডুডল ব্যাকগ্রাউন্ড:' : 'Study Doodle BG:'}{' '}
-                {s.doodlePattern !== false ? 'ON' : 'OFF'}
+              <Sparkles
+                className="w-3.5 h-3.5 shrink-0"
+                style={{ color: s.doodlePattern !== false ? 'var(--fm-accent)' : 'var(--fm-muted)' }}
+              />
+              <span className="text-xs font-bold">
+                {isBn ? 'স্টাডি ডুডল' : 'Study Doodle'}
               </span>
-            </button>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={s.doodlePattern !== false}
+                onClick={() => onUpdateSettings({ doodlePattern: !(s.doodlePattern !== false) })}
+                className="fm-switch"
+                style={{
+                  background: s.doodlePattern !== false ? 'var(--fm-accent)' : 'var(--fm-surface-3)',
+                }}
+              >
+                <span className="fm-switch-thumb" />
+              </button>
+            </div>
             <button
               type="button"
               onClick={() => onUpdateSettings({ language: isBn ? 'en' : 'bn' })}
@@ -941,23 +1015,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   {snowDepthPct > 0 ? ` (${snowDepthPct}%)` : ''}
                 </span>
               </button>
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateSettings({
-                    bgAnimationEnabled: !bgAnimEnabled,
-                    animationsEnabled: !bgAnimEnabled ? true : s.animationsEnabled,
-                  })
-                }
-                className="px-3.5 py-1.5 rounded-xl border text-xs font-bold cursor-pointer shrink-0 transition-colors"
-                style={{
-                  background: bgAnimEnabled ? 'var(--fm-accent)' : 'var(--fm-surface)',
-                  borderColor: bgAnimEnabled ? 'var(--fm-accent)' : 'var(--fm-line)',
-                  color: bgAnimEnabled ? 'var(--fm-accent-text)' : 'var(--fm-muted)',
-                }}
-              >
-                {bgAnimEnabled ? (isBn ? 'অ্যানিমেশন চালু (ON)' : 'Animations: ON') : (isBn ? 'অ্যানিমেশন বন্ধ (OFF)' : 'Animations: OFF')}
-              </button>
+              <div className="inline-flex items-center gap-2.5 pl-3 pr-1.5 py-1 rounded-xl border" style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}>
+                <span className="text-xs font-bold whitespace-nowrap" style={{ color: 'var(--fm-text)' }}>
+                  {isBn ? 'অ্যানিমেশন' : 'Animations'}
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={bgAnimEnabled}
+                  aria-label={isBn ? 'অ্যানিমেশন চালু বা বন্ধ' : 'Toggle background animations'}
+                  onClick={() =>
+                    onUpdateSettings({
+                      bgAnimationEnabled: !bgAnimEnabled,
+                      animationsEnabled: !bgAnimEnabled ? true : s.animationsEnabled,
+                    })
+                  }
+                  className="fm-switch"
+                  data-on={bgAnimEnabled ? 'true' : 'false'}
+                >
+                  <span className="fm-switch-thumb" />
+                </button>
+              </div>
             </div>
           </div>
 
@@ -977,57 +1055,65 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateSettings({
-                    bgAnimationEnabled: true,
-                    animationsEnabled: true,
-                    bgAnimationEffect: snowFallActive ? 'none' : 'snowfall',
-                  })
-                }
-                className="px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer flex items-center justify-between transition-colors"
-                style={{
-                  background: snowFallActive ? 'var(--fm-accent-soft)' : 'var(--fm-input)',
-                  borderColor: snowFallActive ? 'var(--fm-accent)' : 'var(--fm-line)',
-                  color: snowFallActive ? 'var(--fm-accent)' : 'var(--fm-text)',
-                }}
+              <div
+                className="px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-between gap-2"
+                style={{ background: 'var(--fm-input)', borderColor: snowFallActive ? 'var(--fm-accent)' : 'var(--fm-line)' }}
               >
                 <span>{isBn ? 'তুষারপাত' : 'Snowfall'}</span>
-                <span>{snowFallActive ? 'ON' : 'OFF'}</span>
-              </button>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={snowFallActive}
+                  aria-label={isBn ? 'তুষারপাত' : 'Snowfall'}
+                  onClick={() =>
+                    onUpdateSettings({
+                      bgAnimationEnabled: true,
+                      animationsEnabled: true,
+                      bgAnimationEffect: snowFallActive ? 'none' : 'snowfall',
+                    })
+                  }
+                  className="fm-switch"
+                  data-on={snowFallActive ? 'true' : 'false'}
+                >
+                  <span className="fm-switch-thumb" />
+                </button>
+              </div>
 
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateSettings({ snowAccumulationEnabled: !snowAccumOn })
-                }
-                className="px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer flex items-center justify-between transition-colors"
-                style={{
-                  background: snowAccumOn ? 'var(--fm-accent-soft)' : 'var(--fm-input)',
-                  borderColor: snowAccumOn ? 'var(--fm-accent)' : 'var(--fm-line)',
-                  color: snowAccumOn ? 'var(--fm-accent)' : 'var(--fm-text)',
-                }}
+              <div
+                className="px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-between gap-2"
+                style={{ background: 'var(--fm-input)', borderColor: snowAccumOn ? 'var(--fm-accent)' : 'var(--fm-line)' }}
               >
                 <span>{isBn ? 'তুষার জমা' : 'Accumulation'}</span>
-                <span>{snowAccumOn ? 'ON' : 'OFF'}</span>
-              </button>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={snowAccumOn}
+                  aria-label={isBn ? 'তুষার জমা' : 'Accumulation'}
+                  onClick={() => onUpdateSettings({ snowAccumulationEnabled: !snowAccumOn })}
+                  className="fm-switch"
+                  data-on={snowAccumOn ? 'true' : 'false'}
+                >
+                  <span className="fm-switch-thumb" />
+                </button>
+              </div>
 
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateSettings({ snowCursorInteraction: !snowCursorOn })
-                }
-                className="px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer flex items-center justify-between transition-colors"
-                style={{
-                  background: snowCursorOn ? 'var(--fm-accent-soft)' : 'var(--fm-input)',
-                  borderColor: snowCursorOn ? 'var(--fm-accent)' : 'var(--fm-line)',
-                  color: snowCursorOn ? 'var(--fm-accent)' : 'var(--fm-text)',
-                }}
+              <div
+                className="px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-between gap-2"
+                style={{ background: 'var(--fm-input)', borderColor: snowCursorOn ? 'var(--fm-accent)' : 'var(--fm-line)' }}
               >
                 <span>{isBn ? 'কার্সার ইফেক্ট' : 'Cursor Interaction'}</span>
-                <span>{snowCursorOn ? 'ON' : 'OFF'}</span>
-              </button>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={snowCursorOn}
+                  aria-label={isBn ? 'কার্সার ইফেক্ট' : 'Cursor Interaction'}
+                  onClick={() => onUpdateSettings({ snowCursorInteraction: !snowCursorOn })}
+                  className="fm-switch"
+                  data-on={snowCursorOn ? 'true' : 'false'}
+                >
+                  <span className="fm-switch-thumb" />
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-0.5">
@@ -1198,15 +1284,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
             <button
               type="button"
+              role="switch"
+              aria-checked={Boolean(s.autoSalahSky)}
+              aria-label={isBn ? 'সালাত-ভিত্তিক আকাশের আলো' : 'Automatic Salah-Time Dynamic Sky'}
               onClick={() => onUpdateSettings({ autoSalahSky: !s.autoSalahSky })}
-              className="px-3 py-1.5 rounded-lg border text-xs font-bold cursor-pointer shrink-0"
-              style={{
-                background: s.autoSalahSky ? 'var(--fm-accent-soft)' : 'var(--fm-surface)',
-                borderColor: s.autoSalahSky ? 'var(--fm-accent)' : 'var(--fm-line)',
-                color: s.autoSalahSky ? 'var(--fm-green)' : 'var(--fm-muted)',
-              }}
+              className="fm-switch"
+              data-on={s.autoSalahSky ? 'true' : 'false'}
             >
-              {s.autoSalahSky ? (isBn ? 'চালু (ON)' : 'ON') : (isBn ? 'বন্ধ (OFF)' : 'OFF')}
+              <span className="fm-switch-thumb" />
             </button>
           </div>
 
@@ -1340,49 +1425,60 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               );
             })()}
 
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => onUpdateSettings({ reducedMotion: !s.reducedMotion })}
-                className="px-3 py-1.5 rounded-lg border text-xs font-bold cursor-pointer"
-                style={{
-                  background: s.reducedMotion ? 'var(--fm-accent-soft)' : 'var(--fm-input)',
-                  borderColor: s.reducedMotion ? 'var(--fm-accent)' : 'var(--fm-line)',
-                }}
-              >
-                {isBn ? 'পেজ মোশন কমানো (Reduced Motion):' : 'Reduce Page Motion:'} {s.reducedMotion ? 'ON' : 'OFF'}
-              </button>
-              <button
-                type="button"
-                onClick={() => onUpdateSettings({ highContrast: !s.highContrast })}
-                className="px-3 py-1.5 rounded-lg border text-xs font-bold cursor-pointer"
-                style={{
-                  background: s.highContrast ? 'var(--fm-accent-soft)' : 'var(--fm-input)',
-                  borderColor: s.highContrast ? 'var(--fm-accent)' : 'var(--fm-line)',
-                }}
-              >
-                {isBn ? 'হাই কনট্রাস্ট:' : 'High Contrast:'} {s.highContrast ? 'ON' : 'OFF'}
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateSettings({ fontScale: s.fontScale === 'large' ? 'normal' : 'large' })
-                }
-                className="px-3 py-1.5 rounded-lg border text-xs font-bold cursor-pointer"
-                style={{
-                  background: s.fontScale === 'large' ? 'var(--fm-accent-soft)' : 'var(--fm-input)',
-                  borderColor: s.fontScale === 'large' ? 'var(--fm-accent)' : 'var(--fm-line)',
-                }}
-              >
-                {isBn ? 'ফন্ট সাইজ:' : 'Text Size:'} {s.fontScale === 'large' ? 'Large' : 'Normal'}
-              </button>
+            <div className="space-y-1.5 p-3 rounded-xl border" style={{ background: 'var(--fm-input)', borderColor: 'var(--fm-line)' }}>
+              <div className="flex items-center justify-between gap-2 py-1 text-xs font-semibold">
+                <span>{isBn ? 'পেজ মোশন কমানো (Reduced Motion)' : 'Reduce Page Motion'}</span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={Boolean(s.reducedMotion)}
+                  aria-label="Reduce Page Motion"
+                  onClick={() => onUpdateSettings({ reducedMotion: !s.reducedMotion })}
+                  className="fm-switch"
+                  data-on={s.reducedMotion ? 'true' : 'false'}
+                >
+                  <span className="fm-switch-thumb" />
+                </button>
+              </div>
+              <div className="flex items-center justify-between gap-2 py-1.5 border-t text-xs font-semibold" style={{ borderColor: 'var(--fm-line)' }}>
+                <span>{isBn ? 'হাই কনট্রাস্ট' : 'High Contrast'}</span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={Boolean(s.highContrast)}
+                  aria-label="High Contrast"
+                  onClick={() => onUpdateSettings({ highContrast: !s.highContrast })}
+                  className="fm-switch"
+                  data-on={s.highContrast ? 'true' : 'false'}
+                >
+                  <span className="fm-switch-thumb" />
+                </button>
+              </div>
+              <div className="flex items-center justify-between gap-2 pt-1.5 border-t text-xs font-semibold" style={{ borderColor: 'var(--fm-line)' }}>
+                <span>{isBn ? 'ফন্ট সাইজ (বড় টেক্সট)' : 'Large Text Size'}</span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={s.fontScale === 'large'}
+                  aria-label="Large Text Size"
+                  onClick={() =>
+                    onUpdateSettings({ fontScale: s.fontScale === 'large' ? 'normal' : 'large' })
+                  }
+                  className="fm-switch"
+                  data-on={s.fontScale === 'large' ? 'true' : 'false'}
+                >
+                  <span className="fm-switch-thumb" />
+                </button>
+              </div>
             </div>
           </div>
         </div>
       </section>
+      )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div className={'grid grid-cols-1 gap-6 ' + (showSection('focus', 'focus break sound volume notification alarm chime cursor fullscreen challenge difficulty ফোকাস সাউন্ড নোটিফিকেশন অ্যালার্ম') && showSection('privacy', 'lock passcode security privacy academic level batch backup export import restore vault snapshot reset পাসকোড লক ব্যাচ ব্যাকআপ ডেটা') ? 'lg:grid-cols-2' : '')}>
         {/* Focus, Break, Sound Volume & Notifications */}
+        {showSection('focus', 'focus break sound volume notification alarm chime cursor fullscreen challenge difficulty ফোকাস সাউন্ড নোটিফিকেশন অ্যালার্ম') && (
         <section className="fm-card p-6 space-y-5">
           <h2 className="font-display text-base font-extrabold flex items-center gap-2">
             <MousePointer2 className="w-4 h-4" style={{ color: 'var(--fm-cyan)' }} />
@@ -1582,24 +1678,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 val: s.sessionAlarm,
               },
             ].map((row) => (
-              <div key={row.key} className="flex items-center justify-between text-xs">
+              <div
+                key={row.key}
+                className="flex items-center justify-between gap-3 py-1.5 border-b last:border-b-0 text-xs"
+                style={{ borderColor: 'color-mix(in srgb, var(--fm-line) 55%, transparent)' }}
+              >
                 <span className="font-semibold">{row.label}</span>
                 <button
                   type="button"
+                  role="switch"
+                  aria-checked={row.val}
+                  aria-label={row.label}
                   onClick={() => {
                     if (row.key === 'notificationsEnabled' && !row.val) {
                       requestNotificationPermission();
                     }
                     onUpdateSettings({ [row.key]: !row.val });
                   }}
-                  className="px-3 py-1 rounded-lg border font-bold cursor-pointer"
-                  style={{
-                    background: row.val ? 'var(--fm-accent-soft)' : 'var(--fm-input)',
-                    borderColor: 'var(--fm-line)',
-                    color: row.val ? 'var(--fm-green)' : 'var(--fm-muted)',
-                  }}
+                  className="fm-switch"
+                  data-on={row.val ? 'true' : 'false'}
                 >
-                  {row.val ? 'ON' : 'OFF'}
+                  <span className="fm-switch-thumb" />
                 </button>
               </div>
             ))}
@@ -1683,8 +1782,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             )}
           </div>
         </section>
+        )}
 
         {/* Security, Cross-Device Sync & Backup */}
+        {showSection('privacy', 'lock passcode security privacy academic level batch backup export import restore vault snapshot reset পাসকোড লক ব্যাচ ব্যাকআপ ডেটা') && (
         <section className="fm-card p-6 space-y-5">
           <h2 className="font-display text-base font-extrabold flex items-center gap-2">
             <Lock className="w-4 h-4" style={{ color: 'var(--fm-gold)' }} />
@@ -1807,18 +1908,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             {s.onlyMeLockEnabled && (
               <div className="space-y-2.5 pt-1">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => onUpdateSettings({ lockOnOpen: !s.lockOnOpen })}
-                    className="px-3 py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer"
-                    style={{
-                      background: s.lockOnOpen ? 'var(--fm-accent-soft)' : 'var(--fm-input)',
-                      borderColor: s.lockOnOpen ? 'var(--fm-accent)' : 'var(--fm-line)',
-                      color: s.lockOnOpen ? 'var(--fm-green)' : 'var(--fm-muted)',
-                    }}
-                  >
-                    {isBn ? 'অ্যাপ খুললেই লক:' : 'Lock on App Open:'} {s.lockOnOpen ? 'ON' : 'OFF'}
-                  </button>
+                  <div className="inline-flex items-center gap-2.5 text-xs font-semibold">
+                    <span>{isBn ? 'অ্যাপ খুললেই লক' : 'Lock on App Open'}</span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={Boolean(s.lockOnOpen)}
+                      aria-label={isBn ? 'অ্যাপ খুললেই লক' : 'Lock on App Open'}
+                      onClick={() => onUpdateSettings({ lockOnOpen: !s.lockOnOpen })}
+                      className="fm-switch"
+                      data-on={s.lockOnOpen ? 'true' : 'false'}
+                    >
+                      <span className="fm-switch-thumb" />
+                    </button>
+                  </div>
                   <button
                     type="button"
                     onClick={() => {
@@ -2081,6 +2184,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
         </section>
+        )}
       </div>
       {aboutModalOpen && (
         <AboutZihnoraModal language={s.language} onClose={() => setAboutModalOpen(false)} />

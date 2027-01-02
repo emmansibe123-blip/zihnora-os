@@ -1026,21 +1026,21 @@ export const SocialStoriesBar: React.FC<SocialStoriesBarProps> = ({
   return (
     <>
       <div
-        className="fm-card p-3 sm:p-4"
+        className="fm-card p-3.5 sm:p-4"
         style={{ background: 'var(--fm-surface)', borderColor: 'var(--fm-line)' }}
       >
-        <div className="flex items-center justify-between mb-3">
-          <div className="text-xs font-semibold" style={{ color: 'var(--fm-text)' }}>
+        <div className="flex items-center justify-between mb-3 px-0.5">
+          <div className="font-social-display text-sm font-bold tracking-tight" style={{ color: 'var(--fm-text)' }}>
             {isBn ? 'স্টোরিজ' : 'Stories'}
           </div>
           {activeStories.length > 0 && (
-            <span className="text-[11px] tabular-nums" style={{ color: 'var(--fm-muted)' }}>
-              {activeStories.length} {isBn ? 'টি' : 'active'}
+            <span className="text-[11px] font-mono-num tabular-nums" style={{ color: 'var(--fm-muted)' }}>
+              {activeStories.length} {isBn ? 'টি সক্রিয়' : 'active'}
             </span>
           )}
         </div>
 
-        <div className="flex items-stretch gap-2.5 overflow-x-auto pb-1">
+        <div className="flex items-stretch gap-3 overflow-x-auto pb-1.5">
           <button
             type="button"
             onClick={() => {
@@ -1050,38 +1050,44 @@ export const SocialStoriesBar: React.FC<SocialStoriesBarProps> = ({
               }
               setCreateOpen(true);
             }}
-            className="w-28 sm:w-32 h-44 rounded-2xl border overflow-hidden shrink-0 flex flex-col justify-between text-left cursor-pointer transition-transform hover:scale-[1.02]"
-            style={{ background: 'var(--fm-surface-2)', borderColor: 'var(--fm-line)' }}
+            className="group w-28 sm:w-32 h-44 rounded-2xl border overflow-hidden shrink-0 flex flex-col justify-between text-left cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:border-[var(--fm-accent)]"
+            style={{
+              background: 'linear-gradient(165deg, var(--fm-surface-2) 0%, var(--fm-input) 100%)',
+              borderColor: 'var(--fm-line)',
+            }}
           >
             <div className="h-28 w-full relative overflow-hidden flex items-center justify-center">
               {myProfile.avatarUrl ? (
                 <SocialMediaImage
                   src={myProfile.avatarUrl}
                   alt={myProfile.username}
-                  className="w-full h-full object-cover opacity-85"
+                  className="w-full h-full object-cover opacity-85 transition-transform duration-300 group-hover:scale-105"
                 />
               ) : (
                 <div
-                  className="w-full h-full flex items-center justify-center font-display text-2xl font-extrabold"
-                  style={{ background: 'var(--fm-accent-soft)', color: 'var(--fm-accent)' }}
+                  className="w-full h-full flex items-center justify-center font-social-display text-2xl font-extrabold"
+                  style={{
+                    background: 'linear-gradient(135deg, var(--fm-accent-soft), rgba(125, 211, 252, 0.14))',
+                    color: 'var(--fm-accent)',
+                  }}
                 >
                   {myProfile.username.charAt(0).toUpperCase()}
                 </div>
               )}
               <div
-                className="absolute -bottom-3 left-1/2 -translate-x-1/2 w-8 h-8 rounded-full border-2 flex items-center justify-center shadow-md"
+                className="absolute -bottom-3.5 left-1/2 -translate-x-1/2 w-8 h-8 rounded-full border-2 flex items-center justify-center shadow-lg transition-transform duration-200 group-hover:scale-110"
                 style={{
-                  background: 'var(--fm-accent)',
+                  background: 'linear-gradient(135deg, var(--fm-accent), var(--fm-cyan))',
                   borderColor: 'var(--fm-surface-2)',
-                  color: '#fff',
+                  color: 'var(--fm-accent-text)',
                 }}
               >
-                <Plus className="w-4 h-4" />
+                <Plus className="w-4 h-4 stroke-[2.5]" />
               </div>
             </div>
-            <div className="px-2 pb-2.5 pt-3 text-center">
+            <div className="px-2 pb-2.5 pt-4 text-center">
               <div className="text-[11px] font-bold leading-tight" style={{ color: 'var(--fm-text)' }}>
-                {isBn ? 'স্টোরি তৈরি করুন' : 'Create Story'}
+                {isBn ? 'স্টোরি তৈরি করুন' : 'Add Story'}
               </div>
             </div>
           </button>
@@ -1091,30 +1097,38 @@ export const SocialStoriesBar: React.FC<SocialStoriesBarProps> = ({
               key={st.id}
               type="button"
               onClick={() => setActiveStoryIndex(idx)}
-              className="w-28 sm:w-32 h-44 rounded-2xl border-2 overflow-hidden shrink-0 relative text-left cursor-pointer group transition-transform hover:scale-[1.02]"
-              style={{ borderColor: 'var(--fm-accent)' }}
+              className="group w-28 sm:w-32 h-44 rounded-2xl overflow-hidden shrink-0 relative text-left cursor-pointer transition-transform duration-200 hover:-translate-y-0.5 p-[2px]"
+              style={{
+                background: 'linear-gradient(160deg, var(--fm-accent), var(--fm-cyan), var(--fm-violet, #a78bfa))',
+              }}
             >
-              <StoryCardMediaPreview story={st} isBn={isBn} />
-              <div className="absolute inset-0 bg-gradient-to-b from-black/45 via-transparent to-black/75 pointer-events-none" />
+              <div className="w-full h-full rounded-[14px] overflow-hidden relative bg-black">
+                <StoryCardMediaPreview story={st} isBn={isBn} />
+                <div className="absolute inset-0 bg-gradient-to-b from-black/50 via-transparent to-black/80 pointer-events-none" />
 
-              <div
-                className="absolute top-2 left-2 w-8 h-8 rounded-full border-2 overflow-hidden flex items-center justify-center text-xs font-bold text-white"
-                style={{ borderColor: 'var(--fm-accent)', background: 'rgba(15,23,42,0.75)' }}
-              >
-                {st.authorAvatar ? (
-                  <SocialMediaImage
-                    src={st.authorAvatar}
-                    alt={st.authorName}
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  st.authorName.charAt(0).toUpperCase()
-                )}
-              </div>
+                <div
+                  className="absolute top-2 left-2 w-8 h-8 rounded-full p-[2px] flex items-center justify-center"
+                  style={{
+                    background: 'linear-gradient(135deg, var(--fm-accent), var(--fm-cyan))',
+                  }}
+                >
+                  <div className="w-full h-full rounded-full overflow-hidden flex items-center justify-center text-xs font-bold text-white bg-slate-950">
+                    {st.authorAvatar ? (
+                      <SocialMediaImage
+                        src={st.authorAvatar}
+                        alt={st.authorName}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      st.authorName.charAt(0).toUpperCase()
+                    )}
+                  </div>
+                </div>
 
-              <div className="absolute bottom-2 left-2 right-2">
-                <div className="text-[11px] font-bold text-white truncate drop-shadow">
-                  {st.authorName}
+                <div className="absolute bottom-2 left-2 right-2">
+                  <div className="text-[11px] font-bold text-white truncate drop-shadow">
+                    {st.authorName}
+                  </div>
                 </div>
               </div>
             </button>
