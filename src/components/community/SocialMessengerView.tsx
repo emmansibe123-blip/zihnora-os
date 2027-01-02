@@ -542,7 +542,7 @@ export const SocialMessengerView: React.FC<SocialMessengerViewProps> = ({
                     onSelectChat(thread.id);
                     setMobileShowChat(true);
                   }}
-                  className="w-full p-2.5 rounded-xl border text-left flex items-center gap-2.5 cursor-pointer transition-colors"
+                  className="w-full p-2.5 rounded-xl border text-left flex items-center gap-2.5 cursor-pointer transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fm-accent)]/60"
                   style={{
                     background: selected ? 'var(--fm-accent-soft)' : 'transparent',
                     borderColor: selected ? 'var(--fm-accent)' : 'transparent',
@@ -730,7 +730,29 @@ export const SocialMessengerView: React.FC<SocialMessengerViewProps> = ({
 
             {/* Message Stream */}
             <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-3">
-              {messages.map((msg) => {
+              {messages.length === 0 ? (
+                <div className="h-full flex flex-col items-center justify-center text-center px-4 py-8 space-y-2">
+                  <div
+                    className="w-12 h-12 rounded-2xl flex items-center justify-center"
+                    style={{ background: 'var(--fm-accent-soft)', color: 'var(--fm-accent)' }}
+                  >
+                    {activeThread.type === 'group' ? (
+                      <Users className="w-6 h-6" />
+                    ) : (
+                      <MessageCircle className="w-6 h-6" />
+                    )}
+                  </div>
+                  <div className="text-sm font-bold" style={{ color: 'var(--fm-text)' }}>
+                    {activeMeta.name}
+                  </div>
+                  <p className="text-xs max-w-xs" style={{ color: 'var(--fm-muted)' }}>
+                    {isBn
+                      ? 'এখনও কোনো মেসেজ নেই। নিচ থেকে প্রথম মেসেজ, ছবি বা ভয়েস নোট পাঠিয়ে কথোপকথন শুরু করুন।'
+                      : 'No messages yet. Say hello or share a note, photo, or voice message below.'}
+                  </p>
+                </div>
+              ) : (
+                messages.map((msg) => {
                 const isMine = msg.senderUid === currentUid;
                 return (
                   <div
@@ -802,7 +824,8 @@ export const SocialMessengerView: React.FC<SocialMessengerViewProps> = ({
                     </div>
                   </div>
                 );
-              })}
+              })
+              )}
               <div ref={bottomRef} />
             </div>
 
