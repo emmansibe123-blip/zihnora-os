@@ -3022,10 +3022,10 @@ export const CommunityHub: React.FC<CommunityHubProps> = ({
                       <button
                         type="button"
                         onClick={() => handleSendFriendRequest(p.uid)}
-                        className="px-2.5 py-1 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer transition-opacity hover:opacity-85"
+                        className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold leading-normal inline-flex items-center gap-1 shrink-0 cursor-pointer transition-opacity hover:opacity-85 whitespace-nowrap"
                         style={{ background: 'var(--fm-accent-soft)', color: 'var(--fm-accent)' }}
                       >
-                        <UserPlus className="w-3 h-3" />
+                        <UserPlus className="w-3 h-3 shrink-0" />
                         <span>{isBn ? 'অ্যাড' : 'Add'}</span>
                       </button>
                     </div>

@@ -1210,7 +1210,7 @@ export async function resolveSocialMediaUrl(urlOrRef: string | undefined | null)
   const trimmed = urlOrRef.trim();
   if (!trimmed) return '';
 
-  if (/^https?:\/\//i.test(trimmed) || /^blob:/i.test(trimmed)) {
+  if (/^https?:\/\//i.test(trimmed) || /^blob:/i.test(trimmed) || /^data:image\//i.test(trimmed)) {
     return trimmed;
   }
 
@@ -1245,7 +1245,7 @@ export async function resolveSocialMediaUrl(urlOrRef: string | undefined | null)
 export function useResolvedMediaUrl(urlOrRef: string | undefined | null): string {
   const [resolved, setResolved] = useState<string>(() => {
     if (!urlOrRef) return '';
-    if (/^https?:\/\//i.test(urlOrRef) || /^blob:/i.test(urlOrRef)) return urlOrRef;
+    if (/^https?:\/\//i.test(urlOrRef) || /^blob:/i.test(urlOrRef) || /^data:image\//i.test(urlOrRef)) return urlOrRef;
     return resolvedUrlCache.get(urlOrRef) || '';
   });
 
@@ -1255,7 +1255,7 @@ export function useResolvedMediaUrl(urlOrRef: string | undefined | null): string
       setResolved('');
       return;
     }
-    if (/^https?:\/\//i.test(urlOrRef) || /^blob:/i.test(urlOrRef)) {
+    if (/^https?:\/\//i.test(urlOrRef) || /^blob:/i.test(urlOrRef) || /^data:image\//i.test(urlOrRef)) {
       setResolved(urlOrRef);
       return;
     }
@@ -1290,7 +1290,29 @@ export const SocialMediaImage: React.FC<SocialMediaImageProps> = ({
   onClick,
 }) => {
   const resolved = useResolvedMediaUrl(src);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src, resolved]);
+
   if (!src) return null;
+
+  const trimmed = src.trim();
+  const isResolvableMedia = /^media:[a-zA-Z0-9_-]+$/.test(trimmed);
+  const fallbackChar = (alt || 'Z').trim().charAt(0).toUpperCase() || 'Z';
+
+  if (failed || (!resolved && !isResolvableMedia)) {
+    return React.createElement(
+      'div',
+      {
+        className: `flex items-center justify-center bg-[var(--fm-surface-2)] text-[var(--fm-accent)] font-bold select-none ${className}`,
+        'aria-label': alt,
+        onClick,
+      },
+      fallbackChar
+    );
+  }
 
   if (!resolved) {
     return React.createElement('div', {
@@ -1305,6 +1327,7 @@ export const SocialMediaImage: React.FC<SocialMediaImageProps> = ({
     className,
     loading: 'lazy',
     onClick,
+    onError: () => setFailed(true),
   });
 };
 
