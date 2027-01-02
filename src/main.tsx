@@ -36,16 +36,16 @@ const updateSW = registerSW({
   immediate: true,
   onRegisteredSW(_swUrl, r) {
     if (!r) return;
-    const triggerCheck = () => {
-      if (navigator.onLine && shouldCheckSwUpdate()) {
+    const triggerCheck = (force = false) => {
+      if (navigator.onLine && (force || shouldCheckSwUpdate())) {
         markSwUpdateChecked();
         void r.update();
       }
     };
-    triggerCheck();
-    window.addEventListener('focus', triggerCheck);
+    triggerCheck(true);
+    window.addEventListener('focus', () => triggerCheck(false));
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') triggerCheck();
+      if (document.visibilityState === 'visible') triggerCheck(false);
     });
   },
   onNeedRefresh() {
